@@ -400,7 +400,11 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
 
             if (options.Guard.Check(action, await desktop.InspectAsync(action)) is { } risk && !SpendApproval(risk.Control))
             {
-                if (!await ConfirmAsync(risk.Question, stop)) return Failed("The user declined. Don't do this step another way.", SkippedAfterFailure);
+                if (!await ConfirmAsync(risk.Question, stop))
+                {
+                    options.Guard.Declined();
+                    return Failed("The user declined. Don't do this step another way.", SkippedAfterFailure);
+                }
             }
 
             either.Token.ThrowIfCancellationRequested();

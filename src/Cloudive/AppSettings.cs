@@ -25,6 +25,8 @@ public sealed class AppSettings
     public Speed Speed { get; set; } = Speed.Balanced;
     public string CustomInstructions { get; set; } = "";
     public string AskBefore { get; set; } = RiskGuard.DefaultAskBefore;
+    /// <summary>The built-in words when this was last saved, so that a newer version can tell which ones the person took out.</summary>
+    public string? AskBeforeOffered { get; set; }
     /// <summary>Seconds of stillness before the agent carries on after the person takes over. 0 waits for them to press Resume.</summary>
     public int ResumeAfterSeconds { get; set; }
     public string Shortcut { get; set; } = "Ctrl+Space";
@@ -58,7 +60,23 @@ public sealed class AppSettings
             if (presets.Find(p => p.Id == provider.Id) is { } preset) provider.Name = preset.Name;
         for (var i = 0; i < presets.Count; i++)
             if (settings.Providers.All(p => p.Id != presets[i].Id)) settings.Providers.Insert(Math.Min(i, settings.Providers.Count), presets[i]);
+        settings.AddNewWords();
         return settings;
+    }
+
+    /// <summary>Adds words that are new in this version to the person's own list, leaving the rest of it alone.</summary>
+    private void AddNewWords()
+    {
+        static IEnumerable<string> Words(string list) => list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+        // An empty list means they don't want any of this.
+        if (AskBefore.Trim().Length > 0)
+        {
+            var known = Words(AskBeforeOffered ?? RiskGuard.FirstAskBefore).Concat(Words(AskBefore)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var added = Words(RiskGuard.DefaultAskBefore).Where(word => !known.Contains(word)).ToList();
+            if (added.Count > 0) AskBefore = $"{AskBefore.Trim().TrimEnd(',')}, {string.Join(", ", added)}";
+        }
+        AskBeforeOffered = RiskGuard.DefaultAskBefore;
     }
 
     public void Save()

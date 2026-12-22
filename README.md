@@ -31,7 +31,7 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 ## What to know before you trust it
 
 - During a task, screenshots of the monitor you're using go to the AI you chose. Close anything private first. Speech is turned into text on your PC, and API keys are encrypted for your Windows account.
-- The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. Some apps don't tell Windows what their buttons are called, so this can miss things.
+- The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. It also asks before running each command in a terminal, but it can't spot a terminal that's built into another app, such as a code editor. Some apps don't tell Windows what their buttons are called, so this can miss things.
 - Web pages and emails can contain text written to trick an AI. It's told to ignore such instructions, but no AI does so every time. Watch what it does, and don't use it for banking.
 - If Cloudive is ended from Task Manager partway through a task, the pointer can stay blue. Open Cloudive again to put it back.
 - It can't control apps running as administrator, or Windows' own permission prompts.

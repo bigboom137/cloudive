@@ -112,7 +112,7 @@
 
                 <TextBlock Style="{StaticResource Label}" Text="Always ask before clicking buttons that say" />
                 <TextBox x:Name="AskBefore" TextWrapping="Wrap" MinHeight="78" MaxHeight="140" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Always ask before" />
-                <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="Words or phrases, separated by commas. The AI is also told to ask before anything with lasting effects." />
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="Words or phrases, separated by commas. While terminal, command prompt or PowerShell is here, it also asks before each command it runs in one. The AI is also told to ask before anything with lasting effects." />
 
                 <TextBlock Style="{StaticResource Label}" Text="Standing instructions" />
                 <TextBox x:Name="Instructions" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="78" MaxHeight="180" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Standing instructions" />

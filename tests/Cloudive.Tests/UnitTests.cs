@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.IO;
 using Cloudive.Agent;
 using Cloudive.Native;
 using Cloudive.UI;
@@ -76,6 +77,78 @@ public class UnitTests
     [InlineData("please format the report nicely", false)]
     public void Flags_destructive_commands(string text, bool risky) =>
         Assert.Equal(risky, Guard.Check(new ComputerAction(ActionKind.Type) { Text = text }, new ActionTarget("WindowsTerminal", "")) is not null);
+
+    private static ComputerAction Typing(string text) => new(ActionKind.Type) { Text = text };
+
+    [Fact]
+    public void Asks_before_each_terminal_command()
+    {
+        var guard = new RiskGuard(RiskGuard.DefaultAskBefore.Split(','));
+        var terminal = new ActionTarget("WindowsTerminal", "");
+
+        Assert.Null(guard.Check(Typing("winget install "), terminal));
+        Assert.Null(guard.Check(Typing("vlc"), terminal));
+        Assert.Equal("Run this in the terminal?\nwinget install vlc", guard.Check(Key("Enter"), terminal)!.Question);
+        // The next one starts afresh.
+        Assert.Equal("Run this in the terminal?\nipconfig", guard.Check(Typing("ipconfig\n"), new ActionTarget("cmd", ""))!.Question);
+
+        // After a no, or a key that changes the line, it must not claim to know what will run.
+        guard.Check(Typing("first"), terminal);
+        guard.Declined();
+        guard.Check(Typing(" second"), terminal);
+        Assert.DoesNotContain("second", guard.Check(Key("Return"), terminal)!.Question);
+        guard.Check(Typing("safe"), terminal);
+        guard.Check(Key("Up"), terminal);
+        Assert.DoesNotContain("safe", guard.Check(Key("Return"), terminal)!.Question);
+
+        Assert.Null(guard.Check(Key("Enter"), new ActionTarget("notepad", "")));
+        Assert.NotNull(guard.Check(Click, new ActionTarget("explorer", "Command Prompt")));
+        Assert.NotNull(guard.Check(Typing("powershell -c \"ls\""), new ActionTarget("explorer", "")));
+        Assert.Null(guard.Check(Typing("powershell"), new ActionTarget("explorer", "")));
+    }
+
+    [Fact]
+    public void Leaves_terminals_alone_when_taken_off_the_list()
+    {
+        var guard = new RiskGuard(["send", "delete"]);
+        Assert.Null(guard.Check(Key("Enter"), new ActionTarget("cmd", "")));
+        Assert.Null(guard.Check(Typing("dir\n"), new ActionTarget("cmd", "")));
+        Assert.NotNull(guard.Check(Typing("rm -rf x"), new ActionTarget("cmd", "")));
+    }
+
+    [Theory]
+    // Saved before there were terminal words: the person's own stay, what they took out stays out, and the new ones join.
+    [InlineData("""{"AskBefore":"send, my own word"}""", "send, my own word, terminal, command prompt, PowerShell, run as administrator")]
+    [InlineData("""{"AskBefore":"send, Terminal,"}""", "send, Terminal, command prompt, PowerShell, run as administrator")]
+    [InlineData("""{"AskBefore":""}""", "")]
+    // Taken out after they were offered.
+    [InlineData("""{"AskBefore":"send, my own word","AskBeforeOffered":"send, terminal, command prompt, PowerShell, run as administrator"}""", null)]
+    public void Keeps_the_ask_first_list_through_updates(string saved, string? expected)
+    {
+        var folder = Directory.CreateTempSubdirectory("cloudive-settings");
+        Environment.SetEnvironmentVariable("CLOUDIVE_DATA", folder.FullName);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder.FullName, "settings.json"), saved);
+            var settings = AppSettings.Load();
+            if (expected is not null) Assert.Equal(expected, settings.AskBefore);
+            else
+            {
+                Assert.StartsWith("send, my own word", settings.AskBefore);
+                Assert.DoesNotContain("terminal", settings.AskBefore);
+            }
+
+            // Once saved, opening it again changes nothing, even after taking a word out.
+            settings.AskBefore = "send, another of mine";
+            settings.Save();
+            Assert.Equal("send, another of mine", AppSettings.Load().AskBefore);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CLOUDIVE_DATA", null);
+            folder.Delete(recursive: true);
+        }
+    }
 
     [Theory]
     [InlineData("Send", "Send now", true)]

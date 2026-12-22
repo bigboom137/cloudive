@@ -61,6 +61,10 @@ jobs:
         run: |
           $app = "$env:LOCALAPPDATA\Programs\Cloudive"
           $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Cloudive.lnk"
+          # As if it's an update for somebody who has their own list.
+          $settings = "$env:APPDATA\Cloudive\settings.json"
+          New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+          '{ "AskBefore": "send, my own word" }' | Set-Content $settings
           $setup = Start-Process dist/CloudiveSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($setup.ExitCode) { throw "Setup failed with $($setup.ExitCode)." }
           if (-not (Test-Path $link)) { throw 'No Start menu shortcut.' }
@@ -79,6 +83,7 @@ jobs:
           Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
           Start-Sleep 3
           if ((Test-Path "$app\Cloudive.exe") -or (Test-Path $link)) { throw 'Uninstalling left files behind.' }
+          if ((Get-Content $settings -Raw | ConvertFrom-Json).AskBefore -notlike 'send, my own word*') { throw 'The ask-first list was lost.' }
           'Installed, opened and uninstalled.'
 
       - uses: actions/upload-artifact@v4

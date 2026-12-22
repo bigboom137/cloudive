@@ -13,24 +13,42 @@ public sealed record Risk(string Control, string Question);
 
 /// <summary>
 /// A second check on top of the model asking for confirmation itself: clicks on buttons such as "Send" or
-/// "Delete", and keys that send or destroy, stop for approval even if the model forgot to ask.
+/// "Delete", and keys that send, destroy or run a command, stop for approval even if the model forgot to ask.
 /// </summary>
 public sealed partial class RiskGuard(IEnumerable<string> askBefore)
 {
-    public const string DefaultAskBefore =
+    /// <summary>The list before 0.2.2, which is what settings saved until then had to start from.</summary>
+    internal const string FirstAskBefore =
         "send, reply all, delete, remove, erase, discard, empty recycle bin, format, uninstall, reset, " +
         "buy, pay, purchase, place order, check out, checkout, subscribe, transfer, donate, book, " +
         "post, publish, submit, share, invite, tweet, sign, accept, agree, authorize, sign out, shut down, restart";
+
+    public const string DefaultAskBefore = FirstAskBefore + ", terminal, command prompt, PowerShell, run as administrator";
 
     private static readonly HashSet<string> Messengers = new(StringComparer.OrdinalIgnoreCase)
     {
         "slack", "discord", "teams", "ms-teams", "whatsapp", "whatsapp.root", "telegram", "signal", "messenger", "zoom",
     };
 
+    private static readonly HashSet<string> Terminals = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "WindowsTerminal", "cmd", "powershell", "pwsh", "powershell_ise", "conhost", "OpenConsole", "wsl", "ubuntu", "debian", "bash", "mintty", "alacritty", "wezterm-gui", "putty",
+    };
+
     private readonly Regex? _words = Build(askBefore);
+    /// <summary>What the agent has typed on the terminal's current line, or null once that can't be told.</summary>
+    private string? _line = "";
+
+    /// <summary>Whether to ask before each command, which goes with having any kind of terminal on the list.</summary>
+    private bool GuardsTerminals => _words?.IsMatch("terminal, command prompt, PowerShell") == true;
+
+    /// <summary>Has to be called when the person says no, because what was typed is then still there.</summary>
+    public void Declined() => _line = null;
 
     public Risk? Check(ComputerAction action, ActionTarget target)
     {
+        if (GuardsTerminals && Terminals.Contains(target.Process) && Command(action) is { } command) return command;
+
         switch (action.Kind)
         {
             case ActionKind.Click when action.Button == MouseButton.Left:
@@ -48,12 +66,47 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
             case ActionKind.Type:
                 if (action.Text.Contains('\n') && Messengers.Contains(target.Process)) return new Risk("Enter", $"Send this message in {target.Process}?");
                 if (DestructiveCommand().IsMatch(action.Text)) return new Risk(action.Text, $"Type this command?\n{Shorten(action.Text, 200)}");
+                // Such as in the Run box or the Start menu, which run commands without a terminal in front.
+                if (GuardsTerminals && ShellWithCommand().IsMatch(action.Text)) return new Risk(action.Text, $"Type this command?\n{Shorten(action.Text, 200)}");
                 return null;
 
             default:
                 return null;
         }
     }
+
+    /// <summary>Keeps track of what's being typed in a terminal, so that the question can say what is about to run.</summary>
+    private Risk? Command(ComputerAction action)
+    {
+        switch (action.Kind)
+        {
+            case ActionKind.Type when action.Text.IndexOfAny(['\n', '\r']) >= 0:
+                var typed = _line + action.Text;
+                _line = action.Text[(action.Text.LastIndexOfAny(['\n', '\r']) + 1)..];
+                return Run(typed.Trim());
+
+            case ActionKind.Type:
+                if (_line is not null) _line += action.Text;
+                return null;
+
+            case ActionKind.Key or ActionKind.HoldKey when Keys(action.Text).Contains((ushort)0x0D):
+                var line = _line?.Trim();
+                _line = "";
+                return Run(line);
+
+            case ActionKind.Key or ActionKind.HoldKey:
+                // Arrows bring back old commands, Tab completes, Ctrl+V pastes and so on.
+                _line = null;
+                return null;
+
+            default:
+                return null;
+        }
+    }
+
+    private static Risk Run(string? command) => new("Enter", string.IsNullOrEmpty(command)
+        ? "Press Enter in the terminal? This runs whatever is typed there."
+        : $"Run this in the terminal?\n{Shorten(command, 300)}");
 
     private Risk? Named(string control)
     {
@@ -87,6 +140,9 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
 
     [GeneratedRegex(@"\b(rm\s+-\w*[rf]|rmdir\s+/s|rd\s+/s|del\s+/|Remove-Item|Format-Volume|format\s+[a-z]:|diskpart|reg\s+delete|git\s+push\s+.*(-f\b|--force)|git\s+reset\s+--hard|shutdown\s+/)", RegexOptions.IgnoreCase)]
     private static partial Regex DestructiveCommand();
+
+    [GeneratedRegex(@"^\s*(powershell|pwsh|cmd|wsl|bash)(\.exe)?\s+\S", RegexOptions.IgnoreCase)]
+    private static partial Regex ShellWithCommand();
 }
 
 /// <summary>Asks Windows UI Automation what is under the cursor or has focus.</summary>
