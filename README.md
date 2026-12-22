@@ -10,7 +10,7 @@ You need Windows 10 (version 2004) or later on a 64-bit PC. Download **CloudiveS
 
 Windows may say it "protected your PC", because the installer isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
 
-If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, open Settings and pick an AI. Press **Ctrl+Space** to bring up the bar from anywhere.
+If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, open Settings and pick an AI. Press **Ctrl+Space** to bring up the bar from anywhere, and again to hide it.
 
 | AI | Needs |
 | --- | --- |
@@ -23,7 +23,7 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 
 - **Type or talk.** The microphone button keeps listening until you turn it off. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.
 - **Change course** at any time by sending another message.
-- **See who has control.** While the AI has the mouse, the pointer turns blue and the edge of the screen glows.
+- **See what it's doing.** The icon is wind while the AI thinks, a racing cloud while it acts, and the sun when it's your turn. While the AI has the mouse, the pointer turns blue and the edge of the screen glows. It's a daytime sky or a night one, to match Windows, or whichever you pick in Settings.
 - **Take over** by using your mouse or keyboard. The AI pauses until you hand back control.
 - **Stop** with the stop button, by pressing Esc twice, or by saying "stop".
 - **Show me** (the pointer button) highlights where to click and leaves the clicking to you.

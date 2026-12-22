@@ -1,25 +1,60 @@
 <Window x:Class="Cloudive.UI.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Cloudive settings" Width="560" Height="720" MinWidth="460" MinHeight="420"
-        WindowStartupLocation="CenterScreen" Background="{StaticResource Surface}" UseLayoutRounding="True"
+        Title="Cloudive settings" Width="580" Height="760" MinWidth="460" MinHeight="420"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource Haze}" UseLayoutRounding="True"
         Icon="pack://application:,,,/Cloudive;component/Assets/cloudive.ico">
+    <Window.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="CornerRadius" Value="20" />
+            <Setter Property="Padding" Value="22,18,22,22" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource Body}">
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="LineHeight" Value="23" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </Window.Resources>
     <DockPanel>
-        <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="24,14">
+        <!-- A strip of sky with clouds drifting by. The title bar takes its color from the top of it. -->
+        <Grid DockPanel.Dock="Top" Height="96" ClipToBounds="True" Background="{DynamicResource SkyBand}">
+            <Canvas IsHitTestVisible="False" HorizontalAlignment="Right" Width="330">
+                <!-- A moon and stars, which can't be seen by day. -->
+                <Path Fill="{DynamicResource Stars}" Data="M-6,20 A15,15 0 1 0 8,43 A13,13 0 0 1 -6,20 Z" />
+                <Path Stroke="{DynamicResource Stars}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M-90,24 h0.1 M-62,58 h0.1 M36,14 h0.1 M52,60 h0.1 M118,22 h0.1 M152,10 h0.1 M190,34 h0.1 M306,74 h0.1 M-130,70 h0.1 M-116,12 h0.1" />
+                <Path Fill="{DynamicResource FarCloud}" Opacity="0.35" Data="{StaticResource CloudOutline}" Canvas.Left="10" Canvas.Top="-24">
+                    <Path.LayoutTransform><ScaleTransform ScaleX="1.5" ScaleY="1.3" /></Path.LayoutTransform>
+                    <Path.RenderTransform><TranslateTransform x:Name="FarCloud" /></Path.RenderTransform>
+                </Path>
+                <Path Fill="{DynamicResource FarCloud}" Opacity="0.55" Data="{StaticResource CloudOutline}" Canvas.Left="205" Canvas.Top="-32">
+                    <Path.LayoutTransform><ScaleTransform ScaleX="2.1" ScaleY="1.9" /></Path.LayoutTransform>
+                    <Path.RenderTransform><TranslateTransform x:Name="MiddleCloud" /></Path.RenderTransform>
+                </Path>
+                <Path Fill="{DynamicResource Haze}" Data="{StaticResource CloudOutline}" Canvas.Left="60" Canvas.Top="0">
+                    <Path.LayoutTransform><ScaleTransform ScaleX="3.6" ScaleY="2.7" /></Path.LayoutTransform>
+                    <Path.RenderTransform><TranslateTransform x:Name="NearCloud" /></Path.RenderTransform>
+                </Path>
+            </Canvas>
+            <TextBlock Style="{StaticResource Body}" FontSize="26" LineHeight="34" FontWeight="SemiBold" Foreground="White" Text="Settings" VerticalAlignment="Center" Margin="26,0,0,8" />
+        </Grid>
+
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,14">
             <DockPanel LastChildFill="True">
                 <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save" MinWidth="88" Margin="8,0,0,0" IsDefault="True" Click="OnSave" />
                 <Button DockPanel.Dock="Right" Content="Cancel" MinWidth="88" IsCancel="True" Click="OnCancel" />
-                <TextBlock x:Name="Problem" Style="{StaticResource Quiet}" Foreground="{StaticResource Coral}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <TextBlock x:Name="VersionText" DockPanel.Dock="Left" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <TextBlock x:Name="Problem" Style="{StaticResource Quiet}" Foreground="{DynamicResource Coral}" VerticalAlignment="Center" Margin="0,0,12,0" />
             </DockPanel>
         </Border>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-            <StackPanel x:Name="Sections" Margin="24,22,24,28">
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                    <Image Source="{StaticResource Logo}" Width="40" Height="40" />
-                    <TextBlock Style="{StaticResource Body}" FontSize="20" LineHeight="26" FontWeight="SemiBold" Text="Settings" VerticalAlignment="Center" Margin="13,0,0,0" />
-                </StackPanel>
-                <TextBlock Style="{StaticResource Label}" Text="AI" />
+            <StackPanel x:Name="Sections" Margin="18,18,18,6">
+                <Border Style="{StaticResource Card}">
+                <StackPanel>
+                <TextBlock Style="{StaticResource Heading}" Text="Your AI" Margin="0,0,0,10" />
                 <ComboBox x:Name="Providers" SelectionChanged="OnProvider" AutomationProperties.Name="AI" />
 
                 <StackPanel x:Name="PlanPanel" Visibility="Collapsed">
@@ -33,7 +68,7 @@
                 <PasswordBox x:Name="Key" Height="36" AutomationProperties.Name="API key" />
                 <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0">
                     <Run Text="Encrypted on this PC. The provider bills you for usage." />
-                    <Hyperlink x:Name="KeyLink" Foreground="{StaticResource Sky}" Click="OnGetKey"><Run Text="Get a key" /></Hyperlink>
+                    <Hyperlink x:Name="KeyLink" Foreground="{DynamicResource Sky}" Click="OnGetKey"><Run Text="Get a key" /></Hyperlink>
                 </TextBlock>
                 </StackPanel>
 
@@ -55,8 +90,12 @@
                     <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="If clicks land in the wrong place, try the other one." />
                 </StackPanel>
 
-                <Border Height="1" Background="{StaticResource Line}" Margin="0,26,0,4" />
+                </StackPanel>
+                </Border>
 
+                <Border Style="{StaticResource Card}">
+                <StackPanel>
+                <TextBlock Style="{StaticResource Heading}" Text="How it works" />
                 <TextBlock Style="{StaticResource Label}" Text="Speed" />
                 <ComboBox x:Name="SpeedBox" AutomationProperties.Name="Speed">
                     <ComboBoxItem Content="Deliberate: thinks more, easier to follow" />
@@ -79,6 +118,19 @@
                 <TextBox x:Name="Instructions" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="78" MaxHeight="180" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Standing instructions" />
                 <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="For example: use Firefox, not Edge. My work files are in D:\Projects." />
 
+                </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                <StackPanel>
+                <TextBlock Style="{StaticResource Heading}" Text="Look, voice and shortcut" />
+                <TextBlock Style="{StaticResource Label}" Text="Appearance" />
+                <ComboBox x:Name="AppearanceBox" AutomationProperties.Name="Appearance">
+                    <ComboBoxItem Content="Match Windows" />
+                    <ComboBoxItem Content="Light: a daytime sky" />
+                    <ComboBoxItem Content="Dark: a night sky" />
+                </ComboBox>
+
                 <TextBlock Style="{StaticResource Label}" Text="Speech recognition" />
                 <ComboBox x:Name="SpeechBox" AutomationProperties.Name="Speech recognition">
                     <ComboBoxItem Content="Standard: works on any PC (190 MB download)" />
@@ -89,9 +141,12 @@
                 <TextBlock Style="{StaticResource Label}" Text="Shortcut to open Cloudive" />
                 <TextBox x:Name="Shortcut" AutomationProperties.Name="Shortcut" />
 
-                <Border Background="{StaticResource SurfaceRaised}" CornerRadius="9" Padding="14,12" Margin="0,24,0,0">
+                </StackPanel>
+                </Border>
+
+                <Border Padding="22,4,22,14">
                     <TextBlock Style="{StaticResource Quiet}">
-                        <Run Foreground="{StaticResource Text}" FontWeight="SemiBold" Text="What gets sent." />
+                        <Run Foreground="{DynamicResource Text}" FontWeight="SemiBold" Text="What gets sent." />
                         <Run Text="During a task, screenshots of the monitor you're working on go to the AI you chose, along with your messages. Close anything private first. Your voice is turned into text on this PC." />
                     </TextBlock>
                 </Border>

@@ -12,12 +12,12 @@ namespace Cloudive.UI;
 public partial class BarWindow : Window
 {
     // Enough space above the bar for its card, so nothing that needs a click ends up off the screen.
-    private const double RoomAbove = 400;
+    private const double RoomAbove = 430;
 
     private readonly AppSettings _settings;
     private TaskCompletionSource<bool>? _answer;
     private AgentPhase _phase = AgentPhase.Idle;
-    private bool _cardOpen, _leaving, _speaking;
+    private bool _cardOpen, _leaving, _speaking, _gettingReady, _breezy;
     private nint? _handle;
 
     public event Action<string>? Submitted;
@@ -68,31 +68,35 @@ public partial class BarWindow : Window
 
     public void SetClickThrough(bool on) => Win32.SetExStyle(Handle, Win32.WS_EX_TRANSPARENT, on);
 
-    /// <summary>Glides the bar up into place, unless it's already there.</summary>
+    /// <summary>Blows the bar in and puffs it up, unless it's already there.</summary>
     public void Appear()
     {
         if (IsVisible && !_leaving) return;
         if (!IsVisible)
         {
             Motion.Set(Shell, OpacityProperty, 0);
-            Motion.Set(ShellShift, TranslateTransform.YProperty, 44);
-            SetScale(ShellScale, 0.92);
+            Motion.Set(ShellShift, TranslateTransform.XProperty, -90);
+            Motion.Set(ShellShift, TranslateTransform.YProperty, 14);
+            SetScale(ShellScale, 0.94);
+            Motion.Set(Body, CloudShape.PuffinessProperty, 0);
         }
         _leaving = false;
         Show();
-        Motion.To(Shell, OpacityProperty, 1, 180);
-        Motion.To(ShellShift, TranslateTransform.YProperty, 0, 420, Motion.Settle);
-        ScaleTo(ShellScale, 1, 420, Motion.Settle);
+        Motion.To(Shell, OpacityProperty, 1, 220);
+        Motion.To(ShellShift, TranslateTransform.XProperty, 0, 520);
+        Motion.To(ShellShift, TranslateTransform.YProperty, 0, 520);
+        ScaleTo(ShellScale, 1, 520, Motion.Out);
+        Motion.To(Body, CloudShape.PuffinessProperty, 1, 720, Motion.Settle);
     }
 
-    /// <summary>Sinks the bar out of view.</summary>
+    /// <summary>Blows the bar away.</summary>
     public void Dismiss()
     {
         if (!IsVisible || _leaving) return;
         _leaving = true;
-        Motion.To(ShellShift, TranslateTransform.YProperty, 28, 160, Motion.In);
-        ScaleTo(ShellScale, 0.95, 160, Motion.In);
-        Motion.To(Shell, OpacityProperty, 0, 160, Motion.In, () => { if (_leaving) { _leaving = false; Hide(); } });
+        Motion.To(ShellShift, TranslateTransform.XProperty, 90, 200, Motion.In);
+        ScaleTo(ShellScale, 0.96, 200, Motion.In);
+        Motion.To(Shell, OpacityProperty, 0, 200, Motion.In, () => { if (_leaving) { _leaving = false; Hide(); } });
     }
 
     public void Summon()
@@ -102,16 +106,15 @@ public partial class BarWindow : Window
         Input.Focus();
     }
 
-    /// <summary>Hides the bar if the person is already in it, and brings it up otherwise.</summary>
+    /// <summary>Hides the bar if it can be seen, whichever app has focus, and brings it up otherwise.</summary>
     public void Toggle()
     {
-        if (IsVisible && IsActive && !_leaving) Dismiss();
+        if (IsVisible && !_leaving) Dismiss();
         else Summon();
     }
 
     public void SetStatus(AgentStatus status)
     {
-        var before = _phase;
         _phase = status.Phase;
         var busy = _phase != AgentPhase.Idle;
         ShowStatus(busy ? status.Text : "");
@@ -122,7 +125,7 @@ public partial class BarWindow : Window
         if (_phase == AgentPhase.TakenOver) _cardOpen = true;
         SizeCard();
         UpdateColors();
-        if (Working(before) != Working(_phase) || before == _phase) UpdateCloud();
+        UpdateWeather();
     }
 
     private static bool Working(AgentPhase phase) => phase is AgentPhase.Thinking or AgentPhase.Acting;
@@ -133,19 +136,32 @@ public partial class BarWindow : Window
         StatusText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>The cloud bobs while the agent works, and swells while the person talks.</summary>
-    private void UpdateCloud()
+    private void UpdateWeather()
     {
-        if (Working(_phase)) Motion.Loop(CloudShift, TranslateTransform.YProperty, 1.5, -2.5, 800);
-        else Motion.To(CloudShift, TranslateTransform.YProperty, 0, 250);
-        ScaleTo(CloudScale, _speaking ? 1.22 : 1, 180, Motion.Out);
+        SkyIcon.Show(_phase switch
+        {
+            AgentPhase.Idle => _gettingReady ? Weather.Windy : Weather.Calm,
+            AgentPhase.Thinking => Weather.Windy,
+            AgentPhase.Acting => Weather.Racing,
+            _ => Weather.Sunny,
+        });
+        SkyIcon.Swell(_speaking);
+
+        if (_breezy == Working(_phase)) return;
+        _breezy = !_breezy;
+        Motion.To(Breeze, OpacityProperty, _breezy ? 1 : 0, 400);
+        foreach (var (streak, time, delay) in new[] { (BreezeTop, 3400, 0.0), (BreezeBottom, 4300, 0.25) })
+        {
+            if (_breezy) Motion.Flow(streak, TranslateTransform.XProperty, -140, Width, time, delay);
+            else Motion.Set(streak, TranslateTransform.XProperty, -140);
+        }
     }
 
     private void UpdateColors()
     {
         var needsPerson = _phase is AgentPhase.TakenOver or AgentPhase.Confirming or AgentPhase.YourTurn;
-        Cloud.Fill = (Brush)FindResource(needsPerson ? "Amber" : "Sky");
-        Shell.BorderBrush = (Brush)FindResource(needsPerson ? "Amber" : IsActive || Working(_phase) ? "Sky" : "Line");
+        Body.SetResourceReference(CloudShape.StrokeProperty, needsPerson ? "SunDeep" : IsActive || Working(_phase) ? "SkyBright" : "Line");
+        Body.StrokeThickness = needsPerson ? 2 : 1.5;
     }
 
     public void SetAsked(string text)
@@ -162,7 +178,7 @@ public partial class BarWindow : Window
     public void ShowReply(string text, bool isError = false)
     {
         ReplyText.Visibility = Visibility.Visible;
-        ReplyText.Foreground = (Brush)FindResource(isError ? "Coral" : "Text");
+        ReplyText.SetResourceReference(TextBlock.ForegroundProperty, isError ? "Coral" : "Text");
         SetupButton.Visibility = Visibility.Collapsed;
         if (ReplyText.Text != text)
         {
@@ -185,6 +201,7 @@ public partial class BarWindow : Window
     public void ClearCard()
     {
         ReplyText.Text = AskedText.Text = "";
+        AskedText.Visibility = Visibility.Collapsed;
         SetupButton.Visibility = Visibility.Collapsed;
         _cardOpen = false;
         SizeCard();
@@ -228,14 +245,16 @@ public partial class BarWindow : Window
     /// <summary>Voice is on but isn't listening yet, so anything said now would be missed.</summary>
     public void SetGettingReady()
     {
+        _gettingReady = true;
         if (_phase == AgentPhase.Idle) ShowStatus("Getting ready");
+        UpdateWeather();
     }
 
     public void SetHearing(bool speaking)
     {
-        _speaking = speaking;
+        (_speaking, _gettingReady) = (speaking, false);
         if (_phase == AgentPhase.Idle) ShowStatus(speaking ? "Hearing you" : VoiceButton.IsChecked == true ? "Listening" : "");
-        UpdateCloud();
+        UpdateWeather();
     }
 
     private void Submit()

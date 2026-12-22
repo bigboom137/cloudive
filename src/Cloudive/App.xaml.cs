@@ -39,6 +39,7 @@ public partial class App : Application, IAgentUi
         }
 
         _settings = AppSettings.Load();
+        Skin.Apply(_settings.Appearance);
         _options = new AgentOptions();
         _foreground = new ForegroundTracker();
         _monitor = new UserInputMonitor();
@@ -183,6 +184,7 @@ public partial class App : Application, IAgentUi
             // A conversation belongs to the model it started with.
             _session.Reset();
             _bar.ClearCard();
+            Skin.Apply(_settings.Appearance);
             ApplySettings();
         };
         _settingsWindow.Show();

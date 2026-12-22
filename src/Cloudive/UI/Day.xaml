@@ -1,0 +1,51 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Daylight: white clouds, blue sky and dark blue writing. The sun marks what needs the person. -->
+    <SolidColorBrush x:Key="Surface" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Haze" Color="#E6F2FB" />
+    <SolidColorBrush x:Key="SurfaceHover" Color="#D9EBF8" />
+    <SolidColorBrush x:Key="Line" Color="#C6DCEC" />
+    <SolidColorBrush x:Key="FieldLine" Color="#7896AD" />
+    <SolidColorBrush x:Key="Text" Color="#12324A" />
+    <SolidColorBrush x:Key="TextQuiet" Color="#46657D" />
+    <SolidColorBrush x:Key="Sky" Color="#0A78C2" />
+    <SolidColorBrush x:Key="SkyBright" Color="#38AEF2" />
+    <SolidColorBrush x:Key="OnSky" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Sun" Color="#FBB324" />
+    <SolidColorBrush x:Key="SunDeep" Color="#D98200" />
+    <SolidColorBrush x:Key="Coral" Color="#D63B4F" />
+    <SolidColorBrush x:Key="OnCoral" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="SkyTop" Color="#0A78C2" />
+    <SolidColorBrush x:Key="FarCloud" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Stars" Color="#00FFFFFF" />
+    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#0A78C2" />
+
+    <LinearGradientBrush x:Key="CloudBody" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFFFF" Offset="0" />
+        <GradientStop Color="#FAFDFF" Offset="0.45" />
+        <GradientStop Color="#DDEEFA" Offset="1" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="CloudIcon" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#5CC4FA" Offset="0" />
+        <GradientStop Color="#1B8FDD" Offset="1" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="SkyBand" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#0A78C2" Offset="0" />
+        <GradientStop Color="#2C9BE3" Offset="0.6" />
+        <GradientStop Color="#7CC6F3" Offset="1" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="Divider" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#00C6DCEC" Offset="0" />
+        <GradientStop Color="#C6DCEC" Offset="0.15" />
+        <GradientStop Color="#C6DCEC" Offset="0.85" />
+        <GradientStop Color="#00C6DCEC" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- What comes out from behind the icon's cloud when it's the person's turn, and what surrounds it. -->
+    <Geometry x:Key="SunBody">M33,22 A11,11 0 1 1 55,22 A11,11 0 1 1 33,22 Z</Geometry>
+    <Geometry x:Key="SunRays">M44,3 L44,6 M57.4,8.6 L55.3,10.7 M63,22 L60,22 M57.4,35.4 L55.3,33.3 M30.6,8.6 L32.7,10.7</Geometry>
+</ResourceDictionary>

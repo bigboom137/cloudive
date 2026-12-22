@@ -5,7 +5,7 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" IsHitTestVisible="False">
     <Grid>
-        <Ellipse x:Name="Ring" Width="52" Height="52" Stroke="{StaticResource Sky}" StrokeThickness="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+        <Ellipse x:Name="Ring" Width="52" Height="52" Stroke="{DynamicResource Sky}" StrokeThickness="4" HorizontalAlignment="Center" VerticalAlignment="Center"
                  RenderTransformOrigin="0.5,0.5">
             <Ellipse.RenderTransform>
                 <ScaleTransform x:Name="RingScale" />
@@ -14,7 +14,7 @@
                 <DropShadowEffect BlurRadius="8" ShadowDepth="0" Opacity="0.7" />
             </Ellipse.Effect>
         </Ellipse>
-        <Border x:Name="LabelBox" Background="{StaticResource Surface}" BorderBrush="{StaticResource Sky}" BorderThickness="1" CornerRadius="9" Padding="11,6"
+        <Border x:Name="LabelBox" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Sky}" BorderThickness="1" CornerRadius="9" Padding="11,6"
                 MaxWidth="300" MaxHeight="62" HorizontalAlignment="Center" VerticalAlignment="Bottom">
             <TextBlock x:Name="LabelText" Style="{StaticResource Body}" TextTrimming="CharacterEllipsis" />
         </Border>

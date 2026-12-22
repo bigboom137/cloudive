@@ -40,8 +40,9 @@ public class WindowTests
     private static void LayOut()
     {
         Motion.Enabled = false;
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.Resources.Source = new Uri("pack://application:,,,/Cloudive;component/UI/Theme.xaml");
+        // The real one, so that its resources are set up as they are in use. Without Run, it doesn't start.
+        var app = new App();
+        app.InitializeComponent();
 
         var settings = new AppSettings();
         var bar = new BarWindow(settings);
@@ -53,6 +54,8 @@ public class WindowTests
         bar.ShowSetup();
         Save(bar, "bar-setup");
         bar.SetAsked("Reply to Priya that I'm running ten minutes late, then put the meeting in my calendar");
+        bar.SetStatus(new AgentStatus(AgentPhase.Thinking, "Thinking"));
+        Save(bar, "bar-thinking");
         bar.SetStatus(new AgentStatus(AgentPhase.Acting, "Typing"));
         bar.ShowReply("Opening your inbox and finding Priya's message.");
         Assert.Equal(Visibility.Collapsed, bar.SendButton.Visibility);
@@ -75,9 +78,101 @@ public class WindowTests
         Assert.InRange(bar.Shell.ActualHeight, 100, bar.Height - bar.Shell.Margin.Bottom - bar.Shell.Margin.Top);
 
         Save(new SettingsWindow(settings), "settings");
+        // Tall enough to show everything without scrolling, with a provider that needs a key.
+        settings.ActiveProvider = "custom";
+        Save(new SettingsWindow(settings) { Height = 1640 }, "settings-all");
+        AssertSameKeys();
+        // Switching has to reach windows that already exist.
+        var open = new SettingsWindow(settings) { Height = 1740 };
+        bar.ConfirmButtons.Visibility = Visibility.Collapsed;
+        bar.SetAsked("Put on some rainy day jazz");
+        bar.SetStatus(new AgentStatus(AgentPhase.Thinking, "Thinking"));
+        var day = Save(bar, "bar-day");
+        Skin.Apply(Appearance.Dark);
+        var night = Save(bar, "bar-night");
+        Assert.True(Brightness(day) > 180);
+        Assert.InRange(Brightness(night), 30, 90);
+        bar.SetStatus(new AgentStatus(AgentPhase.Acting, "Clicking"));
+        bar.ShowReply("Opening your music app.");
+        var workingAtNight = Save(bar, "bar-night-working");
+        bar.SetStatus(new AgentStatus(AgentPhase.Confirming, "Needs your OK"));
+        bar.ShowQuestion("Send \"Running 10 minutes late, sorry!\" to Priya Shah?");
+        Save(bar, "bar-night-confirm");
+        bar.ConfirmButtons.Visibility = Visibility.Collapsed;
+        bar.SetStatus(new AgentStatus(AgentPhase.Idle, ""));
+        bar.ShowReply("Couldn't reach the AI. Check your internet connection.", isError: true);
+        Save(bar, "bar-night-error");
+        Save(open, "settings-night");
+        open.Height = 760;
+        Save(open, "settings-night-top");
+        SaveScene(workingAtNight, "scene-night");
+        Skin.Apply(Appearance.Light);
+
         SaveCursor();
         SaveScene(working);
         Assert.NotNull(idle);
+        FilmWeather();
+    }
+
+    /// <summary>Lets the icon's animations really run, still without showing anything. Each change of weather has to end up looking different.</summary>
+    private static void FilmWeather()
+    {
+        Motion.Enabled = true;
+        var bar = new BarWindow(new AppSettings());
+        bar.SetAsked("Put on some rainy day jazz");
+        var (last, frame) = (new byte[0], 0);
+        foreach (var (phase, text) in new[]
+        {
+            (AgentPhase.Idle, ""), (AgentPhase.Thinking, "Thinking"), (AgentPhase.Acting, "Clicking"),
+            (AgentPhase.Thinking, "Thinking"), (AgentPhase.Confirming, "Needs your OK"), (AgentPhase.Idle, ""),
+        })
+        {
+            bar.SetStatus(new AgentStatus(phase, text));
+            // Pictures take a while, so only take enough to look at when somebody wants them.
+            for (var clock = System.Diagnostics.Stopwatch.StartNew(); clock.ElapsedMilliseconds < (Folder is null ? 500 : 2600);)
+            {
+                Wait(Folder is null ? 500 : 40);
+                if (Folder is not null) Render((FrameworkElement)bar.Content, null, bar.Width, bar.Height, 1, $"film-{frame++:000}");
+            }
+            var now = Pixels(bar.SkyIcon);
+            Assert.False(now.SequenceEqual(last), $"The icon didn't change for {phase}.");
+            last = now;
+        }
+    }
+
+    private static void Wait(int milliseconds)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static byte[] Pixels(FrameworkElement element)
+    {
+        element.Measure(new Size(44, 44));
+        element.Arrange(new Rect(0, 0, 44, 44));
+        var bitmap = new RenderTargetBitmap(44, 44, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(element);
+        var pixels = new byte[44 * 44 * 4];
+        bitmap.CopyPixels(pixels, 44 * 4, 0);
+        return pixels;
+    }
+
+    private static void AssertSameKeys()
+    {
+        static IEnumerable<string> Keys(string name) =>
+            new ResourceDictionary { Source = new Uri($"pack://application:,,,/Cloudive;component/UI/{name}.xaml") }.Keys.Cast<object>().Select(k => k.ToString()!).Order();
+        Assert.Equal(Keys("Day"), Keys("Night"));
+    }
+
+    /// <summary>How light the bar is near its bottom edge, from 0 to 255.</summary>
+    private static double Brightness(BitmapSource bar)
+    {
+        var pixels = new byte[4];
+        bar.CopyPixels(new Int32Rect(bar.PixelWidth / 2, bar.PixelHeight - 80, 1, 1), pixels, 4, 0);
+        return (pixels[0] + pixels[1] + pixels[2]) / 3.0;
     }
 
     /// <summary>The buttons are at the bottom of the card, so a card that is too short hides them.</summary>
@@ -102,7 +197,7 @@ public class WindowTests
     }
 
     /// <summary>A mock desktop with everything that shows while the agent is in control.</summary>
-    private static void SaveScene(BitmapSource bar)
+    private static void SaveScene(BitmapSource bar, string name = "scene")
     {
         var screen = new System.Drawing.Rectangle(0, 0, 1920, 1080);
         var places = Enum.GetValues<EdgeGlow.Edge>().Select(e => (Edge: e, At: EdgeGlow.Place(e, screen))).ToList();
@@ -118,14 +213,19 @@ public class WindowTests
             canvas.Children.Add(element);
         }
         Add(new Border { Background = Brushes.WhiteSmoke, CornerRadius = new CornerRadius(8) }, 360, 150, 1000, 620);
-        foreach (var (edge, at) in places) Add(EdgeGlow.NewStrip(edge), at.X, at.Y, at.Width, at.Height);
+        foreach (var (edge, at) in places)
+        {
+            var strip = EdgeGlow.NewStrip(edge);
+            Motion.Set(EdgeGlow.GustPlace(strip), EdgeGlow.Along(edge), 0); // partway across
+            Add(strip, at.X, at.Y, at.Width, at.Height);
+        }
         Add(new Image { Source = bar }, 960 - bar.Width / 2, 1032 - bar.Height, bar.Width, bar.Height);
         var cursor = new BitmapImage();
         cursor.BeginInit();
         cursor.StreamSource = new MemoryStream(BlueCursor.Png(32));
         cursor.EndInit();
         Add(new Image { Source = cursor }, 820, 430, 32, 32);
-        Render(canvas, null, 1920, 1080, 1, "scene");
+        Render(canvas, null, 1920, 1080, 1, name);
     }
 
     private static BitmapSource Save(Window window, string name) =>

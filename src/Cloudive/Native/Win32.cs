@@ -119,10 +119,13 @@ internal static partial class Win32
 
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
-    public static void UseDarkTitleBar(nint hwnd)
+    /// <summary>Gives the title bar a color, with white writing. Windows 10 only does the writing, on black.</summary>
+    public static void SetTitleBarColor(nint hwnd, System.Windows.Media.Color color)
     {
         var on = 1;
         DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref on, sizeof(int));
+        var bgr = color.R | color.G << 8 | color.B << 16;
+        DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, ref bgr, sizeof(int));
     }
 
     public static Px CursorPosition()

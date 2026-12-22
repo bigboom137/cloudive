@@ -1,0 +1,59 @@
+<UserControl x:Class="Cloudive.UI.SkyIcon"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="44" Height="44" IsHitTestVisible="False" UseLayoutRounding="False">
+    <UserControl.Resources>
+        <Style TargetType="Path">
+            <Setter Property="StrokeStartLineCap" Value="Round" />
+            <Setter Property="StrokeEndLineCap" Value="Round" />
+            <Setter Property="StrokeDashCap" Value="Round" />
+            <Setter Property="StrokeThickness" Value="5" />
+            <Setter Property="Stroke" Value="{DynamicResource SkyBright}" />
+        </Style>
+    </UserControl.Resources>
+
+    <Viewbox>
+        <Canvas Width="64" Height="64">
+            <!-- The sun, or at night the moon, comes out when it's the person's turn. -->
+            <Canvas x:Name="Sun" Opacity="0">
+                <Canvas.RenderTransform>
+                    <TranslateTransform x:Name="SunShift" X="-8" Y="16" />
+                </Canvas.RenderTransform>
+                <Path Stroke="{DynamicResource Sun}" StrokeThickness="3.6" Data="{DynamicResource SunRays}" />
+                <Path Stroke="{x:Null}" Fill="{DynamicResource Sun}" Data="{DynamicResource SunBody}" />
+            </Canvas>
+
+            <!-- Streaks left behind when the cloud is racing along. -->
+            <Canvas x:Name="Trail" Opacity="0">
+                <Path Opacity="0.35" Data="M5,49 L36,49" />
+                <Path x:Name="TrailTop" Data="M5,49 L36,49" />
+                <Path Opacity="0.35" Data="M17,57 L48,57" />
+                <Path x:Name="TrailBottom" Data="M17,57 L48,57" />
+            </Canvas>
+
+            <Path x:Name="Cloud" Stroke="{x:Null}" Fill="{DynamicResource CloudIcon}" Data="{StaticResource CloudOutline}">
+                <Path.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="CloudScale" CenterX="32" CenterY="32" />
+                        <TranslateTransform x:Name="CloudShift" />
+                    </TransformGroup>
+                </Path.RenderTransform>
+            </Path>
+
+            <!-- Blowing wind while the AI thinks: a faint shape that gusts run along. -->
+            <Canvas x:Name="Wind" Opacity="0">
+                <Canvas.RenderTransform>
+                    <TranslateTransform x:Name="WindShift" X="-14" />
+                </Canvas.RenderTransform>
+                <Canvas x:Name="WindShape" Opacity="0.4">
+                    <Path Data="M6,25 L34,25 A8.5,8.5 0 1 0 25.5,16.5" />
+                    <Path Data="M6,36 L47,36 A9,9 0 1 1 38,45" />
+                    <Path Data="M12,47 L24,47 A6,6 0 1 1 18,53" />
+                </Canvas>
+                <Path x:Name="GustTop" Stroke="{DynamicResource Sky}" Data="M6,25 L34,25 A8.5,8.5 0 1 0 25.5,16.5" />
+                <Path x:Name="GustMiddle" Stroke="{DynamicResource Sky}" Data="M6,36 L47,36 A9,9 0 1 1 38,45" />
+                <Path x:Name="GustBottom" Stroke="{DynamicResource Sky}" Data="M12,47 L24,47 A6,6 0 1 1 18,53" />
+            </Canvas>
+        </Canvas>
+    </Viewbox>
+</UserControl>

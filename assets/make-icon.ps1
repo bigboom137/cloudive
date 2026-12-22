@@ -2,7 +2,8 @@
 Add-Type -AssemblyName PresentationCore, WindowsBase
 
 $svg = [xml](Get-Content "$PSScriptRoot/icon.svg" -Raw)
-$cloud, $pointer = $svg.svg.path
+$cloud, $wind = $svg.svg.path[0], $svg.svg.path[1..2]
+$lift = [double]($cloud.transform -replace '.* |\)')
 $sky = [Windows.Media.LinearGradientBrush]::new(
     [Windows.Media.ColorConverter]::ConvertFromString($svg.svg.defs.linearGradient.stop[0].'stop-color'),
     [Windows.Media.ColorConverter]::ConvertFromString($svg.svg.defs.linearGradient.stop[1].'stop-color'), 90)
@@ -12,12 +13,17 @@ function Get-Png([int]$size) {
     $draw = $visual.RenderOpen()
     $draw.PushTransform([Windows.Media.ScaleTransform]::new($size / 64, $size / 64))
     $draw.DrawRoundedRectangle($sky, $null, [Windows.Rect]::new(0, 0, 64, 64), 14, 14)
-    # The pointer is only a smudge at the smallest sizes, so those get a bigger, plain cloud.
-    $small = $size -le 24
-    if ($small) { $draw.PushTransform([Windows.Media.ScaleTransform]::new(1.12, 1.12, 32, 32)) }
-    foreach ($path in $(if ($small) { , $cloud } else { $cloud, $pointer })) {
-        $draw.DrawGeometry([Windows.Media.BrushConverter]::new().ConvertFromString($path.fill), $null, [Windows.Media.Geometry]::Parse($path.d))
+    # The wind is only a smudge at the smallest sizes, so those get a bigger, plain cloud.
+    if ($size -le 24) { $draw.PushTransform([Windows.Media.ScaleTransform]::new(1.12, 1.12, 32, 32)) }
+    else {
+        foreach ($path in $wind) {
+            $pen = [Windows.Media.Pen]::new([Windows.Media.Brushes]::White, [double]$path.'stroke-width')
+            $pen.StartLineCap = $pen.EndLineCap = 'Round'
+            $draw.DrawGeometry($null, $pen, [Windows.Media.Geometry]::Parse($path.d))
+        }
+        $draw.PushTransform([Windows.Media.TranslateTransform]::new(0, $lift))
     }
+    $draw.DrawGeometry([Windows.Media.Brushes]::White, $null, [Windows.Media.Geometry]::Parse($cloud.d))
     $draw.Close()
     $bitmap = [Windows.Media.Imaging.RenderTargetBitmap]::new($size, $size, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
     $bitmap.Render($visual)

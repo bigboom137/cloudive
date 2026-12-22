@@ -36,8 +36,11 @@ public partial class SettingsWindow : Window
         {
             var handle = new WindowInteropHelper(this).Handle;
             Win32.SetWindowDisplayAffinity(handle, Win32.WDA_EXCLUDEFROMCAPTURE);
-            Win32.UseDarkTitleBar(handle);
+            ColorTitleBar();
         };
+
+        Skin.Changed += ColorTitleBar;
+        Closed += (_, _) => Skin.Changed -= ColorTitleBar;
 
         Loaded += (_, _) =>
         {
@@ -46,19 +49,26 @@ public partial class SettingsWindow : Window
             Sections.Opacity = 0;
             Motion.To(Sections, OpacityProperty, 1, 260);
             Motion.To(rise, System.Windows.Media.TranslateTransform.YProperty, 0, 340);
+            foreach (var (cloud, distance, time) in new[] { (FarCloud, 34, 9000), (MiddleCloud, -26, 12000), (NearCloud, 16, 15000) })
+                Motion.Loop(cloud, System.Windows.Media.TranslateTransform.XProperty, 0, distance, time);
         };
 
+        VersionText.Text = $"Cloudive {typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3)}";
         SpeedBox.SelectedIndex = (int)settings.Speed;
         ResumeBox.SelectedIndex = settings.ResumeAfterSeconds switch { 0 => 0, <= 3 => 1, _ => 2 };
         AskBefore.Text = settings.AskBefore;
         Instructions.Text = settings.CustomInstructions;
         Shortcut.Text = settings.Shortcut;
         SpeechBox.SelectedIndex = (int)settings.SpeechQuality;
+        AppearanceBox.SelectedIndex = (int)settings.Appearance;
 
         var drafts = settings.Providers.Select(p => new Draft(p)).ToList();
         Providers.ItemsSource = drafts;
         Providers.SelectedItem = drafts.First(d => d.Provider == settings.Provider);
     }
+
+    private void ColorTitleBar() =>
+        Win32.SetTitleBarColor(new WindowInteropHelper(this).Handle, ((System.Windows.Media.SolidColorBrush)FindResource("SkyTop")).Color);
 
     private void Stash()
     {
@@ -101,7 +111,7 @@ public partial class SettingsWindow : Window
     private async Task CheckPlanAsync()
     {
         PlanNote.Text = "Checking…";
-        PlanNote.Foreground = (System.Windows.Media.Brush)FindResource("Text");
+        PlanNote.SetResourceReference(TextBlock.ForegroundProperty, "Text");
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -110,14 +120,14 @@ public partial class SettingsWindow : Window
         catch (Exception error)
         {
             PlanNote.Text = error is ProviderException ? error.Message : "Couldn't check whether Claude Code is signed in.";
-            PlanNote.Foreground = (System.Windows.Media.Brush)FindResource("Coral");
+            PlanNote.SetResourceReference(TextBlock.ForegroundProperty, "Coral");
         }
     }
 
     private void Note(string text, bool isError = false)
     {
         ModelNote.Text = text;
-        ModelNote.Foreground = (System.Windows.Media.Brush)FindResource(isError ? "Coral" : "TextQuiet");
+        ModelNote.SetResourceReference(TextBlock.ForegroundProperty, isError ? "Coral" : "TextQuiet");
     }
 
     private void OnGetKey(object sender, RoutedEventArgs e)
@@ -187,6 +197,7 @@ public partial class SettingsWindow : Window
         _settings.CustomInstructions = Instructions.Text.Trim();
         _settings.Shortcut = Shortcut.Text.Trim();
         _settings.SpeechQuality = (SpeechQuality)SpeechBox.SelectedIndex;
+        _settings.Appearance = (Appearance)AppearanceBox.SelectedIndex;
         _settings.Save();
         Saved?.Invoke();
         Close();

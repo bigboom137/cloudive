@@ -49,6 +49,30 @@ internal static class Motion
         target.BeginAnimation(property, animation);
     }
 
+    /// <summary>Runs from one value to the other over and over, always the same way, like something blowing past.</summary>
+    /// <param name="delay">How far into each round to start, from 0 to 0.3, so that several don't move as one.</param>
+    public static void Flow(IAnimatable target, DependencyProperty property, double from, double to, int milliseconds, double delay = 0)
+    {
+        if (!Enabled)
+        {
+            Set(target, property, from);
+            return;
+        }
+        var animation = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
+            RepeatBehavior = RepeatBehavior.Forever,
+            KeyFrames =
+            {
+                new DiscreteDoubleKeyFrame(from, KeyTime.FromPercent(0)),
+                new DiscreteDoubleKeyFrame(from, KeyTime.FromPercent(delay)),
+                new EasingDoubleKeyFrame(to, KeyTime.FromPercent(delay + 0.7), new SineEase { EasingMode = EasingMode.EaseInOut }),
+            },
+        };
+        Timeline.SetDesiredFrameRate(animation, 30);
+        target.BeginAnimation(property, animation);
+    }
+
     public static void Set(IAnimatable target, DependencyProperty property, double value)
     {
         target.BeginAnimation(property, null);
