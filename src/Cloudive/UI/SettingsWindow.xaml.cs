@@ -90,7 +90,7 @@ public partial class SettingsWindow : Window
         {
             Model.ItemsSource = ClaudeCode.Models;
             Model.Text = draft.Model;
-            Note("Sonnet is quick and uses less of your plan. Opus is more capable and uses more.");
+            Note("Sonnet is quick and costs less to use. Opus is more capable and costs more.");
             _ = CheckPlanAsync();
         }
         else Note("It has to be able to see images and use tools.");
@@ -103,7 +103,7 @@ public partial class SettingsWindow : Window
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            PlanNote.Text = $"Signed in on your {await ClaudeCode.CheckAsync(limit.Token)} plan.";
+            PlanNote.Text = await ClaudeCode.CheckAsync(limit.Token);
         }
         catch (Exception error)
         {

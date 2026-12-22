@@ -18,7 +18,7 @@ internal interface ILineProcess : IDisposable
 
 /// <summary>
 /// Finds and runs the person's own copy of Claude Code. Cloudive never sees their login: signing in happens in
-/// Claude Code itself, and usage counts against whatever plan they signed in with.
+/// Claude Code itself, and any way of signing in that Claude Code supports works here.
 /// </summary>
 internal static class ClaudeCode
 {
@@ -36,7 +36,15 @@ internal static class ClaudeCode
         return null;
     }
 
-    /// <summary>Checks that Claude Code is installed and signed in with a plan, and says which one.</summary>
+    // Left behind when Cloudive is itself started from a Claude Code session, and confusing to a new one. Anything
+    // that affects signing in is deliberately not here, because that is between the person and Claude Code.
+    private static readonly string[] SessionVariables =
+    [
+        "CLAUDECODE", "CLAUDE_PID", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_TASK_LIST_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENABLE_CFC",
+    ];
+
+    /// <summary>Checks that Claude Code is installed and signed in, and says how, since that decides who pays for usage.</summary>
     /// <exception cref="ProviderException">It isn't.</exception>
     public static async Task<string> CheckAsync(CancellationToken ct)
     {
@@ -58,10 +66,18 @@ internal static class ClaudeCode
         try { status = JsonNode.Parse(output); }
         catch (JsonException) { throw new ProviderException("Claude Code didn't say whether you're signed in. Update it and try again."); }
         if ((bool?)status?["loggedIn"] != true) throw new ProviderException("Claude Code isn't signed in. Open a terminal, run claude, and sign in there.");
-        if (status["authMethod"]?.ToString() != "claude.ai") throw new ProviderException("Claude Code is signed in with an API key, not a plan. Run claude auth login in a terminal to use your plan.");
-        var plan = status["subscriptionType"]?.ToString() ?? "";
-        return plan.Length == 0 ? "Claude" : $"Claude {char.ToUpperInvariant(plan[0])}{plan[1..]}";
+        return Describe(status["authMethod"]?.ToString(), status["subscriptionType"]?.ToString());
     }
+
+    internal static string Describe(string? method, string? plan) => method switch
+    {
+        "claude.ai" or "oauth_token" => plan is { Length: > 0 }
+            ? $"Signed in on your Claude {char.ToUpperInvariant(plan[0])}{plan[1..]} plan. Usage counts toward its limits."
+            : "Signed in with your Claude account. Usage counts toward your plan's limits.",
+        "api_key" or "api_key_helper" => "Signed in with an API key. Usage is billed to that key.",
+        "third_party" => "Signed in through a cloud provider. Usage is billed by that provider.",
+        _ => "Signed in.",
+    };
 
     public static ILineProcess Start(IEnumerable<string> arguments, IReadOnlyDictionary<string, string> environment) =>
         new Running(Process.Start(StartInfo(arguments, environment)) ?? throw new ProviderException("Couldn't start Claude Code."));
@@ -84,14 +100,7 @@ internal static class ClaudeCode
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
 
-        // An API key in the environment would be charged instead of the plan, and leftovers from a Claude Code
-        // session that Cloudive was started from would confuse the new one.
-        foreach (var name in info.Environment.Keys.ToList())
-        {
-            if (name.StartsWith("ANTHROPIC_", StringComparison.OrdinalIgnoreCase) ||
-                (name.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase) && !name.Equals("CLAUDE_CONFIG_DIR", StringComparison.OrdinalIgnoreCase)))
-                info.Environment.Remove(name);
-        }
+        foreach (var name in SessionVariables) info.Environment.Remove(name);
         foreach (var (name, value) in environment ?? new Dictionary<string, string>()) info.Environment[name] = value;
         return info;
     }

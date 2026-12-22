@@ -25,7 +25,7 @@
                 <StackPanel x:Name="PlanPanel" Visibility="Collapsed">
                     <TextBlock Style="{StaticResource Label}" Text="Sign-in" />
                     <TextBlock x:Name="PlanNote" Style="{StaticResource Body}" />
-                    <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="This runs the Claude Code app on this PC, so it counts toward your plan's usage limits, along with everything else you use Claude for. No API key needed. Cloudive never sees your login." />
+                    <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="This runs the Claude Code app on this PC, signed in however you've set it up there: a Claude plan, an API key or a cloud provider. Cloudive never sees your login." />
                 </StackPanel>
 
                 <StackPanel x:Name="KeyPanel">

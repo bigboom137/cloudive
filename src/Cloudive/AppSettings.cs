@@ -50,6 +50,8 @@ public sealed class AppSettings
 
         // Providers added in newer versions go where a new install would have them.
         var presets = ProviderSettings.Presets();
+        foreach (var provider in settings.Providers)
+            if (presets.Find(p => p.Id == provider.Id) is { } preset) provider.Name = preset.Name;
         for (var i = 0; i < presets.Count; i++)
             if (settings.Providers.All(p => p.Id != presets[i].Id)) settings.Providers.Insert(Math.Min(i, settings.Providers.Count), presets[i]);
         return settings;

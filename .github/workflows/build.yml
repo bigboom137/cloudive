@@ -42,6 +42,10 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME doesn't match version $version in Cloudive.csproj." }
           dotnet publish src/Cloudive -c Release -p:SelfContained=true -o dist/app
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item installer/licenses dist/licenses -Recurse
+          $dotnet = Split-Path (Get-Command dotnet).Source
+          Copy-Item "$dotnet/LICENSE.txt" dist/licenses/dotnet-LICENSE.txt
+          Copy-Item "$dotnet/ThirdPartyNotices.txt" dist/licenses/dotnet-ThirdPartyNotices.txt
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
           & $iscc "/DVersion=$version" installer/cloudive.iss
@@ -55,6 +59,7 @@ jobs:
           $setup = Start-Process dist/CloudiveSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($setup.ExitCode) { throw "Setup failed with $($setup.ExitCode)." }
           if (-not (Test-Path $link)) { throw 'No Start menu shortcut.' }
+          if ((Get-ChildItem "$app\licenses").Count -lt 4) { throw 'License files are missing.' }
 
           # Use only the .NET that came with it, as on a PC that has none.
           $env:DOTNET_ROOT = $null

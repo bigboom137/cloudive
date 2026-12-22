@@ -36,6 +36,7 @@ Name: desktopicon; Description: "Add a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "..\dist\app\*"; DestDir: "{app}"; Excludes: "*.pdb,\runtimes\win-arm64\*,\runtimes\win-x86\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Cloudive"; Filename: "{app}\Cloudive.exe"

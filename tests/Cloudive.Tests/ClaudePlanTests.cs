@@ -113,6 +113,14 @@ public class ClaudePlanTests(ITestOutputHelper output)
         Assert.DoesNotContain(claude.Arguments, a => a.Contains(claude.Environment["CLOUDIVE_TOKEN"]));
     }
 
+    [Theory]
+    [InlineData("claude.ai", "pro", "Claude Pro plan")]
+    [InlineData("api_key", null, "billed to that key")]
+    [InlineData("api_key_helper", null, "billed to that key")]
+    [InlineData("third_party", null, "cloud provider")]
+    [InlineData("something_new", null, "Signed in")]
+    public void Accepts_every_way_of_signing_in(string method, string? plan, string expected) => Assert.Contains(expected, ClaudeCode.Describe(method, plan));
+
     [Fact]
     public async Task Tool_server_turns_away_strangers()
     {

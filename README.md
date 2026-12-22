@@ -14,7 +14,7 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 
 | AI | Needs |
 | --- | --- |
-| Claude (your plan) | [Claude Code](https://claude.com/claude-code), signed in with your Claude subscription. Usage counts toward your plan's limits. |
+| Claude (via Claude Code) | [Claude Code](https://claude.com/claude-code), installed and signed in however you like: a Claude plan, an API key or a cloud provider. On a plan, usage counts toward its limits. |
 | Claude, OpenAI, Gemini, OpenRouter | An API key. The provider charges for usage, separately from any chat subscription. |
 | Ollama | Nothing. It runs on your PC, and you need a model that can see images and use tools. |
 | Other | The address of any OpenAI-compatible API, such as LM Studio or Groq. |
@@ -40,7 +40,7 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 
 It takes a screenshot, asks the model for the next few actions, carries them out, and repeats.
 
-"Claude (your plan)" runs your own copy of Claude Code in the background, with its file and command tools turned off and only Cloudive's mouse and keyboard tools turned on. Cloudive never handles your login. This is for your own use: Anthropic [doesn't allow](https://code.claude.com/docs/en/legal-and-compliance) developers to offer Claude plan sign-in or limits in products for other people without approval, so read those terms before sharing the app with that option in it.
+"Claude (via Claude Code)" runs the unmodified copy of Claude Code you installed yourself, with its file and command tools turned off and only Cloudive's mouse and keyboard tools turned on. You sign in inside Claude Code, and Cloudive never sees your login. How you may use a Claude plan is between you and Anthropic: see [their terms](https://code.claude.com/docs/en/legal-and-compliance).
 
 | Folder | What's there |
 | --- | --- |
@@ -72,3 +72,7 @@ Three tests do nothing unless you ask for them:
 - `CLOUDIVE_PLAN=1` has Claude fill in a drawn form, using a little of your plan's limits. It doesn't touch your screen.
 - `CLOUDIVE_RENDER=<folder>` saves pictures of each window. Nothing appears on screen.
 - `CLOUDIVE_LIVE=<folder>` runs the real app against a small test window with a scripted model. **It takes over the mouse for several seconds, and saves screenshots of your desktop to that folder.** Don't touch anything until it finishes.
+
+## Credits
+
+Cloudive is an independent project. It isn't made or endorsed by Anthropic, OpenAI or Google. The open-source software it includes is listed in [installer/licenses](installer/licenses/THIRD-PARTY-NOTICES.txt).

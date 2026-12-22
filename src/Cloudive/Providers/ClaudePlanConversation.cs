@@ -9,7 +9,7 @@ using Cloudive.Native;
 namespace Cloudive.Providers;
 
 /// <summary>
-/// Claude on the person's own plan, through the Claude Code they're signed in to. Claude Code runs its own loop and
+/// Claude, through the person's own Claude Code and however they're signed in to it. Claude Code runs its own loop and
 /// calls Cloudive's tools, so this turns that inside out: each tool call it makes becomes the next turn here, and
 /// the call is left waiting until the result is ready.
 /// </summary>
@@ -132,7 +132,8 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
             "--model", _model,
             "--effort", _speed switch { Speed.Deliberate => "high", Speed.Balanced => "medium", _ => "low" },
             "--system-prompt", _system,
-            // Only Cloudive's tools: no shell, no files, and nothing from the person's own Claude Code setup.
+            // Only Cloudive's tools: no shell, no files, and none of the person's own Claude Code add-ons. Their
+            // settings file still has to load, because it can hold how they sign in.
             "--tools", "",
             "--strict-mcp-config",
             "--mcp-config", new JsonObject
@@ -149,7 +150,8 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                 },
             }.ToJsonString(),
             "--allowedTools", string.Join(',', tools.Select(t => $"mcp__{Server}__{t.Name}")),
-            "--setting-sources", "",
+            "--setting-sources", "user",
+            "--settings", """{"disableAllHooks":true}""",
             "--disable-slash-commands",
             // Otherwise every screenshot would be saved in Claude Code's history.
             "--no-session-persistence",
@@ -162,6 +164,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
             ["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] = "86400000",
             ["MAX_MCP_OUTPUT_TOKENS"] = "200000",
             ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1",
+            ["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1",
         });
         _ = ReadAsync(_process);
     }

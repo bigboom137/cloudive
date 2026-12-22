@@ -35,7 +35,7 @@ public sealed class ProviderSettings
     public static List<ProviderSettings> Presets() =>
     [
         // Sonnet, because Opus uses up a plan's limits faster.
-        new() { Id = "claude-plan", Name = "Claude (your plan)", Protocol = Protocol.ClaudeCode, Model = "sonnet", MaxImageEdge = 1568 },
+        new() { Id = "claude-plan", Name = "Claude (via Claude Code)", Protocol = Protocol.ClaudeCode, Model = "sonnet", MaxImageEdge = 1568 },
         new() { Id = "claude", Name = "Claude (API key)", Protocol = Protocol.Anthropic, BaseUrl = "https://api.anthropic.com", Model = "claude-opus-5-6" },
         new() { Id = "openai", Name = "OpenAI", Protocol = Protocol.OpenAiResponses, BaseUrl = "https://api.openai.com/v1", Model = "gpt-6.2-sol" },
         new() { Id = "gemini", Name = "Gemini", Protocol = Protocol.ChatCompletions, BaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai", Model = "gemini-3.8-flash", Coordinates = CoordinateStyle.Grid1000 },
