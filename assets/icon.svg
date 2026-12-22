@@ -1,4 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0284c7"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">C</text>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#sky)"/>
+  <path fill="#ffffff" d="M19.3 48A10.5 10.5 0 0 1 18.1 27.1A14.5 14.5 0 0 1 45.9 26.2A11 11 0 0 1 45.3 48Z"/>
+  <path fill="#0369a1" d="M26 23L26 41.7L30.6 37.5L33.7 44.6L37 43.1L33.9 36.3L40.1 36.3Z"/>
 </svg>

@@ -1,0 +1,92 @@
+name: Build
+
+# Every push is tested and builds an installer. Pushing a tag such as v0.1.0 also publishes it as a release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test tests/Cloudive.Tests
+
+      # Nobody is using this machine, so the test that takes over the mouse can run here.
+      - name: Operate a real window
+        env:
+          CLOUDIVE_LIVE: ${{ github.workspace }}\dist\live
+        run: dotnet test tests/Cloudive.Tests --no-build --filter Operates_a_real_window --logger "console;verbosity=detailed"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-test
+          path: dist/live
+          if-no-files-found: ignore
+
+      - name: Build the installer
+        run: |
+          $version = ([xml](Get-Content src/Cloudive/Cloudive.csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME doesn't match version $version in Cloudive.csproj." }
+          dotnet publish src/Cloudive -c Release -p:SelfContained=true -o dist/app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          & $iscc "/DVersion=$version" installer/cloudive.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item dist/CloudiveSetup.exe | Format-List Name, Length
+
+      - name: Install, open and uninstall
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Cloudive"
+          $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Cloudive.lnk"
+          $setup = Start-Process dist/CloudiveSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($setup.ExitCode) { throw "Setup failed with $($setup.ExitCode)." }
+          if (-not (Test-Path $link)) { throw 'No Start menu shortcut.' }
+
+          # Use only the .NET that came with it, as on a PC that has none.
+          $env:DOTNET_ROOT = $null
+          $running = Start-Process "$app\Cloudive.exe" -PassThru
+          Start-Sleep 10
+          $running.Refresh()
+          if ($running.HasExited) { throw "Cloudive closed by itself with $($running.ExitCode)." }
+          if (-not $running.Responding) { throw 'Cloudive is not responding.' }
+          Stop-Process $running
+          $running.WaitForExit()
+
+          Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          Start-Sleep 3
+          if ((Test-Path "$app\Cloudive.exe") -or (Test-Path $link)) { throw 'Uninstalling left files behind.' }
+          'Installed, opened and uninstalled.'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CloudiveSetup
+          path: dist/CloudiveSetup.exe
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: CloudiveSetup
+      - run: gh release create "$GITHUB_REF_NAME" CloudiveSetup.exe --verify-tag --title "Cloudive ${GITHUB_REF_NAME#v}" --notes-file "installer/notes/$GITHUB_REF_NAME.md"
+        env:
+          GH_TOKEN: ${{ github.token }}

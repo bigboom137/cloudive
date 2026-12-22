@@ -1,5 +1,74 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# cloudive
+# Cloudive
 
-Created in [T3 Code](https://t3.codes).
+Tell your PC what to do, and an AI does it with your mouse and keyboard while you watch. It's inspired by OpenAI's Skydive, but it runs on Windows and works with whichever AI you choose.
+
+## Install it
+
+You need Windows 10 (version 2004) or later on a 64-bit PC. Download **CloudiveSetup.exe** from this repository's Releases page and run it.
+
+Windows may say it "protected your PC", because the installer isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
+
+If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, open Settings and pick an AI. Press **Ctrl+Space** to bring up the bar from anywhere.
+
+| AI | Needs |
+| --- | --- |
+| Claude (your plan) | [Claude Code](https://claude.com/claude-code), signed in with your Claude subscription. Usage counts toward your plan's limits. |
+| Claude, OpenAI, Gemini, OpenRouter | An API key. The provider charges for usage, separately from any chat subscription. |
+| Ollama | Nothing. It runs on your PC, and you need a model that can see images and use tools. |
+| Other | The address of any OpenAI-compatible API, such as LM Studio or Groq. |
+
+## Use it
+
+- **Type or talk.** The microphone button keeps listening until you turn it off. The first use downloads a 60 MB speech model.
+- **Change course** at any time by sending another message.
+- **See who has control.** While the AI has the mouse, the pointer turns blue and the edge of the screen glows.
+- **Take over** by using your mouse or keyboard. The AI pauses until you hand back control.
+- **Stop** with the stop button, by pressing Esc twice, or by saying "stop".
+- **Show me** (the pointer button) highlights where to click and leaves the clicking to you.
+
+## What to know before you trust it
+
+- During a task, screenshots of the monitor you're using go to the AI you chose. Close anything private first. Speech is turned into text on your PC, and API keys are encrypted for your Windows account.
+- The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. Some apps don't tell Windows what their buttons are called, so this can miss things.
+- Web pages and emails can contain text written to trick an AI. It's told to ignore such instructions, but no AI does so every time. Watch what it does, and don't use it for banking.
+- If Cloudive is ended from Task Manager partway through a task, the pointer can stay blue. Open Cloudive again to put it back.
+- It can't control apps running as administrator, or Windows' own permission prompts.
+
+## How it works
+
+It takes a screenshot, asks the model for the next few actions, carries them out, and repeats.
+
+"Claude (your plan)" runs your own copy of Claude Code in the background, with its file and command tools turned off and only Cloudive's mouse and keyboard tools turned on. Cloudive never handles your login. This is for your own use: Anthropic [doesn't allow](https://code.claude.com/docs/en/legal-and-compliance) developers to offer Claude plan sign-in or limits in products for other people without approval, so read those terms before sharing the app with that option in it.
+
+| Folder | What's there |
+| --- | --- |
+| `src/Cloudive/Agent` | The loop, the instructions given to the model, and the safety checks |
+| `src/Cloudive/Providers` | One adapter each for Claude, OpenAI and OpenAI-compatible APIs |
+| `src/Cloudive/Native` | Screen capture, mouse and keyboard |
+| `src/Cloudive/Voice` | Speech recognition |
+| `src/Cloudive/UI` | The bar, the pointer and Settings |
+
+## Build it
+
+With the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) installed:
+
+```powershell
+dotnet publish src/Cloudive -c Release -o publish
+.\publish\Cloudive.exe
+```
+
+To release a new version, change `Version` in `src/Cloudive/Cloudive.csproj`, describe it in `installer/notes/v<version>.md`, commit, and push a tag such as `v0.2.0`. GitHub tests it, builds the installer and publishes the release.
+
+## Test it
+
+```powershell
+dotnet test tests/Cloudive.Tests
+```
+
+Three tests do nothing unless you ask for them:
+
+- `CLOUDIVE_PLAN=1` has Claude fill in a drawn form, using a little of your plan's limits. It doesn't touch your screen.
+- `CLOUDIVE_RENDER=<folder>` saves pictures of each window. Nothing appears on screen.
+- `CLOUDIVE_LIVE=<folder>` runs the real app against a small test window with a scripted model. **It takes over the mouse for several seconds, and saves screenshots of your desktop to that folder.** Don't touch anything until it finishes.

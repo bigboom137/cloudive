@@ -1,0 +1,474 @@
+using System.Collections.Concurrent;
+using Cloudive.Native;
+using Cloudive.Providers;
+
+namespace Cloudive.Agent;
+
+public enum AgentPhase { Idle, Thinking, Acting, TakenOver, Confirming, YourTurn }
+
+public sealed record AgentStatus(AgentPhase Phase, string Text);
+
+/// <summary>What the loop needs from the user interface. Calls arrive on background threads.</summary>
+public interface IAgentUi
+{
+    void Status(AgentStatus status);
+    void Say(string text);
+    void Fail(string message);
+    Task<bool> ConfirmAsync(string question, CancellationToken ct);
+    void Point(Px screenPosition, string label);
+    void ClearPointer();
+}
+
+public sealed class AgentOptions
+{
+    public Speed Speed { get; set; } = Speed.Balanced;
+    public bool ShowMe { get; set; }
+    public RiskGuard Guard { get; set; } = new([]);
+    /// <summary>How long the person must be still before the agent carries on by itself. Null waits for them to say so.</summary>
+    public TimeSpan? ResumeAfter { get; set; }
+    public int MaxSteps { get; set; } = 100;
+}
+
+/// <summary>
+/// Runs a task: ask the model, do what it says, show it the result, repeat. Handles being redirected,
+/// interrupted, taken over and stopped at any point in that loop.
+/// </summary>
+public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions options, Func<IConversation> newConversation)
+{
+    // The first of these is the wording Claude's computer toolset asks for.
+    private const string SkippedAfterFailure = "Not executed: an earlier computer action in this turn failed.";
+    private const string SkippedTakeover = "Not executed: the user took control of the mouse and keyboard, and has now handed it back.";
+    private const string SkippedRedirect = "Not executed: the user sent a new message.";
+    private const string SkippedStop = "Not executed: the user pressed Stop.";
+
+    private readonly object _sync = new();
+    private readonly ConcurrentQueue<string> _inbox = new();
+    private IConversation? _conversation;
+    private bool _running;
+    private AgentPhase _phase = AgentPhase.Idle;
+    private CancellationTokenSource _stop = new();
+    private CancellationTokenSource _redirect = new();
+    private CancellationTokenSource _hands = new();
+    private TaskCompletionSource? _gate;
+    private bool _takenOver, _composing;
+    private DateTime _lastActivity, _graceUntil;
+    private TaskCompletionSource? _userActed;
+    private (string Control, DateTime At)? _approval;
+
+    public bool Running { get { lock (_sync) return _running; } }
+
+    /// <summary>Starts a task, or redirects the one in progress.</summary>
+    public Task SubmitAsync(string text)
+    {
+        lock (_sync)
+        {
+            _inbox.Enqueue(text);
+            _takenOver = false;
+            _composing = false;
+            _graceUntil = DateTime.UtcNow.AddSeconds(1);
+            OpenGateIfClear();
+            if (_running)
+            {
+                _ = _redirect.CancelAsync();
+                return Task.CompletedTask;
+            }
+            _running = true;
+            _stop = new CancellationTokenSource();
+        }
+        return Task.Run(RunAsync);
+    }
+
+    public void Stop()
+    {
+        lock (_sync)
+        {
+            if (!_running) return;
+            _inbox.Clear();
+            _ = _stop.CancelAsync();
+        }
+        desktop.ReleaseAll();
+    }
+
+    /// <summary>Forgets the conversation so the next task starts clean.</summary>
+    public void Reset()
+    {
+        Stop();
+        lock (_sync)
+        {
+            (_conversation as IDisposable)?.Dispose();
+            _conversation = null;
+        }
+    }
+
+    /// <summary>The person used their mouse or keyboard.</summary>
+    public void OnUserActivity(UserActivity activity)
+    {
+        lock (_sync)
+        {
+            _lastActivity = DateTime.UtcNow;
+            if (activity != UserActivity.Move) _userActed?.TrySetResult();
+            if (!_running || _takenOver || options.ShowMe || _phase is not (AgentPhase.Thinking or AgentPhase.Acting)) return;
+            // Right after pressing Enter or a button, the person's hand is still on the mouse.
+            if (activity == UserActivity.Move && DateTime.UtcNow < _graceUntil) return;
+            _takenOver = true;
+            CloseGate();
+        }
+        ui.Status(new AgentStatus(AgentPhase.TakenOver, "You're in control"));
+        if (options.ResumeAfter is { } quiet) _ = ResumeWhenQuietAsync(quiet);
+    }
+
+    public void Resume()
+    {
+        lock (_sync)
+        {
+            _takenOver = false;
+            _graceUntil = DateTime.UtcNow.AddSeconds(1);
+            OpenGateIfClear();
+        }
+    }
+
+    /// <summary>Holds the agent still while the person is typing a message to it.</summary>
+    public void SetComposing(bool composing)
+    {
+        lock (_sync)
+        {
+            if (_composing == composing) return;
+            _composing = composing;
+            if (composing) CloseGate();
+            else OpenGateIfClear();
+        }
+    }
+
+    private async Task ResumeWhenQuietAsync(TimeSpan quiet)
+    {
+        while (true)
+        {
+            await Task.Delay(250);
+            lock (_sync)
+            {
+                if (!_takenOver || !_running) return;
+                if (DateTime.UtcNow - _lastActivity < quiet) continue;
+            }
+            Resume();
+            return;
+        }
+    }
+
+    private void CloseGate()
+    {
+        _gate ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Async, because cancelling can otherwise run the agent loop right here, inside the lock.
+        _ = _hands.CancelAsync();
+    }
+
+    private void OpenGateIfClear()
+    {
+        if (_takenOver || _composing || _gate is null) return;
+        _gate.TrySetResult();
+        _gate = null;
+        _hands = new CancellationTokenSource();
+    }
+
+    private void SetPhase(AgentPhase phase, string text)
+    {
+        lock (_sync) _phase = phase;
+        ui.Status(new AgentStatus(phase, text));
+    }
+
+    /// <summary>Waits while the person has control. Returns whether it had to.</summary>
+    private async Task<bool> WaitForGateAsync(CancellationToken stop)
+    {
+        var waited = false;
+        while (true)
+        {
+            Task? gate;
+            lock (_sync) gate = _gate?.Task;
+            if (gate is null) return waited;
+            waited = true;
+            await gate.WaitAsync(stop);
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        var stop = _stop.Token;
+        try
+        {
+            desktop.SelectScreen();
+            var conversation = _conversation ??= newConversation();
+            var seen = false; // Whether the model already has a screenshot of how things are now.
+            for (var step = 0; ; step++)
+            {
+                stop.ThrowIfCancellationRequested();
+                lock (_sync) if (_redirect.IsCancellationRequested) _redirect = new CancellationTokenSource();
+                if (DrainInbox() is { } message)
+                {
+                    conversation.AddUser(Frame(message), seen ? null : desktop.Capture());
+                }
+
+                SetPhase(AgentPhase.Thinking, "Thinking");
+                if (await AskAsync(conversation, stop) is not { } turn)
+                {
+                    seen = false;
+                    continue;
+                }
+
+                if (turn.Text.Length > 0) ui.Say(turn.Text);
+                if (turn.Calls.Count == 0)
+                {
+                    lock (_sync)
+                    {
+                        if (_inbox.IsEmpty)
+                        {
+                            _running = false;
+                            break;
+                        }
+                    }
+                    seen = false;
+                    continue;
+                }
+
+                await ActAsync(conversation, turn.Calls, stop);
+                seen = true;
+
+                if (step + 1 >= options.MaxSteps)
+                {
+                    ui.Say($"I've taken {options.MaxSteps} steps, so I've paused. Say continue if you want me to keep going.");
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            ui.Fail(e is ProviderException or InvalidOperationException ? e.Message : $"Something went wrong: {e.Message}");
+        }
+        finally
+        {
+            desktop.ReleaseAll();
+            ui.ClearPointer();
+            var restart = false;
+            lock (_sync)
+            {
+                _takenOver = false;
+                OpenGateIfClear();
+                _approval = null;
+                _running = false;
+                // A message sent while an error was being reported shouldn't get lost.
+                if (!_inbox.IsEmpty)
+                {
+                    restart = _running = true;
+                    _stop = new CancellationTokenSource();
+                }
+            }
+            if (restart) _ = Task.Run(RunAsync);
+            else SetPhase(AgentPhase.Idle, "Ready");
+        }
+    }
+
+    private string? DrainInbox()
+    {
+        var parts = new List<string>();
+        while (_inbox.TryDequeue(out var text)) parts.Add(text);
+        return parts.Count == 0 ? null : string.Join("\n", parts);
+    }
+
+    private string Frame(string message) => options.ShowMe ? $"{message}\n\n(Show me mode is on.)" : message;
+
+    /// <summary>Gets the model's next turn, or null if a new message arrived first.</summary>
+    private async Task<ModelTurn?> AskAsync(IConversation conversation, CancellationToken stop)
+    {
+        CancellationToken redirect;
+        lock (_sync) redirect = _redirect.Token;
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(stop, redirect);
+        try { return await conversation.NextAsync(either.Token); }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested && redirect.IsCancellationRequested) { return null; }
+    }
+
+    private async Task ActAsync(IConversation conversation, IReadOnlyList<ToolCall> calls, CancellationToken stop)
+    {
+        var outcomes = new List<ToolOutcome>();
+        string? skip = null;
+        try
+        {
+            foreach (var call in calls)
+            {
+                if (skip is not null)
+                {
+                    outcomes.Add(ToolOutcome.Error(call, skip));
+                    continue;
+                }
+                if (call.Problem is { } problem)
+                {
+                    outcomes.Add(ToolOutcome.Error(call, problem));
+                    skip = SkippedAfterFailure;
+                    continue;
+                }
+
+                var notes = new List<string>();
+                Shot? image = null;
+                string? failure = null;
+                var done = 0;
+                foreach (var action in call.Actions)
+                {
+                    (var note, var shot, failure, skip) = await DoAsync(action, stop);
+                    if (failure is not null) break;
+                    done++;
+                    if (note is not null) notes.Add(note);
+                    image = shot ?? image;
+                }
+
+                if (failure is null) outcomes.Add(new ToolOutcome(call, false, notes.Count == 0 ? "OK" : string.Join("\n", notes), image));
+                else
+                {
+                    if (call.Actions.Count > 1) failure = $"{done} of {call.Actions.Count} actions ran. Then: {failure}";
+                    outcomes.Add(ToolOutcome.Error(call, failure));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // Every call needs an answer, or the conversation can't be continued later.
+            foreach (var call in calls.Skip(outcomes.Count)) outcomes.Add(ToolOutcome.Error(call, SkippedStop));
+            conversation.AddResults(outcomes, null);
+            throw;
+        }
+
+        Shot? current = null;
+        if (outcomes[^1].Image is null)
+        {
+            try { current = await desktop.CaptureSettledAsync(stop); }
+            catch (OperationCanceledException)
+            {
+                conversation.AddResults(outcomes, null);
+                throw;
+            }
+            catch (InvalidOperationException e)
+            {
+                conversation.AddResults(outcomes, null);
+                throw new InvalidOperationException(e.Message, e);
+            }
+        }
+        conversation.AddResults(outcomes, current);
+    }
+
+    private readonly record struct Done(string? Note, Shot? Shot, string? Failure, string? Skip);
+
+    private async Task<Done> DoAsync(ComputerAction action, CancellationToken stop)
+    {
+        static Done Failed(string why, string skip) => new(null, null, why, skip);
+
+        if (await WaitForGateAsync(stop)) return Failed(SkippedTakeover, SkippedTakeover);
+        if (!_inbox.IsEmpty) return Failed(SkippedRedirect, SkippedRedirect);
+
+        if (options.ShowMe && action.ChangesThings)
+            return Failed("Show me mode is on, so you can't click or type. Use point_at to show the user where, then wait_for_user.", SkippedAfterFailure);
+
+        CancellationToken hands;
+        lock (_sync) hands = _hands.Token;
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(stop, hands);
+        try
+        {
+            switch (action.Kind)
+            {
+                case ActionKind.Screenshot:
+                    SetPhase(AgentPhase.Acting, action.Status);
+                    return new Done(null, await desktop.CaptureSettledAsync(either.Token), null, null);
+
+                case ActionKind.Zoom:
+                    SetPhase(AgentPhase.Acting, action.Status);
+                    var (a, b) = action.Region!.Value;
+                    return new Done(null, desktop.View.CaptureRegion(a, b), null, null);
+
+                case ActionKind.CursorPosition:
+                    return new Done($"{desktop.Cursor.X}, {desktop.Cursor.Y}", null, null, null);
+
+                case ActionKind.PointAt:
+                    ui.Point(desktop.View.ToScreen(action.At!.Value), action.Text);
+                    return new Done("The user can see the highlight.", null, null, null);
+
+                case ActionKind.WaitForUser:
+                    return await WaitForUserAsync(stop);
+
+                case ActionKind.Confirm:
+                    if (!await ConfirmAsync(action.Text, stop)) return Failed("The user declined. Don't do this step another way.", SkippedAfterFailure);
+                    _approval = (action.Control, DateTime.UtcNow);
+                    return new Done($"The user approved. You may now use {action.Control} once.", null, null, null);
+            }
+
+            if (options.Guard.Check(action, await desktop.InspectAsync(action)) is { } risk && !SpendApproval(risk.Control))
+            {
+                if (!await ConfirmAsync(risk.Question, stop)) return Failed("The user declined. Don't do this step another way.", SkippedAfterFailure);
+            }
+
+            either.Token.ThrowIfCancellationRequested();
+            SetPhase(AgentPhase.Acting, action.Status);
+            ui.ClearPointer();
+            await desktop.PerformAsync(action, options.Speed, either.Token);
+            return default;
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        {
+            await WaitForGateAsync(stop);
+            return Failed("Interrupted partway: the user took control of the mouse and keyboard, and has now handed it back.", SkippedTakeover);
+        }
+        catch (ArgumentException e)
+        {
+            return Failed(e.Message, SkippedAfterFailure);
+        }
+    }
+
+    private bool SpendApproval(string control)
+    {
+        if (_approval is not { } approval || DateTime.UtcNow - approval.At > TimeSpan.FromMinutes(2) || !RiskGuard.Covers(approval.Control, control)) return false;
+        _approval = null;
+        return true;
+    }
+
+    private async Task<bool> ConfirmAsync(string question, CancellationToken stop)
+    {
+        SetPhase(AgentPhase.Confirming, "Needs your OK");
+        CancellationToken redirect;
+        lock (_sync) redirect = _redirect.Token;
+        // Sending a new message instead of answering counts as a no.
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(stop, redirect);
+        try { return await ui.ConfirmAsync(question, either.Token); }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return false; }
+        finally { lock (_sync) _graceUntil = DateTime.UtcNow.AddSeconds(1); }
+    }
+
+    private async Task<Done> WaitForUserAsync(CancellationToken stop)
+    {
+        SetPhase(AgentPhase.YourTurn, "Your turn");
+        TaskCompletionSource acted;
+        CancellationToken redirect;
+        lock (_sync)
+        {
+            acted = _userActed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            redirect = _redirect.Token;
+        }
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(stop, redirect);
+        try
+        {
+            await acted.Task.WaitAsync(TimeSpan.FromMinutes(5), either.Token);
+            // They may still be typing. Give them a moment of quiet before looking.
+            while (DateTime.UtcNow - _lastActivity < TimeSpan.FromSeconds(1.2)) await Task.Delay(200, either.Token);
+            ui.ClearPointer();
+            return new Done("The user did something. Check the new screenshot.", null, null, null);
+        }
+        catch (TimeoutException)
+        {
+            return new Done("The user hasn't done anything for five minutes. Ask if they still want help, then stop.", null, null, null);
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        {
+            return new Done("The user sent a message.", null, null, null);
+        }
+        finally
+        {
+            lock (_sync) _userActed = null;
+        }
+    }
+}

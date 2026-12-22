@@ -1,0 +1,105 @@
+<Window x:Class="Cloudive.UI.BarWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cloudive" Width="660" Height="460"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        Topmost="True" ShowInTaskbar="False" UseLayoutRounding="True">
+
+    <!-- The window keeps one size and the bar sits at the bottom of it, so the bar can grow smoothly. The empty part lets clicks through. -->
+    <Border x:Name="Shell" Margin="26" CornerRadius="24" VerticalAlignment="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="1"
+            RenderTransformOrigin="0.5,1" MouseLeftButtonDown="OnDrag">
+        <Border.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#17273A" Offset="0" />
+                <GradientStop Color="#0E1926" Offset="1" />
+            </LinearGradientBrush>
+        </Border.Background>
+        <Border.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform x:Name="ShellScale" />
+                <TranslateTransform x:Name="ShellShift" />
+            </TransformGroup>
+        </Border.RenderTransform>
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="26" ShadowDepth="5" Direction="270" Opacity="0.42" />
+        </Border.Effect>
+
+        <StackPanel>
+            <Border x:Name="Card" Height="0" ClipToBounds="True">
+                <!-- The outer panel lets the body be its full height even while the card is still opening. -->
+                <StackPanel>
+                <StackPanel x:Name="CardBody" SizeChanged="OnCardBodySized">
+                    <StackPanel Margin="24,18,24,16">
+                        <TextBlock x:Name="AskedText" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,0,5" />
+                        <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="ReplyText" Style="{StaticResource Body}" FontSize="15" LineHeight="22" AutomationProperties.LiveSetting="Polite" />
+                        </ScrollViewer>
+                        <StackPanel x:Name="ConfirmButtons" Orientation="Horizontal" Margin="0,14,0,0" Visibility="Collapsed">
+                            <Button x:Name="ApproveButton" Style="{StaticResource Primary}" Content="Yes, go ahead" Click="OnApprove" />
+                            <Button Content="No, don't" Margin="8,0,0,0" Click="OnDecline" />
+                        </StackPanel>
+                        <Button x:Name="ResumeButton" Style="{StaticResource Primary}" Content="Hand back control" HorizontalAlignment="Left" Margin="0,14,0,0" Visibility="Collapsed" Click="OnResume" />
+                        <Button x:Name="SetupButton" Style="{StaticResource Primary}" Content="Open settings" HorizontalAlignment="Left" Margin="0,14,0,0" Visibility="Collapsed" Click="OnSettings" />
+                    </StackPanel>
+                    <Border Height="1" Background="{StaticResource Line}" Margin="24,0" />
+                </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Grid Margin="18,10,10,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Path x:Name="Cloud" Width="28" Height="21" Stretch="Uniform" VerticalAlignment="Center" Fill="{StaticResource Sky}" RenderTransformOrigin="0.5,0.5"
+                      Data="M19.3 48A10.5 10.5 0 0 1 18.1 27.1A14.5 14.5 0 0 1 45.9 26.2A11 11 0 0 1 45.3 48Z">
+                    <Path.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform x:Name="CloudScale" />
+                            <TranslateTransform x:Name="CloudShift" />
+                        </TransformGroup>
+                    </Path.RenderTransform>
+                </Path>
+
+                <TextBlock x:Name="StatusText" Grid.Column="1" Style="{StaticResource Body}" FontWeight="SemiBold" Margin="11,0,0,0" MaxWidth="140" VerticalAlignment="Center"
+                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+
+                <Grid Grid.Column="2" Margin="8,0">
+                    <TextBlock x:Name="Placeholder" Style="{StaticResource Body}" FontSize="15" Foreground="{StaticResource TextQuiet}" VerticalAlignment="Center" Margin="5,0,0,0"
+                               IsHitTestVisible="False" Text="What should I do?" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    <TextBox x:Name="Input" Background="Transparent" BorderBrush="Transparent" FontSize="15" Padding="2,7" VerticalAlignment="Center"
+                             TextWrapping="Wrap" MaxLines="5" VerticalScrollBarVisibility="Auto"
+                             AutomationProperties.Name="Message to Cloudive" TextChanged="OnInputChanged" PreviewKeyDown="OnInputKey">
+                        <TextBox.Template>
+                            <!-- The whole bar lights up when it has focus, so the field needs no outline of its own. -->
+                            <ControlTemplate TargetType="TextBox">
+                                <ScrollViewer x:Name="PART_ContentHost" />
+                            </ControlTemplate>
+                        </TextBox.Template>
+                    </TextBox>
+                </Grid>
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <ToggleButton x:Name="ShowMeButton" Style="{StaticResource Icon}" Content="&#xE8B0;" Click="OnShowMe"
+                                  ToolTip="Show me: point at what to click instead of clicking it" AutomationProperties.Name="Show me mode" />
+                    <ToggleButton x:Name="VoiceButton" Style="{StaticResource Icon}" Content="&#xE720;" Click="OnVoice"
+                                  ToolTip="Talk to Cloudive" AutomationProperties.Name="Voice" />
+                    <Button x:Name="MoreButton" Style="{StaticResource Icon}" Content="&#xE712;" Click="OnMore" ToolTip="More" AutomationProperties.Name="More" />
+                    <Button x:Name="StopButton" Style="{StaticResource Round}" Background="{StaticResource Coral}" Click="OnStop" Visibility="Collapsed"
+                            ToolTip="Stop (press Esc twice)" AutomationProperties.Name="Stop">
+                        <Rectangle Width="12" Height="12" RadiusX="2.5" RadiusY="2.5" Fill="{StaticResource SkyInk}" />
+                    </Button>
+                    <Button x:Name="SendButton" Style="{StaticResource Round}" Click="OnSend" IsEnabled="False"
+                            ToolTip="Send (Enter)" AutomationProperties.Name="Send to Cloudive">
+                        <!-- Drawn, because the icon font's arrow doesn't sit in the middle of its space. -->
+                        <Path Width="10" Height="12" Data="M1,5 L5,1 L9,5 M5,1 L5,11" Stroke="{Binding Foreground, ElementName=SendButton}" StrokeThickness="2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" UseLayoutRounding="False" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>
