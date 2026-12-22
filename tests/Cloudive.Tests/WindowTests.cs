@@ -110,6 +110,7 @@ public class WindowTests
 
         SaveCursor();
         SaveScene(working);
+        SaveScene(working, "scene-dimmest", EdgeGlow.Dimmest);
         Assert.NotNull(idle);
         FilmWeather();
     }
@@ -197,7 +198,7 @@ public class WindowTests
     }
 
     /// <summary>A mock desktop with everything that shows while the agent is in control.</summary>
-    private static void SaveScene(BitmapSource bar, string name = "scene")
+    private static void SaveScene(BitmapSource bar, string name = "scene", double glow = 1)
     {
         var screen = new System.Drawing.Rectangle(0, 0, 1920, 1080);
         var places = Enum.GetValues<EdgeGlow.Edge>().Select(e => (Edge: e, At: EdgeGlow.Place(e, screen))).ToList();
@@ -216,7 +217,7 @@ public class WindowTests
         foreach (var (edge, at) in places)
         {
             var strip = EdgeGlow.NewStrip(edge);
-            Motion.Set(EdgeGlow.GustPlace(strip), EdgeGlow.Along(edge), 0); // partway across
+            strip.Children[0].Opacity = glow;
             Add(strip, at.X, at.Y, at.Width, at.Height);
         }
         Add(new Image { Source = bar }, 960 - bar.Width / 2, 1032 - bar.Height, bar.Width, bar.Height);

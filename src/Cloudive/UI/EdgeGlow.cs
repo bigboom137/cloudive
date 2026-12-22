@@ -12,11 +12,14 @@ using Point = System.Windows.Point;
 namespace Cloudive.UI;
 
 /// <summary>
-/// A blue glow around the edge of the monitor the agent is using, with gusts of wind running round it. It's four thin strips rather than one window over
+/// A blue glow around the edge of the monitor the agent is using, which slowly breathes. It's four thin strips rather than one window over
 /// the whole screen, which would have to be redrawn in full for every frame of the animation.
 /// </summary>
 internal sealed class EdgeGlow
 {
+    /// <summary>How much of the glow is left at the end of each breath out.</summary>
+    internal const double Dimmest = 0.35;
+
     internal enum Edge { Top, Bottom, Left, Right }
 
     private readonly (Edge Edge, Window Window)[] _strips = Enum.GetValues<Edge>().Select(e => (e, NewWindow(e))).ToArray();
@@ -35,10 +38,9 @@ internal sealed class EdgeGlow
             var place = Place(edge, screen);
             Win32.SetWindowPos(new WindowInteropHelper(window).Handle, above, place.X, place.Y, place.Width, place.Height, Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
             Motion.To(root, UIElement.OpacityProperty, 1, 450);
-            Motion.Loop(((Grid)root).Children[0], UIElement.OpacityProperty, 1, 0.6, 1700);
-            // They all run together, so one gust reaches each corner just as the next edge's sets off from it.
-            Motion.Flow(GustPlace((Grid)root), Along(edge), -Clockwise(edge), Clockwise(edge), 2600);
         }
+        // Started together once they're all up, so that they breathe as one.
+        foreach (var (_, window) in _strips) Motion.Loop(((Grid)window.Content).Children[0], UIElement.OpacityProperty, 1, Dimmest, 1900);
     }
 
     public void Hide()
@@ -99,27 +101,7 @@ internal sealed class EdgeGlow
                 glow.Children.Add(corner);
             }
         }
-        return new Grid { Children = { glow, new Border { Background = Gust(edge), OpacityMask = Fade(edge) } } };
-    }
-
-    internal static Transform GustPlace(Grid strip) => ((Border)strip.Children[1]).Background.RelativeTransform;
-    internal static DependencyProperty Along(Edge edge) => edge is Edge.Top or Edge.Bottom ? TranslateTransform.XProperty : TranslateTransform.YProperty;
-    private static double Clockwise(Edge edge) => edge is Edge.Top or Edge.Right ? 1 : -1;
-
-    /// <summary>A bright patch with a tail, which waits out of sight before one end of the edge.</summary>
-    private static Brush Gust(Edge edge)
-    {
-        var (start, end) = edge switch
-        {
-            Edge.Top => (new Point(0, 0), new Point(1, 0)),
-            Edge.Bottom => (new Point(1, 0), new Point(0, 0)),
-            Edge.Left => (new Point(0, 1), new Point(0, 0)),
-            _ => (new Point(0, 0), new Point(0, 1)),
-        };
-        static GradientStop Stop(byte alpha, double at) => new(Color.FromArgb(alpha, 0xF2, 0xFB, 0xFF), at);
-        var shift = new TranslateTransform();
-        shift.SetValue(Along(edge), -Clockwise(edge));
-        return new LinearGradientBrush([Stop(0, 0), Stop(90, 0.45), Stop(230, 0.72), Stop(0, 0.8)], start, end) { RelativeTransform = shift };
+        return new Grid { Children = { glow } };
     }
 
     /// <summary>Brightest at the given edge, fading to nothing.</summary>
