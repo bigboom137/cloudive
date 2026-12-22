@@ -36,7 +36,7 @@ public class LiveTests
 
         using var server = new FakeServer();
         var (box, bold, send) = (Middle(_box), Middle(_bold), Middle(_send));
-        var (from, to) = _slider.Dispatcher.Invoke(() => (Screen(_slider, 7, 10), Screen(_slider, _slider.ActualWidth - 7, 10)));
+        var (from, to) = _slider.Dispatcher.Invoke(() => (Screen(_slider, 7, 10), Screen(_slider, _slider.ActualWidth - 1, 10)));
 
         server.Reply(Calls("Filling in the form.",
             $$"""{"action":"click","x":{{box.X}},"y":{{box.Y}}},{"action":"type","text":"Héllo ✓ wörld"},{"action":"key","text":"ctrl+a"},{"action":"type","text":"Replaced: Ünïcode ✓"},{"action":"click","x":{{bold.X}},"y":{{bold.Y}}},{"action":"drag","x":{{from.X}},"y":{{from.Y}},"to_x":{{to.X}},"to_y":{{to.Y}}}"""));
