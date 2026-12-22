@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cloudive.Agent;
 using Cloudive.Providers;
+using Cloudive.Voice;
 
 namespace Cloudive;
 
@@ -26,6 +27,7 @@ public sealed class AppSettings
     /// <summary>Seconds of stillness before the agent carries on after the person takes over. 0 waits for them to press Resume.</summary>
     public int ResumeAfterSeconds { get; set; }
     public string Shortcut { get; set; } = "Ctrl+Space";
+    public SpeechQuality SpeechQuality { get; set; } = SpeechModel.Suggested;
     public double? BarCenterX { get; set; }
     public double? BarBottom { get; set; }
 

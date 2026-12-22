@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using Cloudive.Agent;
 using Cloudive.Native;
 using Cloudive.Providers;
+using Cloudive.Voice;
 
 namespace Cloudive.UI;
 
@@ -52,6 +53,7 @@ public partial class SettingsWindow : Window
         AskBefore.Text = settings.AskBefore;
         Instructions.Text = settings.CustomInstructions;
         Shortcut.Text = settings.Shortcut;
+        SpeechBox.SelectedIndex = (int)settings.SpeechQuality;
 
         var drafts = settings.Providers.Select(p => new Draft(p)).ToList();
         Providers.ItemsSource = drafts;
@@ -184,6 +186,7 @@ public partial class SettingsWindow : Window
         _settings.AskBefore = AskBefore.Text.Trim();
         _settings.CustomInstructions = Instructions.Text.Trim();
         _settings.Shortcut = Shortcut.Text.Trim();
+        _settings.SpeechQuality = (SpeechQuality)SpeechBox.SelectedIndex;
         _settings.Save();
         Saved?.Invoke();
         Close();

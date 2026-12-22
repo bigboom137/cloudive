@@ -8,8 +8,6 @@ namespace Cloudive;
 
 public partial class App : Application, IAgentUi
 {
-    private static readonly string[] StopWords = ["stop", "stop it", "cancel", "never mind", "nevermind"];
-
     private Mutex? _single;
     private EventWaitHandle? _summon;
     private AppSettings _settings = null!;
@@ -74,7 +72,9 @@ public partial class App : Application, IAgentUi
         _bar.ComposingChanged += _session.SetComposing;
         _bar.VoiceChanged += ToggleVoice;
 
-        _voice.Heard += text => Dispatcher.InvokeAsync(() => OnHeard(text));
+        _voice.Heard += text => Dispatcher.InvokeAsync(() => Submit(text));
+        _voice.StopHeard += _session.Stop;
+        _voice.Preparing += message => Dispatcher.InvokeAsync(() => _bar.ShowReply(message));
         _voice.SpeakingChanged += on => Dispatcher.InvokeAsync(() => _bar.SetHearing(on));
         _voice.Failed += message => Dispatcher.InvokeAsync(() =>
         {
@@ -151,12 +151,6 @@ public partial class App : Application, IAgentUi
         _bar.ClearCard();
     }
 
-    private void OnHeard(string text)
-    {
-        if (StopWords.Contains(text.Trim().TrimEnd('.', '!', ',').ToLowerInvariant())) _session.Stop();
-        else Submit(text);
-    }
-
     private async void ToggleVoice(bool on)
     {
         if (!on)
@@ -166,10 +160,10 @@ public partial class App : Application, IAgentUi
             _bar.SetHearing(false);
             return;
         }
-        if (!VoiceListener.ModelInstalled) _bar.ShowReply("Downloading speech recognition (about 60 MB). This happens once.");
-        var downloading = !VoiceListener.ModelInstalled;
+        var downloading = !SpeechModel.Installed(_settings.SpeechQuality);
         _bar.SetVoice(true);
-        await _voice.StartAsync();
+        _bar.SetGettingReady();
+        await _voice.StartAsync(_settings.SpeechQuality);
         if (!_voice.Active) return;
         if (downloading) _bar.ShowReply("Ready. Go ahead and talk.");
         _bar.SetHearing(false);

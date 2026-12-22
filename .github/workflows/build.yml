@@ -23,6 +23,11 @@ jobs:
       - name: Test
         run: dotnet test tests/Cloudive.Tests
 
+      - name: Listen to spoken commands
+        env:
+          CLOUDIVE_SPEECH: Standard
+        run: dotnet test tests/Cloudive.Tests --no-build --filter Understands_spoken_commands --logger "console;verbosity=detailed"
+
       # Nobody is using this machine, so the test that takes over the mouse can run here.
       - name: Operate a real window
         env:

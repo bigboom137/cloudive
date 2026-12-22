@@ -21,7 +21,7 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 
 ## Use it
 
-- **Type or talk.** The microphone button keeps listening until you turn it off. The first use downloads a 60 MB speech model.
+- **Type or talk.** The microphone button keeps listening until you turn it off. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.
 - **Change course** at any time by sending another message.
 - **See who has control.** While the AI has the mouse, the pointer turns blue and the edge of the screen glows.
 - **Take over** by using your mouse or keyboard. The AI pauses until you hand back control.
@@ -67,10 +67,11 @@ To release a new version, change `Version` in `src/Cloudive/Cloudive.csproj`, de
 dotnet test tests/Cloudive.Tests
 ```
 
-Three tests do nothing unless you ask for them:
+Four tests do nothing unless you ask for them:
 
 - `CLOUDIVE_PLAN=1` has Claude fill in a drawn form, using a little of your plan's limits. It doesn't touch your screen.
 - `CLOUDIVE_RENDER=<folder>` saves pictures of each window. Nothing appears on screen.
+- `CLOUDIVE_SPEECH=Standard` or `Best` has a Windows voice read commands to the speech recognition, without playing or recording anything. It downloads the speech model if you don't have it.
 - `CLOUDIVE_LIVE=<folder>` runs the real app against a small test window with a scripted model. **It takes over the mouse for several seconds, and saves screenshots of your desktop to that folder.** Don't touch anything until it finishes.
 
 ## Credits

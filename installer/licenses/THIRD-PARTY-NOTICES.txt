@@ -10,6 +10,7 @@ MIT License (full text below)
   NAudio                            Copyright Mark Heath
   Whisper.net                       Copyright (c) 2024 sandrohanea
   whisper.cpp and ggml              Copyright (c) The ggml authors
+  Silero VAD (speech detection)     Copyright (c) 2020-present Silero Team
 
 The speech model that Cloudive downloads on first use is OpenAI's Whisper, also under
 the MIT License.                    Copyright (c) 2022 OpenAI

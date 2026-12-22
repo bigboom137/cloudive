@@ -225,6 +225,12 @@ public partial class BarWindow : Window
         VoiceButton.ToolTip = tip ?? (on ? "Stop listening" : "Talk to Cloudive");
     }
 
+    /// <summary>Voice is on but isn't listening yet, so anything said now would be missed.</summary>
+    public void SetGettingReady()
+    {
+        if (_phase == AgentPhase.Idle) ShowStatus("Getting ready");
+    }
+
     public void SetHearing(bool speaking)
     {
         _speaking = speaking;

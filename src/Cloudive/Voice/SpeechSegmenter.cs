@@ -1,22 +1,29 @@
 namespace Cloudive.Voice;
 
 /// <summary>Cuts a continuous 16 kHz microphone signal into separate things somebody said.</summary>
-internal sealed class SpeechSegmenter
+/// <param name="isSpeech">Whether one frame has speech in it. It gets every frame, in order.</param>
+internal sealed class SpeechSegmenter(Func<float[], bool> isSpeech)
 {
     public const int SampleRate = 16000;
-    private const int Frame = SampleRate / 50; // 20 ms
-    private const int StartFrames = 4, PreRollFrames = 20, EndFrames = 45, MinVoicedFrames = 14, MaxFrames = 50 * 30;
+    /// <summary>32 ms, the length the speech detector works in.</summary>
+    public const int Frame = 512;
+    private const int StartFrames = 2, PreRollFrames = 16, PauseFrames = 11, EndFrames = 32, MinVoicedFrames = 5, MaxFrames = 28 * SampleRate / Frame;
 
     private readonly List<float> _pending = [];
     private readonly Queue<float[]> _preRoll = new();
     private readonly List<float> _speech = [];
-    private double _floor = 0.004;
-    private int _loudRun, _quietRun, _voiced, _length;
+    private int _voicedRun, _quietRun, _voiced, _length;
 
     public bool Speaking { get; private set; }
 
-    /// <summary>Raised with the audio of each finished phrase.</summary>
-    public event Action<float[]>? Phrase;
+    /// <summary>Raised with the audio so far at a short pause, when the phrase is probably over but may carry on.</summary>
+    public event Action<float[]>? Paused;
+
+    /// <summary>
+    /// Raised with the audio of each finished phrase, and whether nothing was said after the last pause. If so,
+    /// the audio that came with the pause already had all of it.
+    /// </summary>
+    public event Action<float[], bool>? Phrase;
 
     public void Add(ReadOnlySpan<float> samples)
     {
@@ -28,41 +35,44 @@ internal sealed class SpeechSegmenter
 
     private void AddFrame(float[] frame)
     {
-        var level = Math.Sqrt(frame.Sum(s => (double)s * s) / frame.Length);
-        var loud = level > Math.Max(0.010, _floor * 3.2);
+        var voiced = isSpeech(frame);
 
         if (!Speaking)
         {
-            // Follow the room's background noise: quickly down, slowly up.
-            _floor += (level - _floor) * (level < _floor ? 0.2 : 0.01);
             _preRoll.Enqueue(frame);
             if (_preRoll.Count > PreRollFrames) _preRoll.Dequeue();
-            _loudRun = loud ? _loudRun + 1 : 0;
-            if (_loudRun < StartFrames) return;
+            _voicedRun = voiced ? _voicedRun + 1 : 0;
+            if (_voicedRun < StartFrames) return;
 
             Speaking = true;
             foreach (var earlier in _preRoll) _speech.AddRange(earlier);
             _preRoll.Clear();
-            (_voiced, _quietRun, _length) = (_loudRun, 0, 0);
+            (_voiced, _quietRun, _length) = (_voicedRun, 0, 0);
             return;
         }
 
         _speech.AddRange(frame);
         _length++;
-        if (loud) (_voiced, _quietRun) = (_voiced + 1, 0);
+        if (voiced) (_voiced, _quietRun) = (_voiced + 1, 0);
         else _quietRun++;
-        if (_quietRun < EndFrames && _length < MaxFrames) return;
+
+        var enough = _voiced >= MinVoicedFrames;
+        if (_quietRun < EndFrames && _length < MaxFrames)
+        {
+            if (_quietRun == PauseFrames && enough) Paused?.Invoke(_speech.ToArray());
+            return;
+        }
 
         var phrase = _speech.ToArray();
-        var enough = _voiced >= MinVoicedFrames;
+        var paused = _quietRun >= PauseFrames;
         Reset();
-        if (enough) Phrase?.Invoke(phrase);
+        if (enough) Phrase?.Invoke(phrase, paused);
     }
 
     public void Reset()
     {
         _speech.Clear();
         _preRoll.Clear();
-        (Speaking, _loudRun, _quietRun, _voiced, _length) = (false, 0, 0, 0, 0);
+        (Speaking, _voicedRun, _quietRun, _voiced, _length) = (false, 0, 0, 0, 0);
     }
 }

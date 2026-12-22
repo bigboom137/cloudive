@@ -79,6 +79,13 @@
                 <TextBox x:Name="Instructions" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="78" MaxHeight="180" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Standing instructions" />
                 <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="For example: use Firefox, not Edge. My work files are in D:\Projects." />
 
+                <TextBlock Style="{StaticResource Label}" Text="Speech recognition" />
+                <ComboBox x:Name="SpeechBox" AutomationProperties.Name="Speech recognition">
+                    <ComboBoxItem Content="Standard: works on any PC (190 MB download)" />
+                    <ComboBoxItem Content="Best: needs a good graphics card (574 MB download)" />
+                </ComboBox>
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="Downloaded once, the next time you turn on the microphone." />
+
                 <TextBlock Style="{StaticResource Label}" Text="Shortcut to open Cloudive" />
                 <TextBox x:Name="Shortcut" AutomationProperties.Name="Shortcut" />
 

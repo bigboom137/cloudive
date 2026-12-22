@@ -4,60 +4,96 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using NAudio.Wave;
 using Whisper.net;
-using Whisper.net.Ggml;
 
 namespace Cloudive.Voice;
 
 /// <summary>
-/// Listens to the microphone and turns speech into text on this PC, using Whisper. Audio is never sent anywhere,
-/// and voice works the same whichever AI is chosen.
+/// Listens to the microphone and turns speech into text on this PC. Audio is never sent anywhere, and voice works
+/// the same whichever AI is chosen.
 /// </summary>
 internal sealed partial class VoiceListener : IDisposable
 {
-    private static string ModelPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cloudive", "whisper-base-q5_1.bin");
+    private static readonly string[] StopWords = ["stop", "stop it", "cancel", "never mind", "nevermind"];
+    /// <summary>What Whisper tends to come up with when there was only noise.</summary>
+    private static readonly string[] Imagined = ["thank you", "thank you very much", "thanks for watching", "thank you for watching", "you", "bye", SpeechModel.Hint.ToLowerInvariant().TrimEnd('.')];
 
-    private readonly SpeechSegmenter _segmenter = new();
+    /// <param name="Finished">False at a short pause, when there may be more to come.</param>
+    /// <param name="SameAsPause">Nothing was said since the pause before it.</param>
+    private readonly record struct Recording(float[] Audio, bool Finished, bool SameAsPause);
+
+    private readonly object _audioGate = new();
+    private WhisperVadFactory? _detectorFactory;
+    private WhisperVadProcessor? _detector;
+    private SpeechSegmenter? _segmenter;
     private WaveInEvent? _microphone;
-    private WhisperFactory? _factory;
-    private Channel<float[]>? _phrases;
+    private Channel<Recording>? _recordings;
     private CancellationTokenSource? _cancel;
 
-    public static bool ModelInstalled => File.Exists(ModelPath);
     public bool Active => _cancel is not null;
+    /// <summary>Tests turn this off and call <see cref="Add"/> themselves.</summary>
+    internal bool UseMicrophone { get; init; } = true;
 
     public event Action<string>? Heard;
+    public event Action? StopHeard;
     public event Action<bool>? SpeakingChanged;
+    /// <summary>Something to tell the person while it gets ready.</summary>
+    public event Action<string>? Preparing;
     public event Action<string>? Failed;
 
-    /// <summary>Starts listening. The first time, this downloads the speech model (about 60 MB).</summary>
-    public async Task StartAsync()
+    /// <summary>Starts listening. The first time, this downloads the speech model.</summary>
+    public async Task StartAsync(SpeechQuality quality)
     {
         if (Active) return;
         var cancel = _cancel = new CancellationTokenSource();
+        var ct = cancel.Token;
         try
         {
-            if (!ModelInstalled) await DownloadAsync(cancel.Token);
-            _factory ??= await Task.Run(() => WhisperFactory.FromPath(ModelPath), cancel.Token);
-            cancel.Token.ThrowIfCancellationRequested();
+            SpeechModel.ChooseRuntime(quality);
+            _detector ??= await Task.Run(LoadDetector, ct);
+            // Without a usable graphics card, the best model would take many seconds to work out each phrase.
+            if (quality == SpeechQuality.Best && !SpeechModel.UsesGraphicsCard)
+            {
+                Preparing?.Invoke(SpeechModel.NeedsRestart(quality)
+                    ? "Using standard speech recognition for now. Quit and reopen Cloudive to switch to the best."
+                    : "Using standard speech recognition, because the best needs a graphics card that supports Vulkan.");
+                quality = SpeechQuality.Standard;
+            }
 
-            var phrases = _phrases = Channel.CreateUnbounded<float[]>();
-            _segmenter.Reset();
-            _segmenter.Phrase += OnPhrase;
-            _microphone = new WaveInEvent { WaveFormat = new WaveFormat(SpeechSegmenter.SampleRate, 16, 1), BufferMilliseconds = 40 };
+            if (!SpeechModel.Installed(quality))
+            {
+                var about = $"Downloading speech recognition ({SpeechModel.Megabytes(quality)} MB). This happens once.";
+                Preparing?.Invoke(about);
+                await SpeechModel.DownloadAsync(quality, percent => Preparing?.Invoke($"{about} {percent}%"), ct);
+                Preparing?.Invoke("Getting speech recognition ready. The first time can take a minute.");
+            }
+            var model = await SpeechModel.LoadAsync(quality, ct);
+            if (ct.IsCancellationRequested)
+            {
+                await model.DisposeAsync();
+                return;
+            }
+
+            var recordings = _recordings = Channel.CreateUnbounded<Recording>();
+            _ = TranscribeAsync(model, recordings.Reader, ct);
+            _detector.ResetState();
+            _segmenter = new SpeechSegmenter(frame => _detector.DetectSpeechNoReset(frame).Any());
+            _segmenter.Paused += audio => recordings.Writer.TryWrite(new Recording(audio, false, false));
+            _segmenter.Phrase += (audio, same) => recordings.Writer.TryWrite(new Recording(audio, true, same));
+            if (!UseMicrophone) return;
+            // -1 is whichever microphone Windows is set to use.
+            _microphone = new WaveInEvent { DeviceNumber = -1, WaveFormat = new WaveFormat(SpeechSegmenter.SampleRate, 16, 1), BufferMilliseconds = 40 };
             _microphone.DataAvailable += OnAudio;
             _microphone.RecordingStopped += (_, e) =>
             {
                 if (e.Exception is not null) Fail("The microphone stopped working.");
             };
             _microphone.StartRecording();
-            _ = TranscribeAsync(phrases.Reader, cancel.Token);
         }
         catch (Exception e)
         {
-            Stop();
-            if (e is OperationCanceledException && cancel.IsCancellationRequested) return;
-            Failed?.Invoke(e switch
+            // Turned off while it was getting ready, and perhaps on again since.
+            if (ct.IsCancellationRequested) return;
+            Fail(e switch
             {
                 HttpRequestException or TaskCanceledException => "Couldn't download the speech model. Check your internet connection.",
                 NAudio.MmException => "Couldn't use the microphone. Check that one is connected, and that Windows lets desktop apps use it.",
@@ -71,8 +107,7 @@ internal sealed partial class VoiceListener : IDisposable
         var cancel = Interlocked.Exchange(ref _cancel, null);
         if (cancel is null) return;
         cancel.Cancel();
-        _segmenter.Phrase -= OnPhrase;
-        _phrases?.Writer.TryComplete();
+        _recordings?.Writer.TryComplete();
         if (_microphone is { } microphone)
         {
             _microphone = null;
@@ -89,71 +124,92 @@ internal sealed partial class VoiceListener : IDisposable
         Failed?.Invoke(message);
     }
 
-    private void OnPhrase(float[] audio) => _phrases?.Writer.TryWrite(audio);
+    private WhisperVadProcessor LoadDetector()
+    {
+        using var source = typeof(VoiceListener).Assembly.GetManifestResourceStream("silero-vad.bin")!;
+        _detectorFactory = WhisperVadFactory.FromStream(source);
+        // The segmenter decides what counts as a pause, so the detector should report on each frame as it is.
+        return _detectorFactory.CreateBuilder().WithThreads(1).WithUseGpu(false)
+            .WithMinSpeechDuration(TimeSpan.Zero).WithMinSilenceDuration(TimeSpan.Zero).WithSpeechPadding(TimeSpan.Zero).Build();
+    }
 
     private void OnAudio(object? sender, WaveInEventArgs e)
     {
         var samples = new float[e.BytesRecorded / 2];
         for (var i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(e.Buffer, i * 2) / 32768f;
-        var before = _segmenter.Speaking;
-        _segmenter.Add(samples);
-        if (_segmenter.Speaking != before) SpeakingChanged?.Invoke(_segmenter.Speaking);
+        Add(samples);
     }
 
-    private async Task TranscribeAsync(ChannelReader<float[]> phrases, CancellationToken ct)
+    internal void Add(ReadOnlySpan<float> samples)
+    {
+        // The microphone can still be handing over its last piece while this is being stopped or disposed.
+        lock (_audioGate)
+        {
+            if (!Active || _segmenter is not { } segmenter) return;
+            var before = segmenter.Speaking;
+            segmenter.Add(samples);
+            if (segmenter.Speaking != before) SpeakingChanged?.Invoke(segmenter.Speaking);
+        }
+    }
+
+    private async Task TranscribeAsync(SpeechModel model, ChannelReader<Recording> recordings, CancellationToken ct)
     {
         try
         {
-            await foreach (var audio in phrases.ReadAllAsync(ct))
+            // Starting at the pause means the text is usually ready by the time the phrase is known to be over.
+            string? early = null;
+            var stopped = false;
+            await foreach (var recording in recordings.ReadAllAsync(ct))
             {
-                using var processor = CreateProcessor(_factory!, audio.Length);
-                var parts = new List<string>();
-                await foreach (var segment in processor.ProcessAsync(audio, ct)) parts.Add(segment.Text);
-                if (Clean(string.Concat(parts)) is { Length: > 0 } text) Heard?.Invoke(text);
+                // Something newer has arrived, and it includes this.
+                if (!recording.Finished && recordings.TryPeek(out _))
+                {
+                    early = null;
+                    continue;
+                }
+                var text = recording.SameAsPause && early is not null ? early : Clean(await model.TranscribeAsync(recording.Audio, ct));
+                if (!recording.Finished)
+                {
+                    early = text;
+                    if (!IsStop(text)) continue;
+                    stopped = true;
+                    StopHeard?.Invoke();
+                    continue;
+                }
+
+                if (IsStop(text))
+                {
+                    if (!stopped) StopHeard?.Invoke();
+                }
+                else if (text.Length > 0) Heard?.Invoke(text);
+                (early, stopped) = (null, false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception e) { Fail($"Speech recognition stopped: {e.Message}"); }
+        catch (Exception e) { if (!ct.IsCancellationRequested) Fail($"Speech recognition stopped: {e.Message}"); }
+        // Gives the graphics card its memory back.
+        finally { await model.DisposeAsync(); }
     }
 
-    /// <summary>
-    /// Whisper pads everything to 30 seconds and spends a whole pass working out the language. Commands are short and
-    /// in the language Windows is set to, so skipping both makes it several times quicker.
-    /// </summary>
-    internal static WhisperProcessor CreateProcessor(WhisperFactory factory, int samples)
-    {
-        var language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
-        var context = Math.Clamp(samples / (SpeechSegmenter.SampleRate / 50) + 128, 384, 1500);
-        return factory.CreateBuilder()
-            .WithLanguage(WhisperFactory.GetSupportedLanguages().Contains(language) ? language : "auto")
-            .WithAudioContextSize(context)
-            .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8))
-            .Build();
-    }
+    internal static bool IsStop(string text) => StopWords.Contains(Plain(text));
 
-    /// <summary>Removes Whisper's notes about sounds, such as "[BLANK_AUDIO]" or "(keyboard clicking)".</summary>
+    private static string Plain(string text) => text.Trim().TrimEnd('.', '!', ',').ToLowerInvariant();
+
+    /// <summary>Removes what nobody said, such as "[BLANK_AUDIO]" or "(keyboard clicking)".</summary>
     internal static string Clean(string text)
     {
         var words = SoundNote().Replace(text, " ").Trim();
-        return words.Any(char.IsLetterOrDigit) ? words : "";
-    }
-
-    private static async Task DownloadAsync(CancellationToken ct)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
-        var partial = ModelPath + ".part";
-        await using (var source = await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.Base, QuantizationType.Q5_1, ct))
-        await using (var file = File.Create(partial))
-        {
-            await source.CopyToAsync(file, ct);
-        }
-        File.Move(partial, ModelPath, overwrite: true);
+        return words.Any(char.IsLetterOrDigit) && !Imagined.Contains(Plain(words)) ? words : "";
     }
 
     public void Dispose()
     {
         Stop();
-        _factory?.Dispose();
+        lock (_audioGate)
+        {
+            _detector?.Dispose();
+            _detectorFactory?.Dispose();
+        }
     }
 
     [GeneratedRegex(@"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪")]

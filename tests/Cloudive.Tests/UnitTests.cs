@@ -97,9 +97,11 @@ public class UnitTests
     [Fact]
     public void Splits_speech_at_pauses_and_ignores_clicks()
     {
-        var segmenter = new SpeechSegmenter();
-        var phrases = new List<float[]>();
-        segmenter.Phrase += phrases.Add;
+        var segmenter = new SpeechSegmenter(frame => frame.Max() > 0.05);
+        var phrases = new List<(float[] Audio, bool SameAsPause)>();
+        var pauses = 0;
+        segmenter.Paused += _ => pauses++;
+        segmenter.Phrase += (audio, same) => phrases.Add((audio, same));
         float[] Tone(double seconds, double level) =>
             Enumerable.Range(0, (int)(seconds * SpeechSegmenter.SampleRate)).Select(i => (float)(level * Math.Sin(i * 0.12))).ToArray();
 
@@ -109,10 +111,14 @@ public class UnitTests
         segmenter.Add(Tone(0.1, 0.4)); // a tap on the desk
         segmenter.Add(Tone(1.2, 0.002));
         segmenter.Add(Tone(0.8, 0.2));
+        segmenter.Add(Tone(0.6, 0.002)); // stopping to think
+        segmenter.Add(Tone(0.8, 0.2));
         segmenter.Add(Tone(1.2, 0.002));
 
         Assert.Equal(2, phrases.Count);
-        Assert.InRange(phrases[0].Length / (double)SpeechSegmenter.SampleRate, 2.0, 3.2);
+        Assert.Equal(3, pauses);
+        Assert.All(phrases, p => Assert.True(p.SameAsPause));
+        Assert.InRange(phrases[0].Audio.Length / (double)SpeechSegmenter.SampleRate, 2.0, 3.2);
     }
 
     [Theory]
@@ -120,5 +126,7 @@ public class UnitTests
     [InlineData("[BLANK_AUDIO]", "")]
     [InlineData("(keyboard clicking) Stop.", "Stop.")]
     [InlineData(" ...", "")]
+    [InlineData(" Thanks for watching!", "")]
+    [InlineData(" Thank you for the help, now close it.", "Thank you for the help, now close it.")]
     public void Cleans_up_transcripts(string raw, string expected) => Assert.Equal(expected, VoiceListener.Clean(raw));
 }
