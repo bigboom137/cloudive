@@ -41,6 +41,11 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
     public ClaudePlanConversation(string model, string system, Speed speed, Func<IEnumerable<string>, IReadOnlyDictionary<string, string>, ILineProcess>? start = null) =>
         (_model, _system, _speed, _start) = (model, system, speed, start ?? ClaudeCode.Start);
 
+    /// <summary>What Claude can use, and how to read its calls. A phone that's using this PC's Claude Code has its own.</summary>
+    public List<(string Name, string Description, JsonObject Parameters)> Tools { get; init; } = OpenAiTools.Definitions(CoordinateStyle.Pixels);
+    public Func<string, string, string, (int Width, int Height), ToolCall> ReadCall { get; init; } =
+        (id, name, arguments, shot) => OpenAiTools.Parse(id, name, arguments, CoordinateStyle.Pixels, shot);
+
     public void AddUser(string text, Shot? screenshot)
     {
         var content = new JsonArray();
@@ -93,7 +98,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                             break;
                         }
                         _open[call.Id] = call;
-                        return new ModelTurn(string.Join("\n", said), [OpenAiTools.Parse(call.Id, call.Name, call.Arguments.ToJsonString(), CoordinateStyle.Pixels, _shot)]);
+                        return new ModelTurn(string.Join("\n", said), [ReadCall(call.Id, call.Name, call.Arguments.ToJsonString(), _shot)]);
 
                     case Ended { Error: null }:
                         _busy = false;
@@ -124,8 +129,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
 
     private void Launch()
     {
-        var tools = OpenAiTools.Definitions(CoordinateStyle.Pixels);
-        _tools = new ToolServer(tools, call => _events.Writer.TryWrite(new Called(call)));
+        _tools = new ToolServer(Tools, call => _events.Writer.TryWrite(new Called(call)));
         _process = _start(
         [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -149,7 +153,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                     },
                 },
             }.ToJsonString(),
-            "--allowedTools", string.Join(',', tools.Select(t => $"mcp__{Server}__{t.Name}")),
+            "--allowedTools", string.Join(',', Tools.Select(t => $"mcp__{Server}__{t.Name}")),
             "--setting-sources", "user",
             "--settings", """{"disableAllHooks":true}""",
             "--disable-slash-commands",

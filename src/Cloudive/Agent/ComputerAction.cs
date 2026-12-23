@@ -6,7 +6,7 @@ namespace Cloudive.Agent;
 public enum ActionKind
 {
     Screenshot, Zoom, Click, Drag, Move, MouseDown, MouseUp, CursorPosition,
-    Scroll, Type, Key, HoldKey, Wait, PointAt, WaitForUser, Confirm,
+    Scroll, Type, Key, HoldKey, Wait, PointAt, WaitForUser, Confirm, OpenApp,
 }
 
 /// <summary>One thing the model asked for. All positions are in screenshot pixels.</summary>
@@ -17,7 +17,7 @@ public sealed record ComputerAction(ActionKind Kind)
     public Px? At { get; init; }
     public Px? From { get; init; }
     public (Px A, Px B)? Region { get; init; }
-    /// <summary>Text to type, a key name, a label to show, or a question to ask, depending on <see cref="Kind"/>.</summary>
+    /// <summary>Text to type, a key name, a label to show, a question to ask or an app to open, depending on <see cref="Kind"/>.</summary>
     public string Text { get; init; } = "";
     /// <summary>Keys held during a click or scroll, such as "ctrl+shift".</summary>
     public string Modifiers { get; init; } = "";
@@ -28,18 +28,19 @@ public sealed record ComputerAction(ActionKind Kind)
     public double Seconds { get; init; }
 
     public bool ChangesThings => Kind is ActionKind.Click or ActionKind.Drag or ActionKind.Move or ActionKind.MouseDown
-        or ActionKind.MouseUp or ActionKind.Scroll or ActionKind.Type or ActionKind.Key or ActionKind.HoldKey;
+        or ActionKind.MouseUp or ActionKind.Scroll or ActionKind.Type or ActionKind.Key or ActionKind.HoldKey or ActionKind.OpenApp;
 
     /// <summary>A short status for the bar.</summary>
     public string Status => Kind switch
     {
         ActionKind.Screenshot or ActionKind.Zoom => "Looking",
-        ActionKind.Click => Clicks > 1 ? "Double-clicking" : "Clicking",
-        ActionKind.Drag => "Dragging",
+        ActionKind.Click => Device.ClickStatus(this),
+        ActionKind.Drag => Device.Dragging,
         ActionKind.Scroll => "Scrolling",
         ActionKind.Type => "Typing",
         ActionKind.Key or ActionKind.HoldKey => $"Pressing {Text}",
         ActionKind.Wait => "Waiting",
+        ActionKind.OpenApp => $"Opening {Text}",
         ActionKind.WaitForUser => "Your turn",
         _ => "Working",
     };
@@ -49,13 +50,14 @@ public sealed record ComputerAction(ActionKind Kind)
 public static class ActionParser
 {
     /// <summary>Tools with the same name and input for every provider.</summary>
-    public static bool IsShared(string tool) => tool is "point_at" or "wait_for_user" or "confirm";
+    public static bool IsShared(string tool) => tool is "point_at" or "wait_for_user" or "confirm" || (tool == "open_app" && Device.OpensApps);
 
     public static ComputerAction Shared(string tool, JsonElement input, Func<double, double, Px> toShot) => tool switch
     {
         "point_at" => new(ActionKind.PointAt) { At = toShot(Number(input, "x"), Number(input, "y")), Text = Text(input, "label") },
         "wait_for_user" => new(ActionKind.WaitForUser),
         "confirm" => new(ActionKind.Confirm) { Text = Text(input, "question"), Control = Text(input, "control") },
+        "open_app" => new(ActionKind.OpenApp) { Text = Text(input, "name") },
         _ => throw new ArgumentException($"Unknown tool \"{tool}\"."),
     };
 
@@ -113,12 +115,12 @@ public static class ActionParser
         {
             "screenshot" => new(ActionKind.Screenshot),
             "zoom" => new(ActionKind.Zoom) { Region = (Need("x", "y"), Need("to_x", "to_y")) },
-            "click" => new(ActionKind.Click) { At = At("x", "y"), Modifiers = modifiers },
-            "double_click" => new(ActionKind.Click) { Clicks = 2, At = At("x", "y"), Modifiers = modifiers },
+            "click" or "tap" => new(ActionKind.Click) { At = At("x", "y"), Modifiers = modifiers },
+            "double_click" or "double_tap" => new(ActionKind.Click) { Clicks = 2, At = At("x", "y"), Modifiers = modifiers },
             "triple_click" => new(ActionKind.Click) { Clicks = 3, At = At("x", "y"), Modifiers = modifiers },
-            "right_click" => new(ActionKind.Click) { Button = MouseButton.Right, At = At("x", "y"), Modifiers = modifiers },
+            "right_click" or "long_press" => new(ActionKind.Click) { Button = MouseButton.Right, At = At("x", "y"), Modifiers = modifiers },
             "move" => new(ActionKind.Move) { At = Need("x", "y") },
-            "drag" => new(ActionKind.Drag) { From = Need("x", "y"), At = Need("to_x", "to_y"), Modifiers = modifiers },
+            "drag" or "swipe" => new(ActionKind.Drag) { From = Need("x", "y"), At = Need("to_x", "to_y"), Modifiers = modifiers },
             "scroll" => new(ActionKind.Scroll)
             {
                 At = At("x", "y"),

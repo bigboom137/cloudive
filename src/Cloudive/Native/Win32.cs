@@ -2,9 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace Cloudive.Native;
 
-/// <summary>A point in physical screen pixels (or screenshot pixels, where noted).</summary>
-public readonly record struct Px(int X, int Y);
-
 internal static partial class Win32
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -110,6 +107,8 @@ internal static partial class Win32
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+    [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
+    public const uint ES_SYSTEM_REQUIRED = 1;
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
 

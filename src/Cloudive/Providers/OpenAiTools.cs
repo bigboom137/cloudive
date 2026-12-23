@@ -14,7 +14,25 @@ internal static class OpenAiTools
             ? "Positions are on a grid from 0 to 1000 across the screenshot and 0 to 1000 down it, starting at the top left, whatever its real size."
             : "Positions are in pixels of the screenshot, starting at the top left.";
 
-        return
+        var action = new JsonObject
+        {
+            ["action"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["enum"] = new JsonArray(Device.Actions.Select(a => (JsonNode)a).ToArray()),
+            },
+            ["x"] = Prop("number", $"Horizontal position. For {Device.Drag}, where it starts. For zoom, the left edge."),
+            ["y"] = Prop("number", $"Vertical position. For {Device.Drag}, where it starts. For zoom, the top edge."),
+            ["to_x"] = Prop("number", $"Where a {Device.Drag} ends, or the right edge of a zoom."),
+            ["to_y"] = Prop("number", $"Where a {Device.Drag} ends, or the bottom edge of a zoom."),
+            ["text"] = Prop("string", $"What to type, or for key, {Device.KeyHelp}."),
+        };
+        if (Device.HasModifiers) action["modifiers"] = Prop("string", "Keys to hold during a click, drag or scroll, such as ctrl or ctrl+shift.");
+        action["direction"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("up", "down", "left", "right") };
+        action["amount"] = Prop("integer", $"{Device.ScrollUnit} to scroll, or times to press a key.");
+        action["seconds"] = Prop("number", "How long to wait.");
+
+        List<(string, string, JsonObject)> tools =
         [
             ("computer", Prompts.Computer(where), Schema(new JsonObject
             {
@@ -25,23 +43,7 @@ internal static class OpenAiTools
                     ["items"] = new JsonObject
                     {
                         ["type"] = "object",
-                        ["properties"] = new JsonObject
-                        {
-                            ["action"] = new JsonObject
-                            {
-                                ["type"] = "string",
-                                ["enum"] = new JsonArray("click", "double_click", "triple_click", "right_click", "move", "drag", "scroll", "type", "key", "wait", "zoom", "screenshot"),
-                            },
-                            ["x"] = Prop("number", "Horizontal position. For drag, where it starts. For zoom, the left edge."),
-                            ["y"] = Prop("number", "Vertical position. For drag, where it starts. For zoom, the top edge."),
-                            ["to_x"] = Prop("number", "Where a drag ends, or the right edge of a zoom."),
-                            ["to_y"] = Prop("number", "Where a drag ends, or the bottom edge of a zoom."),
-                            ["text"] = Prop("string", "What to type, or for key, the key or combination such as Enter or ctrl+s."),
-                            ["modifiers"] = Prop("string", "Keys to hold during a click, drag or scroll, such as ctrl or ctrl+shift."),
-                            ["direction"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("up", "down", "left", "right") },
-                            ["amount"] = Prop("integer", "Wheel clicks to scroll, or times to press a key."),
-                            ["seconds"] = Prop("number", "How long to wait."),
-                        },
+                        ["properties"] = action,
                         ["required"] = new JsonArray("action"),
                     },
                 },
@@ -59,6 +61,8 @@ internal static class OpenAiTools
                 ["control"] = Prop("string", Prompts.ConfirmControl),
             })),
         ];
+        if (Device.OpensApps) tools.Add(("open_app", Prompts.OpenApp, Schema(new JsonObject { ["name"] = Prop("string", "The app's name, as it appears under its icon.") })));
+        return tools;
     }
 
     private static JsonObject Prop(string type, string description) => new() { ["type"] = type, ["description"] = description };

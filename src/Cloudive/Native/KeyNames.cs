@@ -1,7 +1,7 @@
 namespace Cloudive.Native;
 
 /// <summary>Turns key names as models write them ("Return", "ctrl+s", "cmd", "Page_Down") into virtual key codes.</summary>
-internal static class KeyNames
+internal static partial class KeyNames
 {
     private static readonly Dictionary<string, ushort> Map = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -57,7 +57,7 @@ internal static class KeyNames
         if (name.Length == 1)
         {
             // An upper-case letter in a chord names the key, not Shift: "ctrl+S" is Save, not Save As.
-            var scan = Win32.VkKeyScanW(char.ToLowerInvariant(name[0]));
+            var scan = ScanKey(char.ToLowerInvariant(name[0]));
             if (scan != -1)
             {
                 var key = (ushort)(scan & 0xFF);

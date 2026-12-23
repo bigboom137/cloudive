@@ -109,7 +109,7 @@ internal sealed partial class AnthropicConversation : IConversation
             CacheControl = new BetaCacheControlEphemeral(),
             Tools =
             [
-                new BetaComputerToolset20260801(),
+                Toolset(),
                 Tool("point_at", Prompts.PointAt, new()
                 {
                     ["x"] = new { type = "integer", description = "Horizontal position in screenshot pixels." },
@@ -122,6 +122,9 @@ internal sealed partial class AnthropicConversation : IConversation
                     ["question"] = new { type = "string", description = Prompts.ConfirmQuestion },
                     ["control"] = new { type = "string", description = Prompts.ConfirmControl },
                 }),
+#if ANDROID
+                Tool("open_app", Prompts.OpenApp, new() { ["name"] = new { type = "string", description = "The app's name, as it appears under its icon." } }),
+#endif
             ],
             // Long tasks pile up screenshots. The API drops the oldest ones, which keeps the history we send
             // unchanged; editing it ourselves would invalidate Claude's earlier reasoning.
@@ -162,6 +165,23 @@ internal sealed partial class AnthropicConversation : IConversation
         }
         return request with { Betas = betas };
     }
+
+    private static BetaComputerToolset20260801 Toolset() => new()
+    {
+#if ANDROID
+        // A touchscreen has no pointer to hover or hold down, and no keyboard to hold keys on.
+        Configs = new BetaComputerToolsetConfigs
+        {
+            MouseMove = new() { Enabled = false },
+            LeftMouseDown = new() { Enabled = false },
+            LeftMouseUp = new() { Enabled = false },
+            CursorPosition = new() { Enabled = false },
+            MiddleClick = new() { Enabled = false },
+            TripleClick = new() { Enabled = false },
+            HoldKey = new() { Enabled = false },
+        },
+#endif
+    };
 
     private static BetaToolUnion Tool(string name, string description, Dictionary<string, object> properties) => new BetaTool
     {

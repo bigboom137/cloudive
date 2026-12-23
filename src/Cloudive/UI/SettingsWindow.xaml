@@ -95,6 +95,35 @@
 
                 <Border Style="{StaticResource Card}">
                 <StackPanel>
+                <TextBlock Style="{StaticResource Heading}" Text="Your phone" />
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="Cloudive for Android can use the Claude Code on this PC, however it's signed in, so your phone doesn't need an API key. This PC has to be on, with Cloudive open." />
+                <StackPanel x:Name="Phones" Margin="0,4,0,0" />
+                <StackPanel x:Name="PairPanel" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource Label}" Text="On your phone" />
+                    <TextBlock Style="{StaticResource Body}" Text="In Cloudive's settings, choose Claude (through your PC). Then enter:" />
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Style="{StaticResource Body}" Text="Address" VerticalAlignment="Center" Margin="0,0,18,0" />
+                        <TextBlock x:Name="PairAddress" Grid.Column="1" Style="{StaticResource Heading}" />
+                        <TextBlock Grid.Row="1" Style="{StaticResource Body}" Text="Code" VerticalAlignment="Center" Margin="0,6,18,0" />
+                        <TextBlock x:Name="PairCode" Grid.Row="1" Grid.Column="1" Style="{StaticResource Heading}" Margin="0,6,0,0" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource Quiet}" Margin="0,8,0,0" Text="The code works once, for five minutes. Both have to be on the same Wi-Fi or a VPN such as Tailscale. If Windows asks whether Cloudive may use the network, allow it." />
+                </StackPanel>
+                <TextBlock x:Name="PhoneNote" Style="{StaticResource Quiet}" Margin="0,10,0,0" Visibility="Collapsed" />
+                <Button x:Name="PairButton" Content="Connect a phone" Height="36" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnPair" />
+                </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                <StackPanel>
                 <TextBlock Style="{StaticResource Heading}" Text="How it works" />
                 <TextBlock Style="{StaticResource Label}" Text="Speed" />
                 <ComboBox x:Name="SpeedBox" AutomationProperties.Name="Speed">

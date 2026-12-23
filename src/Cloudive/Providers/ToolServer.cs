@@ -47,7 +47,7 @@ internal sealed class ToolServer : IDisposable
         {
             ["name"] = t.Name,
             ["description"] = t.Description,
-            ["inputSchema"] = t.Parameters,
+            ["inputSchema"] = t.Parameters.DeepClone(),
         }).ToArray());
         (_listener, Url) = Listen();
         _ = ServeAsync();

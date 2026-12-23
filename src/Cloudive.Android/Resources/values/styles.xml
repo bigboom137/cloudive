@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Cloudive" parent="@android:style/Theme.DeviceDefault.DayNight">
+    <item name="android:windowActionBar">false</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowBackground">@color/haze</item>
+    <item name="android:colorAccent">@color/sky</item>
+    <item name="android:statusBarColor">@color/haze</item>
+    <item name="android:navigationBarColor">@color/haze</item>
+    <item name="android:windowLightStatusBar">@bool/day</item>
+    <item name="android:windowLightNavigationBar">@bool/day</item>
+  </style>
+</resources>

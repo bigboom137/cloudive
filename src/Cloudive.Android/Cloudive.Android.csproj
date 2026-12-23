@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-android36.0</TargetFramework>
+    <!-- Android 11, the first that lets an accessibility service take screenshots. -->
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Cloudive</RootNamespace>
+    <AssemblyName>Cloudive</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationId>app.cloudive.android</ApplicationId>
+    <!-- Goes up by one with every release, or phones refuse the update. -->
+    <ApplicationVersion>1</ApplicationVersion>
+    <!-- Kept the same as Version in Cloudive.csproj. -->
+    <ApplicationDisplayVersion>0.4.0</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- The providers read and write JSON by reflection. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <!-- Otherwise the app would contain the path it was built in, with its builder's name. -->
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="Android.App" />
+    <Using Remove="Android.Widget" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.24.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AndroidAsset Include="..\..\installer\licenses\*.txt" Link="Assets\licenses\%(Filename)%(Extension)" />
+    <AndroidAsset Include="$(NetCoreRoot)LICENSE.txt" Link="Assets\licenses\dotnet-LICENSE.txt" />
+    <AndroidAsset Include="$(NetCoreRoot)ThirdPartyNotices.txt" Link="Assets\licenses\dotnet-ThirdPartyNotices.txt" />
+  </ItemGroup>
+
+  <!-- The agent and the providers are the same files the Windows app is built from. -->
+  <ItemGroup>
+    <Compile Include="..\Cloudive\Agent\AgentSession.cs;..\Cloudive\Agent\ComputerAction.cs;..\Cloudive\Agent\Desktop.cs;..\Cloudive\Agent\Prompts.cs;..\Cloudive\Agent\RiskGuard.cs" LinkBase="Agent" />
+    <Compile Include="..\Cloudive\Native\Types.cs;..\Cloudive\Native\ScreenView.cs;..\Cloudive\Native\KeyNames.cs" LinkBase="Native" />
+    <Compile Include="..\Cloudive\Voice\Spoken.cs" LinkBase="Voice" />
+    <Compile Include="..\Cloudive\Link\LinkProtocol.cs" LinkBase="Link" />
+    <Compile Include="..\Cloudive\Providers\*.cs" Exclude="..\Cloudive\Providers\ClaudeCode.cs;..\Cloudive\Providers\ClaudePlanConversation.cs;..\Cloudive\Providers\ToolServer.cs" LinkBase="Providers" />
+  </ItemGroup>
+
+</Project>

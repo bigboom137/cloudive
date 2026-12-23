@@ -1,10 +1,9 @@
 using System.Text.RegularExpressions;
-using System.Windows.Automation;
 using Cloudive.Native;
 
 namespace Cloudive.Agent;
 
-/// <summary>What an action is about to touch, as Windows reports it rather than as the model describes it.</summary>
+/// <summary>What an action is about to touch, as the system reports it rather than as the model describes it.</summary>
 public sealed record ActionTarget(string Process, string ControlName);
 
 /// <param name="Control">The button or key that triggers the step, matched against what the person already approved.</param>
@@ -23,16 +22,18 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
         "buy, pay, purchase, place order, check out, checkout, subscribe, transfer, donate, book, " +
         "post, publish, submit, share, invite, tweet, sign, accept, agree, authorize, sign out, shut down, restart";
 
-    public const string DefaultAskBefore = FirstAskBefore + ", terminal, command prompt, PowerShell, run as administrator";
+    public const string DefaultAskBefore = FirstAskBefore + Device.AlsoAskBefore;
 
     private static readonly HashSet<string> Messengers = new(StringComparer.OrdinalIgnoreCase)
     {
         "slack", "discord", "teams", "ms-teams", "whatsapp", "whatsapp.root", "telegram", "signal", "messenger", "zoom",
+        // What these are called on a phone, where the app's name is all there is to go by.
+        "messages", "whatsapp business", "instagram", "snapchat", "line", "viber", "wechat",
     };
 
     private static readonly HashSet<string> Terminals = new(StringComparer.OrdinalIgnoreCase)
     {
-        "WindowsTerminal", "cmd", "powershell", "pwsh", "powershell_ise", "conhost", "OpenConsole", "wsl", "ubuntu", "debian", "bash", "mintty", "alacritty", "wezterm-gui", "putty",
+        "WindowsTerminal", "cmd", "powershell", "pwsh", "powershell_ise", "conhost", "OpenConsole", "wsl", "ubuntu", "debian", "bash", "mintty", "alacritty", "wezterm-gui", "putty", "termux",
     };
 
     private readonly Regex? _words = Build(askBefore);
@@ -53,6 +54,10 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
         {
             case ActionKind.Click when action.Button == MouseButton.Left:
             case ActionKind.MouseDown:
+                return Named(target.ControlName);
+
+            // Phones have controls that are slid to pay, answer or switch off.
+            case ActionKind.Drag when Device.HasSliders:
                 return Named(target.ControlName);
 
             case ActionKind.Key or ActionKind.HoldKey:
@@ -112,7 +117,7 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     {
         // Long names are documents and list items that happen to contain a word like "send", not buttons.
         if (_words is null || control.Length is 0 or > 60 || !_words.IsMatch(control)) return null;
-        return new Risk(control, $"Click \"{control}\"?");
+        return new Risk(control, $"{Device.Click} \"{control}\"?");
     }
 
     /// <summary>Whether an approval the person gave for one control covers this one.</summary>
@@ -143,37 +148,4 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
 
     [GeneratedRegex(@"^\s*(powershell|pwsh|cmd|wsl|bash)(\.exe)?\s+\S", RegexOptions.IgnoreCase)]
     private static partial Regex ShellWithCommand();
-}
-
-/// <summary>Asks Windows UI Automation what is under the cursor or has focus.</summary>
-internal static class TargetProbe
-{
-    private static readonly TimeSpan Limit = TimeSpan.FromMilliseconds(600);
-
-    public static async Task<ActionTarget> InspectAsync(Px? click)
-    {
-        var process = Win32.ProcessName(Win32.GetForegroundWindow());
-        // Unresponsive apps can hang these calls. A slow answer counts as no answer.
-        var lookup = Task.Run(() => ControlName(click));
-        var name = await Task.WhenAny(lookup, Task.Delay(Limit)) == lookup ? await lookup : "";
-        return new ActionTarget(process, name);
-    }
-
-    private static string ControlName(Px? click)
-    {
-        try
-        {
-            var element = click is { } p ? AutomationElement.FromPoint(new System.Windows.Point(p.X, p.Y)) : AutomationElement.FocusedElement;
-            // The hit is often the text or icon inside a button, so look a little way up for the button itself.
-            for (var depth = 0; element is not null && depth < 4; depth++)
-            {
-                var type = element.Current.ControlType;
-                if (type == ControlType.Button || type == ControlType.SplitButton || type == ControlType.Hyperlink || type == ControlType.MenuItem)
-                    return element.Current.Name ?? "";
-                element = TreeWalker.ControlViewWalker.GetParent(element);
-            }
-        }
-        catch (Exception e) when (e is ElementNotAvailableException or System.Runtime.InteropServices.COMException or InvalidOperationException or TimeoutException) { }
-        return "";
-    }
 }

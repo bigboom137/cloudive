@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <queries>
+    <!-- To open apps by name. -->
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+    <intent>
+      <action android:name="android.speech.RecognitionService" />
+    </intent>
+  </queries>
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <!-- Not backed up, because API keys are encrypted for this phone and couldn't be read on another. -->
+  <application android:label="Cloudive" android:icon="@mipmap/icon" android:roundIcon="@mipmap/icon" android:theme="@style/Cloudive" android:allowBackup="false" android:supportsRtl="true" />
+</manifest>

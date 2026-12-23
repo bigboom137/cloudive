@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cloudive.Agent;
+using Cloudive.Link;
 using Cloudive.Providers;
 using Cloudive.UI;
 using Cloudive.Voice;
@@ -48,6 +49,9 @@ public sealed class AppSettings
     public double? BarY { get; set; }
     /// <summary>How big the bar and the captions are, as a percentage of their usual size.</summary>
     public int BarSize { get; set; } = 100;
+
+    /// <summary>The phones that can use this PC's Claude Code.</summary>
+    public PhoneLinkSettings PhoneLink { get; set; } = new();
 
     [JsonIgnore] public ProviderSettings Provider => Providers.FirstOrDefault(p => p.Id == ActiveProvider) ?? Providers[0];
 
@@ -101,15 +105,19 @@ public sealed class AppSettings
         File.Move(temporary, FilePath, overwrite: true);
     }
 
-    public static string GetKey(ProviderSettings provider)
+    public static string GetKey(ProviderSettings provider) => Unprotect(provider.ProtectedKey);
+
+    public static void SetKey(ProviderSettings provider, string key) => provider.ProtectedKey = key.Length == 0 ? null : Protect(key);
+
+    /// <summary>Encrypts something so that only this Windows account can read it.</summary>
+    internal static string Protect(string secret) =>
+        Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(secret), null, DataProtectionScope.CurrentUser));
+
+    /// <summary>Empty if there's nothing to read, or if it was encrypted on another PC or account.</summary>
+    internal static string Unprotect(string? secret)
     {
-        if (string.IsNullOrEmpty(provider.ProtectedKey)) return "";
-        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(provider.ProtectedKey), null, DataProtectionScope.CurrentUser)); }
-        // Settings copied from another PC or account can't be decrypted. The key has to be entered again.
+        if (string.IsNullOrEmpty(secret)) return "";
+        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(secret), null, DataProtectionScope.CurrentUser)); }
         catch (Exception e) when (e is CryptographicException or FormatException) { return ""; }
     }
-
-    public static void SetKey(ProviderSettings provider, string key) => provider.ProtectedKey = key.Length == 0
-        ? null
-        : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), null, DataProtectionScope.CurrentUser));
 }

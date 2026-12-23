@@ -1,0 +1,156 @@
+using Android.Content;
+using Android.Content.PM;
+using Android.OS;
+using Android.Speech;
+using Cloudive.Voice;
+
+namespace Cloudive.Phone;
+
+/// <summary>
+/// Turns speech into text with the phone's own speech recognition, on the phone itself where it can. It listens to one
+/// phrase at a time, so this starts it again after each. Everything here has to happen on the main thread.
+/// </summary>
+internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecognitionListener
+{
+    private readonly Handler _main = new(Looper.MainLooper!);
+    private SpeechRecognizer? _recognizer;
+    private bool _onPhone, _stopped;
+    private int _failures;
+
+    public bool Active { get; private set; }
+
+    public event Action<string>? Heard;
+    /// <summary>What it has made out so far of what's still being said.</summary>
+    public event Action<string>? Hearing;
+    public event Action? StopHeard, Ready;
+    public event Action<bool>? SpeakingChanged;
+    /// <summary>How loud it is, from 0 to 1.</summary>
+    public event Action<double>? Level;
+    public event Action<string>? Failed;
+
+    public static bool Allowed(Context context) => context.CheckSelfPermission(Android.Manifest.Permission.RecordAudio) == Permission.Granted;
+
+    private static bool WorksOnPhone(Context context) => OperatingSystem.IsAndroidVersionAtLeast(31) && SpeechRecognizer.IsOnDeviceRecognitionAvailable(context);
+
+    public void Start()
+    {
+        if (Active) return;
+        _onPhone = WorksOnPhone(context);
+        if (!_onPhone && !SpeechRecognizer.IsRecognitionAvailable(context))
+        {
+            Failed?.Invoke("This phone has no speech recognition. Installing or turning on the Google app usually adds it.");
+            return;
+        }
+        (Active, _failures) = (true, 0);
+        Listen();
+    }
+
+    public void Stop()
+    {
+        if (!Active) return;
+        Active = false;
+        _main.RemoveCallbacksAndMessages(null);
+        Release();
+    }
+
+    private void Release()
+    {
+        _recognizer?.Cancel();
+        _recognizer?.Destroy();
+        _recognizer = null;
+    }
+
+    private void Listen()
+    {
+        if (!Active) return;
+        _stopped = false;
+        if (_recognizer is null)
+        {
+            _recognizer = _onPhone && OperatingSystem.IsAndroidVersionAtLeast(31) ? SpeechRecognizer.CreateOnDeviceSpeechRecognizer(context) : SpeechRecognizer.CreateSpeechRecognizer(context);
+            _recognizer!.SetRecognitionListener(this);
+        }
+        _recognizer.StartListening(new Intent(RecognizerIntent.ActionRecognizeSpeech)
+            .PutExtra(RecognizerIntent.ExtraLanguageModel, RecognizerIntent.LanguageModelFreeForm)
+            .PutExtra(RecognizerIntent.ExtraPartialResults, true));
+    }
+
+    private void ListenAgain(int wait) => _main.PostDelayed(Listen, wait);
+
+    private void Fail(string message)
+    {
+        Stop();
+        Failed?.Invoke(message);
+    }
+
+    private static string Best(Bundle? results) => results?.GetStringArrayList(SpeechRecognizer.ResultsRecognition)?.FirstOrDefault()?.Trim() ?? "";
+
+    public void OnReadyForSpeech(Bundle? @params) => Ready?.Invoke();
+
+    public void OnBeginningOfSpeech()
+    {
+        _failures = 0;
+        SpeakingChanged?.Invoke(true);
+    }
+
+    // About -2 for a quiet room to 10 for speaking up.
+    public void OnRmsChanged(float rmsdB) => Level?.Invoke(Math.Clamp((rmsdB + 2) / 12, 0, 1));
+
+    public void OnEndOfSpeech() => SpeakingChanged?.Invoke(false);
+
+    public void OnPartialResults(Bundle? partialResults)
+    {
+        var text = Best(partialResults);
+        if (text.Length == 0 || !Active || _stopped) return;
+        // Stopping shouldn't wait for the pause after the word.
+        if (Spoken.IsStop(text))
+        {
+            _stopped = true;
+            StopHeard?.Invoke();
+        }
+        else Hearing?.Invoke(text);
+    }
+
+    public void OnResults(Bundle? results)
+    {
+        if (!Active) return;
+        _failures = 0;
+        var text = Best(results);
+        if (Spoken.IsStop(text))
+        {
+            if (!_stopped) StopHeard?.Invoke();
+        }
+        else if (text.Length > 0) Heard?.Invoke(text);
+        ListenAgain(120);
+    }
+
+    public void OnError(SpeechRecognizerError error)
+    {
+        if (!Active) return;
+        SpeakingChanged?.Invoke(false);
+        // Nothing was said, which is no reason to stop.
+        if (error is SpeechRecognizerError.NoMatch or SpeechRecognizerError.SpeechTimeout)
+        {
+            ListenAgain(120);
+            return;
+        }
+        if (error == SpeechRecognizerError.InsufficientPermissions)
+        {
+            Fail("Cloudive isn't allowed to use the microphone. Turn it on in Settings.");
+            return;
+        }
+        // Such as a language that hasn't been downloaded, which the phone's usual recognition may still know.
+        if (_onPhone && error is not (SpeechRecognizerError.RecognizerBusy or SpeechRecognizerError.Client) && SpeechRecognizer.IsRecognitionAvailable(context)) _onPhone = false;
+        else if (++_failures > 4)
+        {
+            Fail(error is SpeechRecognizerError.Network or SpeechRecognizerError.NetworkTimeout
+                ? "Speech recognition couldn't reach the internet."
+                : "Speech recognition stopped working. Try turning the microphone on again.");
+            return;
+        }
+        Release();
+        ListenAgain(400);
+    }
+
+    public void OnBufferReceived(byte[]? buffer) { }
+    public void OnEvent(int eventType, Bundle? @params) { }
+}

@@ -4,8 +4,6 @@ using static Cloudive.Native.Win32;
 
 namespace Cloudive.Native;
 
-public enum UserActivity { Move, Click, Key }
-
 /// <summary>
 /// Watches for the person using their own mouse and keyboard. It ignores input the agent sent, and
 /// input aimed at Cloudive's own windows. Nothing about which keys were pressed leaves this class.

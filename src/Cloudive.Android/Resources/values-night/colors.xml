@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Night, the same as Night.xaml in the Windows app. -->
+<resources>
+  <color name="surface">#1D2D45</color>
+  <color name="haze">#101B2D</color>
+  <color name="pressed">#34496A</color>
+  <color name="line">#3C5373</color>
+  <color name="field_line">#6F8BAC</color>
+  <color name="text">#EAF2FB</color>
+  <color name="text_quiet">#AFC2D8</color>
+  <color name="sky">#57BCF6</color>
+  <color name="sky_bright">#57BCF6</color>
+  <color name="on_sky">#06202F</color>
+  <color name="sun">#FFDD85</color>
+  <color name="sun_deep">#F2B544</color>
+  <color name="coral">#FF8093</color>
+  <color name="cloud_top">#D8E9FA</color>
+  <color name="cloud_bottom">#7FB4E2</color>
+  <bool name="day">false</bool>
+</resources>

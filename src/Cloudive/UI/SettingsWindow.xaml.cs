@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using Cloudive.Agent;
+using Cloudive.Link;
 using Cloudive.Native;
 using Cloudive.Providers;
 using Cloudive.Voice;
@@ -27,10 +28,12 @@ public partial class SettingsWindow : Window
     private readonly AppSettings _settings;
     private Draft? _shown;
     private readonly int _place;
+    private readonly PhoneLink? _phones;
+    private readonly System.Windows.Threading.DispatcherTimer _codeEnds = new() { Interval = PhoneLink.CodeLasts };
 
-    public SettingsWindow(AppSettings settings)
+    internal SettingsWindow(AppSettings settings, PhoneLink? phones = null)
     {
-        _settings = settings;
+        (_settings, _phones) = (settings, phones);
         InitializeComponent();
         // The key field shouldn't end up in a screenshot if a task is running.
         SourceInitialized += (_, _) =>
@@ -70,6 +73,83 @@ public partial class SettingsWindow : Window
         var drafts = settings.Providers.Select(p => new Draft(p)).ToList();
         Providers.ItemsSource = drafts;
         Providers.SelectedItem = drafts.First(d => d.Provider == settings.Provider);
+
+        ListPhones();
+        _codeEnds.Tick += (_, _) => EndPairing("That code has run out. Get another when you're ready.");
+        if (phones is null) return;
+        void Paired() => Dispatcher.InvokeAsync(() =>
+        {
+            var added = _settings.PhoneLink.Phones.Count > Phones.Children.Count;
+            ListPhones();
+            if (added) EndPairing($"{_settings.PhoneLink.Phones[^1].Name} is connected.");
+        });
+        phones.Changed += Paired;
+        Closed += (_, _) =>
+        {
+            phones.Changed -= Paired;
+            _codeEnds.Stop();
+            phones.CancelInvitation();
+        };
+    }
+
+    // ----- phones. These take effect right away, without Save.
+
+    private void ListPhones()
+    {
+        Phones.Children.Clear();
+        foreach (var phone in _settings.PhoneLink.Phones)
+        {
+            var remove = new Button { Content = "Remove", Height = 32, Margin = new Thickness(8, 0, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(remove, $"Remove {phone.Name}");
+            remove.Click += (_, _) => _phones?.Remove(phone);
+            DockPanel.SetDock(remove, Dock.Right);
+            var name = new TextBlock { Text = phone.Name, Style = (Style)FindResource("Body"), VerticalAlignment = VerticalAlignment.Center };
+            Phones.Children.Add(new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { remove, name } });
+        }
+    }
+
+    private async void OnPair(object sender, RoutedEventArgs e)
+    {
+        if (_phones is null) return;
+        PairButton.IsEnabled = false;
+        PhoneNote.Visibility = Visibility.Collapsed;
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            // Better to hear about it here than on the phone.
+            await ClaudeCode.CheckAsync(limit.Token);
+            if (!IsLoaded) return;
+            ShowPairing(_phones.Invite(), _phones.Address);
+        }
+        catch (Exception error)
+        {
+            TellAboutPhones(error is ProviderException ? error.Message : "Couldn't check whether Claude Code is signed in.", isError: true);
+        }
+        finally { PairButton.IsEnabled = true; }
+    }
+
+    internal void ShowPairing(string code, string address)
+    {
+        (PairCode.Text, PairAddress.Text) = (code, address);
+        PairPanel.Visibility = Visibility.Visible;
+        PairButton.Content = "Get another code";
+        _codeEnds.Stop();
+        _codeEnds.Start();
+    }
+
+    private void EndPairing(string note)
+    {
+        _codeEnds.Stop();
+        PairPanel.Visibility = Visibility.Collapsed;
+        PairButton.Content = "Connect a phone";
+        TellAboutPhones(note);
+    }
+
+    private void TellAboutPhones(string text, bool isError = false)
+    {
+        PhoneNote.Text = text;
+        PhoneNote.SetResourceReference(TextBlock.ForegroundProperty, isError ? "Coral" : "TextQuiet");
+        PhoneNote.Visibility = Visibility.Visible;
     }
 
     private static int Percent(object item) => int.Parse((string)((ComboBoxItem)item).Tag);

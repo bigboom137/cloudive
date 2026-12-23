@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Daylight, the same as Day.xaml in the Windows app. -->
+<resources>
+  <color name="surface">#FFFFFF</color>
+  <color name="haze">#E6F2FB</color>
+  <color name="pressed">#D9EBF8</color>
+  <color name="line">#C6DCEC</color>
+  <color name="field_line">#7896AD</color>
+  <color name="text">#12324A</color>
+  <color name="text_quiet">#46657D</color>
+  <color name="sky">#0A78C2</color>
+  <color name="sky_bright">#38AEF2</color>
+  <color name="on_sky">#FFFFFF</color>
+  <color name="sun">#FBB324</color>
+  <color name="sun_deep">#D98200</color>
+  <color name="coral">#D63B4F</color>
+  <color name="cloud_top">#5CC4FA</color>
+  <color name="cloud_bottom">#1B8FDD</color>
+  <bool name="day">true</bool>
+</resources>

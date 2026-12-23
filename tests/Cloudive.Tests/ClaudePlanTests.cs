@@ -17,7 +17,7 @@ public class ClaudePlanTests(ITestOutputHelper output)
     private readonly FakeUi _ui = new();
 
     /// <summary>Stands in for Claude Code: a scripted reaction to each line it's sent, and real calls to Cloudive's tools.</summary>
-    private sealed class FakeClaudeCode : ILineProcess
+    internal sealed class FakeClaudeCode : ILineProcess
     {
         private static readonly HttpClient Http = new();
         private readonly Channel<string?> _output = Channel.CreateUnbounded<string?>();
@@ -261,7 +261,9 @@ public class ClaudePlanTests(ITestOutputHelper output)
         public Px Cursor => new(0, 0);
         public void SelectScreen() { }
         public void ReleaseAll() { }
-        public Task<Shot> CaptureSettledAsync(CancellationToken ct) => Task.FromResult(Capture());
+        public Task<Shot> CaptureAsync(CancellationToken ct) => Task.FromResult(Capture());
+        public Task<Shot> CaptureSettledAsync(CancellationToken ct) => CaptureAsync(ct);
+        public Task<Shot> CaptureCloseUpAsync(Px a, Px b, CancellationToken ct) => throw new ArgumentException("There's no zoom here.");
         public Task<ActionTarget> InspectAsync(ComputerAction action) => Task.FromResult(new ActionTarget("form", ""));
 
         public Task PerformAsync(ComputerAction action, Speed speed, CancellationToken ct)

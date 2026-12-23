@@ -133,6 +133,9 @@ public class WindowTests
         // Tall enough to show everything without scrolling, with a provider that needs a key.
         settings.ActiveProvider = "custom";
         Save(new SettingsWindow(settings) { Height = 2100 }, "settings-all");
+        var phones = new SettingsWindow(new AppSettings { PhoneLink = new() { Phones = [new("Pixel 9", ""), new("Old tablet", "")] } }) { Height = 2100 };
+        phones.ShowPairing("K7QM-2XPA", "192.168.1.20");
+        Save(phones, "settings-phone");
         AssertSameKeys();
 
         // Switching has to reach windows that already exist.

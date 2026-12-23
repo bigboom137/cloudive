@@ -13,7 +13,6 @@ namespace Cloudive.Voice;
 /// </summary>
 internal sealed partial class VoiceListener : IDisposable
 {
-    private static readonly string[] StopWords = ["stop", "stop it", "cancel", "never mind", "nevermind"];
     /// <summary>What Whisper tends to come up with when there was only noise.</summary>
     private static readonly string[] Imagined = ["thank you", "thank you very much", "thanks for watching", "thank you for watching", "you", "bye", SpeechModel.Hint.ToLowerInvariant().TrimEnd('.')];
 
@@ -212,13 +211,13 @@ internal sealed partial class VoiceListener : IDisposable
                 if (!recording.Finished)
                 {
                     early = text;
-                    if (!IsStop(text)) continue;
+                    if (!Spoken.IsStop(text)) continue;
                     stopped = true;
                     StopHeard?.Invoke();
                     continue;
                 }
 
-                if (IsStop(text))
+                if (Spoken.IsStop(text))
                 {
                     if (!stopped) StopHeard?.Invoke();
                 }
@@ -232,15 +231,11 @@ internal sealed partial class VoiceListener : IDisposable
         finally { await model.DisposeAsync(); }
     }
 
-    internal static bool IsStop(string text) => StopWords.Contains(Plain(text));
-
-    private static string Plain(string text) => text.Trim().TrimEnd('.', '!', ',').ToLowerInvariant();
-
     /// <summary>Removes what nobody said, such as "[BLANK_AUDIO]" or "(keyboard clicking)".</summary>
     internal static string Clean(string text)
     {
         var words = SoundNote().Replace(text, " ").Trim();
-        return words.Any(char.IsLetterOrDigit) && !Imagined.Contains(Plain(words)) ? words : "";
+        return words.Any(char.IsLetterOrDigit) && !Imagined.Contains(Spoken.Plain(words)) ? words : "";
     }
 
     public void Dispose()

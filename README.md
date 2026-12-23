@@ -19,6 +19,23 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 | Ollama | Nothing. It runs on your PC. Settings lists the models you have that can see images and use tools. If it loses track partway through a task, raise the context length in Ollama's settings, because the usual 4k is too short for a long one. |
 | Other | The address of any OpenAI-compatible API, such as LM Studio or Groq. |
 
+## On your phone
+
+Cloudive for Android works on the phone's own screen: tell it what to do, and it taps, swipes and types for you. It needs Android 11 or later on a 64-bit phone.
+
+1. On the phone, download **Cloudive-Android.apk** from this repository's Releases page and open it. Android asks you to allow installs from wherever you opened it.
+2. Open Cloudive and turn on its accessibility service, which is what lets it see and touch the screen. If Android says the setting is restricted, open **App info** from the same page, tap **⋮**, choose **Allow restricted settings**, and try again.
+3. Pick an AI. **Claude (through your PC)** uses the Claude Code on your PC, so the phone needs no key. The others need an API key, or the address of a computer running Ollama.
+
+To connect it to your PC, open Settings in Cloudive for Windows, find **Your phone** and choose **Connect a phone**. Enter the address and code it shows into the phone. From then on:
+
+- The PC has to be on, awake, and running Cloudive. It won't go to sleep in the middle of a task.
+- Both have to be on the same network. Away from home, a VPN such as [Tailscale](https://tailscale.com) on both works too.
+- If Windows asks whether Cloudive may use the network, allow it.
+- The connection is encrypted, and each end checks that it has the right one. A connected phone can use Claude Code, but it can't see or control the PC or its files. Remove a lost phone from the same place.
+
+Tap the cloud at the side of the screen to type, hold it to talk, and drag it to move it. Touch the screen anywhere to take over. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
+
 ## Use it
 
 - **Type or talk.** Once the microphone is on, it keeps listening until you turn it off or hide the bar. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.
@@ -39,6 +56,8 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 - If Cloudive is ended from Task Manager partway through a task, the pointer can stay blue. Open Cloudive again to put it back.
 - It can't control apps running as administrator, or Windows' own permission prompts.
 
+- On a phone, some apps, such as banking ones, block screenshots, so it can't see them. It won't type into password fields or change its own settings.
+
 ## How it works
 
 It takes a screenshot, asks the model for the next few actions, carries them out, and repeats.
@@ -52,6 +71,8 @@ It takes a screenshot, asks the model for the next few actions, carries them out
 | `src/Cloudive/Native` | Screen capture, mouse and keyboard |
 | `src/Cloudive/Voice` | Speech recognition |
 | `src/Cloudive/UI` | The bar, the captions, the pointer and Settings |
+| `src/Cloudive/Link` | Letting your phone use this PC's Claude Code |
+| `src/Cloudive.Android` | The Android app. It shares `Agent` and `Providers` with the Windows one, and has its own screen, touch, voice and UI |
 
 ## Build it
 
@@ -62,7 +83,18 @@ dotnet publish src/Cloudive -c Release -o publish
 .\publish\Cloudive.exe
 ```
 
+For the Android app, with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), JDK 21 and the Android SDK (platform 36) installed:
+
+```powershell
+dotnet workload install android
+dotnet publish src/Cloudive.Android -c Release
+```
+
+The one to install ends in `-Signed.apk`. It's signed with a key made for your PC, and a phone only accepts updates signed with the same one, so to go between your own build and a released one, uninstall it first.
+
 To release a new version, change `Version` in `src/Cloudive/Cloudive.csproj`, describe it in `installer/notes/v<version>.md`, commit, and push a tag such as `v0.2.0`. GitHub tests it, builds the installer and publishes the release.
+
+The APK is signed on the maintainer's PC, because the key isn't on GitHub. Set `ApplicationDisplayVersion` to the same version and raise `ApplicationVersion` by one in `src/Cloudive.Android/Cloudive.Android.csproj`, publish it with that key, and add it to the release with `gh release upload`.
 
 ## Test it
 

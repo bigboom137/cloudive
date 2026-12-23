@@ -23,4 +23,9 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The phone's end of the link to this PC, to test the two together. -->
+    <Compile Include="..\..\src\Cloudive.Android\Link\*.cs" LinkBase="Phone" />
+  </ItemGroup>
+
 </Project>

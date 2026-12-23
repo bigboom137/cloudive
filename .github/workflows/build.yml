@@ -91,6 +91,23 @@ jobs:
           name: CloudiveSetup
           path: dist/CloudiveSetup.exe
 
+  # Only checks that it builds. The two apps share code, and a change made for one can break the other.
+  android:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: dotnet workload install android
+      - run: dotnet build src/Cloudive.Android -c Release -t:InstallAndroidDependencies "-p:AndroidSdkDirectory=$env:ANDROID_HOME" -p:AcceptAndroidSDKLicenses=true
+      - run: dotnet build src/Cloudive.Android -c Release "-p:AndroidSdkDirectory=$env:ANDROID_HOME"
+
   release:
     if: github.ref_type == 'tag'
     needs: installer

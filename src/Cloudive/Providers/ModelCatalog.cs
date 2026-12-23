@@ -25,7 +25,12 @@ internal static class ModelCatalog
 {
     public static async Task<IReadOnlyList<string>> ListAsync(ProviderSettings settings, string key, CancellationToken ct)
     {
+#if ANDROID
+        if (settings.Protocol == Protocol.ClaudeCode)
+            return (await (Link.PcLink.Read(key) ?? throw new ProviderException("Connect to your PC first.")).CheckAsync(ct)).Models;
+#else
         if (settings.Protocol == Protocol.ClaudeCode) return ClaudeCode.Models;
+#endif
         if (settings.Protocol == Protocol.Anthropic)
         {
             try

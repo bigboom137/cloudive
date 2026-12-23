@@ -37,7 +37,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
 {
     // The first of these is the wording Claude's computer toolset asks for.
     private const string SkippedAfterFailure = "Not executed: an earlier computer action in this turn failed.";
-    private const string SkippedTakeover = "Not executed: the user took control of the mouse and keyboard, and has now handed it back.";
+    private const string SkippedTakeover = $"Not executed: the user took control of {Device.Controls}, and has now handed it back.";
     private const string SkippedRedirect = "Not executed: the user sent a new message.";
     private const string SkippedStop = "Not executed: the user pressed Stop.";
 
@@ -203,7 +203,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 lock (_sync) if (_redirect.IsCancellationRequested) _redirect = new CancellationTokenSource();
                 if (DrainInbox() is { } message)
                 {
-                    conversation.AddUser(Frame(message), seen ? null : desktop.Capture());
+                    conversation.AddUser(Frame(message), seen ? null : await desktop.CaptureAsync(stop));
                 }
 
                 SetPhase(AgentPhase.Thinking, "Thinking");
@@ -380,7 +380,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 case ActionKind.Zoom:
                     SetPhase(AgentPhase.Acting, action.Status);
                     var (a, b) = action.Region!.Value;
-                    return new Done(null, desktop.View.CaptureRegion(a, b), null, null);
+                    return new Done(null, await desktop.CaptureCloseUpAsync(a, b, either.Token), null, null);
 
                 case ActionKind.CursorPosition:
                     return new Done($"{desktop.Cursor.X}, {desktop.Cursor.Y}", null, null, null);
@@ -416,7 +416,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
             await WaitForGateAsync(stop);
-            return Failed("Interrupted partway: the user took control of the mouse and keyboard, and has now handed it back.", SkippedTakeover);
+            return Failed($"Interrupted partway: the user took control of {Device.Controls}, and has now handed it back.", SkippedTakeover);
         }
         catch (ArgumentException e)
         {

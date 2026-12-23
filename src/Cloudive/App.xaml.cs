@@ -1,6 +1,8 @@
 using System.Windows;
 using Cloudive.Agent;
+using Cloudive.Link;
 using Cloudive.Native;
+using Cloudive.Providers;
 using Cloudive.UI;
 using Cloudive.Voice;
 
@@ -22,6 +24,7 @@ public partial class App : Application, IAgentUi
     private ForegroundTracker _foreground = null!;
     private UserInputMonitor _monitor = null!;
     private VoiceListener _voice = null!;
+    private PhoneLink _phones = null!;
     private HotKey _talkKey = null!, _typeKey = null!;
     private System.Windows.Forms.NotifyIcon _tray = null!;
 
@@ -115,6 +118,10 @@ public partial class App : Application, IAgentUi
         ThreadPool.RegisterWaitForSingleObject(_summon, (_, _) => Dispatcher.InvokeAsync(_bar.Summon), null, Timeout.Infinite, executeOnlyOnce: false);
         ApplySettings();
         if (!_settings.Ready) _bar.ShowSetup();
+        // Saving happens here, because the rest of the settings belong to this thread.
+        _phones = new PhoneLink(_settings.PhoneLink, () => Dispatcher.InvokeAsync(_settings.Save));
+        try { _phones.Start(); }
+        catch (ProviderException problem) { _captions.Warn(problem.Message); }
     }
 
     private void ApplySettings()
@@ -218,7 +225,7 @@ public partial class App : Application, IAgentUi
             _settingsWindow.Activate();
             return;
         }
-        _settingsWindow = new SettingsWindow(_settings);
+        _settingsWindow = new SettingsWindow(_settings, _phones);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Saved += () =>
         {
@@ -238,6 +245,7 @@ public partial class App : Application, IAgentUi
     {
         _session?.Reset();
         if (_glow is not null) BlueCursor.Restore();
+        _phones?.Dispose();
         _voice?.Dispose();
         _monitor?.Dispose();
         _foreground?.Dispose();

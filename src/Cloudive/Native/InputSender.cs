@@ -3,8 +3,6 @@ using static Cloudive.Native.Win32;
 
 namespace Cloudive.Native;
 
-public enum MouseButton { Left, Right, Middle }
-
 /// <summary>
 /// Sends mouse and keyboard input. Everything sent carries <see cref="Signature"/>, which is how
 /// <see cref="UserInputMonitor"/> tells the agent's input from the person's.
