@@ -195,6 +195,38 @@ public class ProviderTests
     }
 
     [Fact]
+    public async Task Finds_the_ollama_models_that_can_do_the_job()
+    {
+        using var server = new FakeServer(
+            """{"models":[{"name":"llama3.2:3b"},{"name":"qwen3-vl:8b"},{"name":"big:cloud","remote_host":"https://ollama.com:443"},{"name":"broken:latest"},{"name":"old:latest"}]}""",
+            """{"capabilities":["completion","tools"]}""", """{"capabilities":["completion","vision","tools","thinking"]}""");
+        server.Reply("""{"error":"model not found"}""", 404);
+        server.Reply("""{"details":{}}""");
+        var ollama = new ProviderSettings { Id = "ollama", Name = "Ollama", Protocol = Protocol.ChatCompletions, BaseUrl = server.Url + "/v1/" };
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var found = await ModelCatalog.ScanOllamaAsync(ollama, "", default);
+        // Windows takes two seconds to give up on localhost over IPv6.
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 1900);
+        Assert.Equal(["qwen3-vl:8b", "old:latest"], found.Usable);
+        Assert.Equal(["llama3.2:3b", "broken:latest"], found.Unsuited);
+        Assert.Equal(["big:cloud"], found.Online);
+        Assert.Equal(["/api/tags", "/api/show", "/api/show", "/api/show", "/api/show"], server.Requests.Select(r => r.Path));
+        Assert.Equal("llama3.2:3b", server.Requests[1].Body!["model"]!.ToString());
+        Assert.True(found.Has("old") && found.Has("big:cloud"));
+        Assert.False(found.Has("qwen3-vl"));
+    }
+
+    [Fact]
+    public async Task Says_when_ollama_isnt_running()
+    {
+        string url;
+        using (var server = new FakeServer()) url = server.Url;
+        var ollama = new ProviderSettings { Id = "ollama", Name = "Ollama", Protocol = Protocol.ChatCompletions, BaseUrl = url + "/v1" };
+        Assert.Contains("Is it running?", (await Assert.ThrowsAsync<ProviderException>(() => ModelCatalog.ScanOllamaAsync(ollama, "", default))).Message);
+    }
+
+    [Fact]
     public async Task Lists_models()
     {
         using var server = new FakeServer("""{"data":[{"id":"models/b"},{"id":"a"}]}""");

@@ -21,6 +21,7 @@ public sealed class ProviderSettings
     /// <summary>The API key, encrypted for this Windows account.</summary>
     public string? ProtectedKey { get; set; }
 
+    [JsonIgnore] public bool IsOllama => Id == "ollama";
     [JsonIgnore] public bool NeedsKey => Id is not ("claude-plan" or "ollama" or "custom");
     [JsonIgnore] public string? KeyPage => Id switch
     {

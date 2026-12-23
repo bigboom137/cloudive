@@ -31,8 +31,17 @@ public class SpeechTests(ITestOutputHelper output)
         voice.Preparing += output.WriteLine;
         string? failure = null;
         voice.Failed += message => failure = message;
-        await voice.StartAsync(quality);
+        var listening = false;
+        voice.Listening += () => listening = true;
+        var starting = voice.StartAsync(quality);
+        while (!listening && failure is null) await Task.Delay(5);
+        var loaded = starting.IsCompleted;
+        voice.Add(Mix(Speak("Open the calculator."), 1, 0.0005f));
+        await starting;
         Assert.Null(failure);
+        await Until(() => heard.Count > 0);
+        output.WriteLine($"Said {(loaded ? "after" : "before")} the model had loaded => {string.Join(" | ", heard)}");
+        Assert.Equal(["open", "the", "calculator"], Words(string.Join(" ", heard)));
 
         // As loud as a headset, then as quiet as a laptop microphone across a desk.
         foreach (var (volume, noise) in new[] { (1f, 0.0005f), (0.08f, 0.0008f) })

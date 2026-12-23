@@ -28,6 +28,7 @@ internal sealed partial class VoiceListener : IDisposable
     private WaveInEvent? _microphone;
     private Channel<Recording>? _recordings;
     private CancellationTokenSource? _cancel;
+    private (SpeechQuality Quality, Task Task)? _download;
 
     public bool Active => _cancel is not null;
     /// <summary>Tests turn this off and call <see cref="Add"/> themselves.</summary>
@@ -35,8 +36,14 @@ internal sealed partial class VoiceListener : IDisposable
 
     public event Action<string>? Heard;
     public event Action? StopHeard;
+    /// <summary>Anything said from now on will be heard.</summary>
+    public event Action? Listening;
     public event Action<bool>? SpeakingChanged;
-    /// <summary>Something to tell the person while it gets ready.</summary>
+    /// <summary>How loud it is, from 0 to 1, for each piece of audio.</summary>
+    public event Action<double>? Level;
+    /// <summary>Something worth telling the person that doesn't hold anything up.</summary>
+    public event Action<string>? Noted;
+    /// <summary>What the person is waiting for while it gets ready.</summary>
     public event Action<string>? Preparing;
     public event Action<string>? Failed;
 
@@ -53,41 +60,31 @@ internal sealed partial class VoiceListener : IDisposable
             // Without a usable graphics card, the best model would take many seconds to work out each phrase.
             if (quality == SpeechQuality.Best && !SpeechModel.UsesGraphicsCard)
             {
-                Preparing?.Invoke(SpeechModel.NeedsRestart(quality)
+                Noted?.Invoke(SpeechModel.NeedsRestart(quality)
                     ? "Using standard speech recognition for now. Quit and reopen Cloudive to switch to the best."
                     : "Using standard speech recognition, because the best needs a graphics card that supports Vulkan.");
                 quality = SpeechQuality.Standard;
             }
 
-            if (!SpeechModel.Installed(quality))
+            var recordings = Channel.CreateUnbounded<Recording>();
+            var installed = SpeechModel.Installed(quality);
+            if (!installed)
             {
-                var about = $"Downloading speech recognition ({SpeechModel.Megabytes(quality)} MB). This happens once.";
-                Preparing?.Invoke(about);
-                await SpeechModel.DownloadAsync(quality, percent => Preparing?.Invoke($"{about} {percent}%"), ct);
+                await DownloadAsync(quality, ct);
                 Preparing?.Invoke("Getting speech recognition ready. The first time can take a minute.");
             }
+            // People start talking as soon as they've pressed the shortcut, so what they say while the model loads is
+            // kept for it. After a download that can take too long for the words to still be wanted.
+            else if (!ct.IsCancellationRequested) Listen(recordings);
+
             var model = await SpeechModel.LoadAsync(quality, ct);
             if (ct.IsCancellationRequested)
             {
                 await model.DisposeAsync();
                 return;
             }
-
-            var recordings = _recordings = Channel.CreateUnbounded<Recording>();
             _ = TranscribeAsync(model, recordings.Reader, ct);
-            _detector.ResetState();
-            _segmenter = new SpeechSegmenter(frame => _detector.DetectSpeechNoReset(frame).Any());
-            _segmenter.Paused += audio => recordings.Writer.TryWrite(new Recording(audio, false, false));
-            _segmenter.Phrase += (audio, same) => recordings.Writer.TryWrite(new Recording(audio, true, same));
-            if (!UseMicrophone) return;
-            // -1 is whichever microphone Windows is set to use.
-            _microphone = new WaveInEvent { DeviceNumber = -1, WaveFormat = new WaveFormat(SpeechSegmenter.SampleRate, 16, 1), BufferMilliseconds = 40 };
-            _microphone.DataAvailable += OnAudio;
-            _microphone.RecordingStopped += (_, e) =>
-            {
-                if (e.Exception is not null) Fail("The microphone stopped working.");
-            };
-            _microphone.StartRecording();
+            if (!installed) Listen(recordings);
         }
         catch (Exception e)
         {
@@ -100,6 +97,41 @@ internal sealed partial class VoiceListener : IDisposable
                 _ => $"Couldn't start voice: {e.Message}",
             });
         }
+    }
+
+    /// <summary>Hiding the bar turns voice off, which shouldn't throw away most of a big download, so that carries on.</summary>
+    private async Task DownloadAsync(SpeechQuality quality, CancellationToken ct)
+    {
+        var about = $"Downloading speech recognition ({SpeechModel.Megabytes(quality)} MB). This happens once.";
+        Preparing?.Invoke(about);
+        if (_download is not { Task.IsCompleted: false } running || running.Quality != quality)
+            _download = running = (quality, SpeechModel.DownloadAsync(quality, percent => { if (Active) Preparing?.Invoke($"{about} {percent}%"); }, CancellationToken.None));
+        await running.Task.WaitAsync(ct);
+    }
+
+    private void Listen(Channel<Recording> recordings)
+    {
+        _recordings = recordings;
+        lock (_audioGate)
+        {
+            var detector = _detector!;
+            detector.ResetState();
+            _segmenter = new SpeechSegmenter(frame => detector.DetectSpeechNoReset(frame).Any());
+            _segmenter.Paused += audio => recordings.Writer.TryWrite(new Recording(audio, false, false));
+            _segmenter.Phrase += (audio, same) => recordings.Writer.TryWrite(new Recording(audio, true, same));
+        }
+        if (UseMicrophone)
+        {
+            // -1 is whichever microphone Windows is set to use.
+            _microphone = new WaveInEvent { DeviceNumber = -1, WaveFormat = new WaveFormat(SpeechSegmenter.SampleRate, 16, 1), BufferMilliseconds = 40 };
+            _microphone.DataAvailable += OnAudio;
+            _microphone.RecordingStopped += (_, e) =>
+            {
+                if (e.Exception is not null) Fail("The microphone stopped working.");
+            };
+            _microphone.StartRecording();
+        }
+        Listening?.Invoke();
     }
 
     public void Stop()
@@ -149,7 +181,16 @@ internal sealed partial class VoiceListener : IDisposable
             var before = segmenter.Speaking;
             segmenter.Add(samples);
             if (segmenter.Speaking != before) SpeakingChanged?.Invoke(segmenter.Speaking);
+            Level?.Invoke(Loudness(samples));
         }
+    }
+
+    /// <summary>From 0 for a quiet room to 1 for speaking up, evenly spaced to the ear.</summary>
+    internal static double Loudness(ReadOnlySpan<float> samples)
+    {
+        var sum = 0.0;
+        foreach (var s in samples) sum += s * s;
+        return samples.Length == 0 || sum == 0 ? 0 : Math.Clamp((10 * Math.Log10(sum / samples.Length) + 50) / 35, 0, 1);
     }
 
     private async Task TranscribeAsync(SpeechModel model, ChannelReader<Recording> recordings, CancellationToken ct)

@@ -16,7 +16,7 @@ internal static class Prompts
         - Cloudive's own floating bar is not in the screenshots.
 
         How to talk
-        - Your words appear in a small bar on screen. Keep them to a sentence or two, in plain text without Markdown.
+        - Your words appear for a few seconds as captions on the screen, like subtitles. Keep them to a sentence or two, in plain text without Markdown.
         - When you finish, say what you did. If you need something from the user, ask one question and stop.
         - Never claim something worked unless you can see that it did.
 

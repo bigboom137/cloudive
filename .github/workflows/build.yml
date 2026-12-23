@@ -29,10 +29,10 @@ jobs:
         run: dotnet test tests/Cloudive.Tests --no-build --filter Understands_spoken_commands --logger "console;verbosity=detailed"
 
       # Nobody is using this machine, so the test that takes over the mouse can run here.
-      - name: Operate a real window
+      - name: Operate a real window and use the shortcuts
         env:
           CLOUDIVE_LIVE: ${{ github.workspace }}\dist\live
-        run: dotnet test tests/Cloudive.Tests --no-build --filter Operates_a_real_window --logger "console;verbosity=detailed"
+        run: dotnet test tests/Cloudive.Tests --no-build --filter LiveTests --logger "console;verbosity=detailed"
 
       - uses: actions/upload-artifact@v4
         if: always()

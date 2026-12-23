@@ -64,7 +64,7 @@ public class LiveTests
             var yes = await FindAsync(bar, Named("Yes, go ahead"), seconds: 20);
             Assert.Equal(0, _sent);
             Press(yes);
-            await FindAsync(bar, Named("Finished."), seconds: 20);
+            await FindAsync(await Captions(app), Named("Finished."), seconds: 20);
 
             _window.Dispatcher.Invoke(() =>
             {
@@ -81,6 +81,67 @@ public class LiveTests
             data.Delete(recursive: true);
             _window.Dispatcher.InvokeShutdown();
             SaveScreenshots(server, folder);
+        }
+    }
+
+    /// <summary>The model is a stand-in here too, so nothing the microphone picks up goes anywhere.</summary>
+    [Fact]
+    public async Task Shortcuts_open_and_hide_the_bar()
+    {
+        if (Environment.GetEnvironmentVariable("CLOUDIVE_LIVE") is not { Length: > 0 } folder) return;
+        SetProcessDpiAwarenessContext(-4);
+        using var server = new FakeServer();
+        var data = Directory.CreateTempSubdirectory("cloudive-live");
+        await File.WriteAllTextAsync(Path.Combine(data.FullName, "settings.json"), JsonSerializer.Serialize(new
+        {
+            ActiveProvider = "custom",
+            Shortcut = "Ctrl+Alt+Shift+F11",
+            TypeShortcut = "Ctrl+Alt+Shift+F10",
+            BarPlace = "TopRight",
+            BarSize = 80,
+            Providers = new[] { new { Id = "custom", Name = "Test", Protocol = "ChatCompletions", BaseUrl = server.Url + "/v1", Model = "m", Coordinates = "Pixels", MaxImageEdge = 4000 } },
+        }));
+        using var app = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Cloudive.exe")) { Environment = { ["CLOUDIVE_DATA"] = data.FullName } })!;
+        var log = new List<string>();
+        try
+        {
+            var mine = new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id), new PropertyCondition(AutomationElement.NameProperty, "Cloudive"));
+            await FindAsync(AutomationElement.RootElement, mine, TreeScope.Children);
+            await Task.Delay(1000);
+            var keys = new InputSender();
+            foreach (var (key, showing, talking) in new[]
+            {
+                // It opens ready for typing.
+                ("f10", false, false), ("f11", true, true), ("f11", false, false), ("f11", true, true),
+                ("f10", true, false), ("f11", true, true), ("f10", true, false), ("f10", false, false),
+            })
+            {
+                keys.PressChord(KeyNames.ParseChord("ctrl+alt+shift+" + key));
+                await Task.Delay(700);
+                var bar = AutomationElement.RootElement.FindFirst(TreeScope.Children, mine);
+                Assert.Equal(showing, bar is not null);
+                if (bar is null) { log.Add($"{key}: hidden"); continue; }
+                var words = bar.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>().Select(t => t.Current.Name).ToList();
+                var at = bar.Current.BoundingRectangle;
+                log.Add($"{key}: at {at}, says {string.Join(" / ", words)}");
+                Assert.Equal(System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea.Right, at.Right, 20.0);
+                // A PC without a microphone says so instead.
+                var typing = bar.FindFirst(TreeScope.Descendants, Named("Message to Cloudive")) is not null;
+                var trouble = AutomationElement.RootElement.FindFirst(TreeScope.Children, CaptionsOf(app))
+                    ?.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>().Select(t => t.Current.Name).FirstOrDefault();
+                log.Add($"  {(typing ? "for typing" : "a circle")}, caption: {trouble}");
+                Assert.True(typing != talking || (talking && trouble?.Contains("microphone") == true), string.Join("\n", log));
+                // Typing should work right away, without a click first.
+                if (!talking) Assert.True(bar.FindFirst(TreeScope.Descendants, Named("Message to Cloudive")).Current.HasKeyboardFocus, string.Join("\n", log));
+            }
+        }
+        finally
+        {
+            app.Kill();
+            await app.WaitForExitAsync();
+            data.Delete(recursive: true);
+            Directory.CreateDirectory(folder);
+            await File.WriteAllLinesAsync(Path.Combine(folder, "shortcuts.txt"), log);
         }
     }
 
@@ -128,6 +189,10 @@ public class LiveTests
             },
         }),
     }.ToJsonString();
+
+    private static AndCondition CaptionsOf(Process app) =>
+        new(new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id), new PropertyCondition(AutomationElement.NameProperty, "Cloudive captions"));
+    private static Task<AutomationElement> Captions(Process app) => FindAsync(AutomationElement.RootElement, CaptionsOf(app), TreeScope.Children, seconds: 20);
 
     private static PropertyCondition Named(string name) => new(AutomationElement.NameProperty, name);
     private static void Press(AutomationElement button) => ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();

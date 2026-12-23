@@ -1,5 +1,8 @@
+using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -10,10 +13,43 @@ namespace Cloudive.Providers;
 internal sealed class JsonApi(string provider, string baseUrl, string key)
 {
     // Models running on the person's own PC can take minutes over a screenshot.
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(10) };
+    private static readonly HttpClient Http = new(new SocketsHttpHandler { ConnectCallback = ConnectAsync }) { Timeout = TimeSpan.FromMinutes(10) };
 
     public Task<JsonNode> PostAsync(string path, JsonObject body, CancellationToken ct) => SendAsync(HttpMethod.Post, path, body, ct);
     public Task<JsonNode> GetAsync(string path, CancellationToken ct) => SendAsync(HttpMethod.Get, path, null, ct);
+
+    /// <summary>
+    /// Windows tries "localhost" as an IPv6 address first and takes two seconds to give up on it. Ollama and most other
+    /// local servers only answer on IPv4, so that goes first here.
+    /// </summary>
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
+    {
+        var server = context.DnsEndPoint;
+        if (server.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            try { return await OpenAsync(new IPEndPoint(IPAddress.Loopback, server.Port), ct); }
+            catch (SocketException) { return await OpenAsync(new IPEndPoint(IPAddress.IPv6Loopback, server.Port), ct); }
+        }
+        return await OpenAsync(server, ct);
+    }
+
+    private static async Task<Stream> OpenAsync(EndPoint server, CancellationToken ct)
+    {
+        var socket = server is IPEndPoint ip
+            ? new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+            : new Socket(SocketType.Stream, ProtocolType.Tcp);
+        socket.NoDelay = true;
+        try
+        {
+            await socket.ConnectAsync(server, ct);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
 
     private async Task<JsonNode> SendAsync(HttpMethod method, string path, JsonObject? body, CancellationToken ct)
     {

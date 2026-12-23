@@ -14,11 +14,14 @@ public sealed class AppSettings
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
     /// <summary>Set CLOUDIVE_DATA to keep settings somewhere else, such as next to a portable copy.</summary>
+    private static string? OwnFolder => Environment.GetEnvironmentVariable("CLOUDIVE_DATA") is { Length: > 0 } folder ? folder : null;
     private static string FilePath => Path.Combine(
-        Environment.GetEnvironmentVariable("CLOUDIVE_DATA") is { Length: > 0 } folder
-            ? folder
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cloudive"),
-        "settings.json");
+        OwnFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cloudive"), "settings.json");
+
+    /// <summary>What to call the things only one copy can have. A copy with its own settings can run next to the usual one.</summary>
+    public static string InstanceName => OwnFolder is null
+        ? "Cloudive"
+        : $"Cloudive-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(OwnFolder).ToLowerInvariant())))[..16]}";
 
     public string ActiveProvider { get; set; } = "claude-plan";
     public List<ProviderSettings> Providers { get; set; } = ProviderSettings.Presets();
@@ -29,11 +32,22 @@ public sealed class AppSettings
     public string? AskBeforeOffered { get; set; }
     /// <summary>Seconds of stillness before the agent carries on after the person takes over. 0 waits for them to press Resume.</summary>
     public int ResumeAfterSeconds { get; set; }
+    /// <summary>Opens the bar listening.</summary>
     public string Shortcut { get; set; } = "Ctrl+Space";
+    /// <summary>Opens the bar to type in, with the microphone off.</summary>
+    public string TypeShortcut { get; set; } = "Ctrl+Shift+Space";
     public Appearance Appearance { get; set; }
     public SpeechQuality SpeechQuality { get; set; } = SpeechModel.Suggested;
-    public double? BarCenterX { get; set; }
-    public double? BarBottom { get; set; }
+    /// <summary>Where the bar sits. Once it has been dragged, this is only which way it grows.</summary>
+    public BarPlace BarPlace { get; set; }
+    /// <summary>
+    /// Where the edges that stay put were dragged to. Empty if it hasn't been. Versions before 0.3 kept this under
+    /// other names, for a bar with another shape, so those are left behind.
+    /// </summary>
+    public double? BarX { get; set; }
+    public double? BarY { get; set; }
+    /// <summary>How big the bar and the captions are, as a percentage of their usual size.</summary>
+    public int BarSize { get; set; } = 100;
 
     [JsonIgnore] public ProviderSettings Provider => Providers.FirstOrDefault(p => p.Id == ActiveProvider) ?? Providers[0];
 

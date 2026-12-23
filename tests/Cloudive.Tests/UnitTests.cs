@@ -9,6 +9,17 @@ namespace Cloudive.Tests;
 
 public class UnitTests
 {
+    [Fact]
+    public void Loudness_goes_from_silence_to_shouting()
+    {
+        static double Of(float level) => Cloudive.Voice.VoiceListener.Loudness(Enumerable.Repeat(level, 640).ToArray());
+        Assert.Equal(0, Cloudive.Voice.VoiceListener.Loudness([]));
+        Assert.Equal(0, Of(0));
+        Assert.Equal(0, Of(0.002f));
+        Assert.InRange(Of(0.03f), 0.3, 0.8);
+        Assert.Equal(1, Of(0.9f));
+    }
+
     [Theory]
     [InlineData("Return", new ushort[] { 0x0D })]
     [InlineData("ctrl+S", new ushort[] { 0x11, 0x53 })]

@@ -123,12 +123,31 @@
 
                 <Border Style="{StaticResource Card}">
                 <StackPanel>
-                <TextBlock Style="{StaticResource Heading}" Text="Look, voice and shortcut" />
+                <TextBlock Style="{StaticResource Heading}" Text="Look, voice and shortcuts" />
                 <TextBlock Style="{StaticResource Label}" Text="Appearance" />
                 <ComboBox x:Name="AppearanceBox" AutomationProperties.Name="Appearance">
                     <ComboBoxItem Content="Match Windows" />
                     <ComboBoxItem Content="Light: a daytime sky" />
                     <ComboBoxItem Content="Dark: a night sky" />
+                </ComboBox>
+
+                <TextBlock Style="{StaticResource Label}" Text="Position of the bar" />
+                <ComboBox x:Name="PlaceBox" AutomationProperties.Name="Position of the bar">
+                    <ComboBoxItem Content="Top, in the middle" />
+                    <ComboBoxItem Content="Top left" />
+                    <ComboBoxItem Content="Top right" />
+                    <ComboBoxItem Content="Bottom, in the middle" />
+                    <ComboBoxItem Content="Bottom left" />
+                    <ComboBoxItem Content="Bottom right" />
+                </ComboBox>
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="You can also drag the bar anywhere, including to another monitor." />
+
+                <TextBlock Style="{StaticResource Label}" Text="Size of the bar and captions" />
+                <ComboBox x:Name="SizeBox" AutomationProperties.Name="Size of the bar and captions">
+                    <ComboBoxItem Content="Small" Tag="80" />
+                    <ComboBoxItem Content="Medium" Tag="100" />
+                    <ComboBoxItem Content="Large" Tag="125" />
+                    <ComboBoxItem Content="Extra large" Tag="150" />
                 </ComboBox>
 
                 <TextBlock Style="{StaticResource Label}" Text="Speech recognition" />
@@ -138,8 +157,11 @@
                 </ComboBox>
                 <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="Downloaded once, the next time you turn on the microphone." />
 
-                <TextBlock Style="{StaticResource Label}" Text="Shortcut to open Cloudive" />
-                <TextBox x:Name="Shortcut" AutomationProperties.Name="Shortcut" />
+                <TextBlock Style="{StaticResource Label}" Text="Shortcut to talk" />
+                <TextBox x:Name="Shortcut" AutomationProperties.Name="Shortcut to talk" />
+                <TextBlock Style="{StaticResource Label}" Text="Shortcut to type" />
+                <TextBox x:Name="TypeShortcut" AutomationProperties.Name="Shortcut to type" />
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="Each one opens Cloudive that way, and hides it if pressed again. Hiding it turns the microphone off." />
 
                 </StackPanel>
                 </Border>

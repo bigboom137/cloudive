@@ -14,6 +14,7 @@ public partial class App : Application, IAgentUi
     private AgentOptions _options = null!;
     private AgentSession _session = null!;
     private BarWindow _bar = null!;
+    private CaptionWindow _captions = null!;
     private PointerWindow _pointer = null!;
     private EdgeGlow _glow = null!;
     private IDesktop _desktop = null!;
@@ -21,14 +22,18 @@ public partial class App : Application, IAgentUi
     private ForegroundTracker _foreground = null!;
     private UserInputMonitor _monitor = null!;
     private VoiceListener _voice = null!;
-    private HotKey _hotKey = null!;
+    private HotKey _talkKey = null!, _typeKey = null!;
     private System.Windows.Forms.NotifyIcon _tray = null!;
+
+    /// <summary>For tests that only want its resources. Otherwise it opens as soon as messages are handled, even without Run.</summary>
+    internal bool Idle { get; init; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        _single = new Mutex(true, "Cloudive.SingleInstance", out var first);
-        _summon = new EventWaitHandle(false, EventResetMode.AutoReset, "Cloudive.Summon");
+        if (Idle) return;
+        _single = new Mutex(true, $"{AppSettings.InstanceName}.SingleInstance", out var first);
+        _summon = new EventWaitHandle(false, EventResetMode.AutoReset, $"{AppSettings.InstanceName}.Summon");
         if (!first)
         {
             // Opened again while already running, so bring up the bar that's there.
@@ -44,8 +49,12 @@ public partial class App : Application, IAgentUi
         _foreground = new ForegroundTracker();
         _monitor = new UserInputMonitor();
         _voice = new VoiceListener();
-        _hotKey = new HotKey();
+        _talkKey = new HotKey();
+        _typeKey = new HotKey();
         _bar = new BarWindow(_settings);
+        _captions = new CaptionWindow(_settings, () => _bar.Covers);
+        // Not right away, because the bar can be in the middle of working out its own layout.
+        _bar.Reshaped += () => Dispatcher.InvokeAsync(_captions.Reposition);
         _pointer = new PointerWindow();
         _glow = new EdgeGlow();
         // In case an earlier run was ended by force while it had the mouse.
@@ -62,29 +71,33 @@ public partial class App : Application, IAgentUi
         _monitor.Activity += _session.OnUserActivity;
         _monitor.StopRequested += _session.Stop;
 
-        _bar.Submitted += Submit;
+        _bar.Submitted += text => { _captions.Clear(); Submit(text); };
         _bar.StopClicked += _session.Stop;
         _bar.ResumeClicked += Resume;
         _bar.SettingsClicked += OpenSettings;
         _bar.NewTaskClicked += NewTask;
-        _bar.HideClicked += _bar.Dismiss;
+        _bar.HideClicked += Hide;
         _bar.QuitClicked += Shutdown;
         _bar.ShowMeChanged += on => _options.ShowMe = on;
         _bar.ComposingChanged += _session.SetComposing;
         _bar.VoiceChanged += ToggleVoice;
 
-        _voice.Heard += text => Dispatcher.InvokeAsync(() => Submit(text));
+        _voice.Heard += text => Dispatcher.InvokeAsync(() => { _captions.Echo(text); Submit(text); });
         _voice.StopHeard += _session.Stop;
-        _voice.Preparing += message => Dispatcher.InvokeAsync(() => _bar.ShowReply(message));
+        _voice.Preparing += message => Dispatcher.InvokeAsync(() => _captions.Hold(message));
+        _voice.Noted += message => Dispatcher.InvokeAsync(() => _captions.Say(message));
+        _voice.Listening += () => Dispatcher.InvokeAsync(() => { _captions.Release(); _bar.SetReady(); });
+        _voice.Level += level => Dispatcher.InvokeAsync(() => _bar.SetLevel(level));
         _voice.SpeakingChanged += on => Dispatcher.InvokeAsync(() => _bar.SetHearing(on));
         _voice.Failed += message => Dispatcher.InvokeAsync(() =>
         {
             _bar.SetVoice(false);
             _bar.SetHearing(false);
-            _bar.ShowReply(message, isError: true);
+            _captions.Warn(message);
         });
 
-        _hotKey.Pressed += _bar.Toggle;
+        _talkKey.Pressed += () => Toggle(talk: true);
+        _typeKey.Pressed += () => Toggle(talk: false);
 
         _tray = new System.Windows.Forms.NotifyIcon
         {
@@ -109,8 +122,26 @@ public partial class App : Application, IAgentUi
         _options.Speed = _settings.Speed;
         _options.Guard = new RiskGuard(_settings.AskBefore.Split(','));
         _options.ResumeAfter = _settings.ResumeAfterSeconds > 0 ? TimeSpan.FromSeconds(_settings.ResumeAfterSeconds) : null;
-        if (!_hotKey.Set(_settings.Shortcut))
-            _bar.ShowReply($"Another app is using {_settings.Shortcut}. Choose a different shortcut in Settings.", isError: true);
+        // Both go first, in case they're being swapped.
+        _talkKey.Clear();
+        _typeKey.Clear();
+        var taken = new[] { (Key: _talkKey, Text: _settings.Shortcut), (Key: _typeKey, Text: _settings.TypeShortcut) }
+            .Where(shortcut => !shortcut.Key.Set(shortcut.Text)).Select(shortcut => shortcut.Text).ToList();
+        if (taken.Count > 0)
+            _captions.Warn($"Another app is using {string.Join(" and ", taken)}. Choose a different shortcut in Settings.");
+    }
+
+    private void Toggle(bool talk)
+    {
+        _bar.Toggle(talk);
+        if (!_bar.Shown) _captions.Clear();
+    }
+
+    /// <summary>Hides everything. If a task is running it carries on, and so do its captions.</summary>
+    private void Hide()
+    {
+        _bar.Dismiss();
+        _captions.Clear();
     }
 
     private void Submit(string text)
@@ -120,7 +151,7 @@ public partial class App : Application, IAgentUi
             _bar.ShowSetup();
             return;
         }
-        _bar.SetAsked(text);
+        _bar.CloseCard();
         // The app being worked on needs the keyboard back before the first screenshot.
         _foreground.Restore();
         _ = _session.SubmitAsync(text);
@@ -149,7 +180,9 @@ public partial class App : Application, IAgentUi
     private void NewTask()
     {
         _session.Reset();
-        _bar.ClearCard();
+        _bar.Remember("");
+        _bar.CloseCard();
+        _captions.Clear();
     }
 
     private async void ToggleVoice(bool on)
@@ -159,15 +192,23 @@ public partial class App : Application, IAgentUi
             _voice.Stop();
             _bar.SetVoice(false);
             _bar.SetHearing(false);
+            _captions.Release();
+            return;
+        }
+        if (!_settings.Ready)
+        {
+            // There's nobody to talk to yet, so don't make them wait for a speech model.
+            _bar.SetVoice(false);
+            _bar.ShowSetup();
             return;
         }
         var downloading = !SpeechModel.Installed(_settings.SpeechQuality);
         _bar.SetVoice(true);
         _bar.SetGettingReady();
+        // Talking doesn't need the keyboard, so the app being worked on can have it back.
+        if (_bar.IsActive) _foreground.Restore();
         await _voice.StartAsync(_settings.SpeechQuality);
-        if (!_voice.Active) return;
-        if (downloading) _bar.ShowReply("Ready. Go ahead and talk.");
-        _bar.SetHearing(false);
+        if (_voice.Active && downloading) _captions.Say("Ready. Go ahead and talk.");
     }
 
     private void OpenSettings()
@@ -183,8 +224,10 @@ public partial class App : Application, IAgentUi
         {
             // A conversation belongs to the model it started with.
             _session.Reset();
-            _bar.ClearCard();
+            _bar.Remember("");
+            _bar.CloseCard();
             Skin.Apply(_settings.Appearance);
+            _bar.Place();
             ApplySettings();
         };
         _settingsWindow.Show();
@@ -198,7 +241,8 @@ public partial class App : Application, IAgentUi
         _voice?.Dispose();
         _monitor?.Dispose();
         _foreground?.Dispose();
-        _hotKey?.Dispose();
+        _talkKey?.Dispose();
+        _typeKey?.Dispose();
         _tray?.Dispose();
         _summon?.Dispose();
         _single?.Dispose();
@@ -211,8 +255,8 @@ public partial class App : Application, IAgentUi
         ShowControl(status.Phase is AgentPhase.Thinking or AgentPhase.Acting && !_options.ShowMe);
         if (status.Phase == AgentPhase.Idle) _bar.SetHearing(false);
     });
-    void IAgentUi.Say(string text) => Dispatcher.InvokeAsync(() => _bar.ShowReply(text));
-    void IAgentUi.Fail(string message) => Dispatcher.InvokeAsync(() => _bar.ShowReply(message, isError: true));
+    void IAgentUi.Say(string text) => Dispatcher.InvokeAsync(() => { _bar.Remember(text); _captions.Say(text); });
+    void IAgentUi.Fail(string message) => Dispatcher.InvokeAsync(() => _captions.Warn(message));
     Task<bool> IAgentUi.ConfirmAsync(string question, CancellationToken ct) => Dispatcher.InvokeAsync(() => _bar.ConfirmAsync(question, ct)).Task.Unwrap();
     void IAgentUi.Point(Px screenPosition, string label) => Dispatcher.InvokeAsync(() => _pointer.Pin(screenPosition, label));
     void IAgentUi.ClearPointer() => Dispatcher.InvokeAsync(_pointer.Clear);

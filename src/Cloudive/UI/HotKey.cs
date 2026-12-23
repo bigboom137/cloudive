@@ -25,9 +25,11 @@ internal sealed class HotKey : IDisposable
     /// <summary>Switches to a new shortcut. Returns false if another app already has it.</summary>
     public bool Set(string text)
     {
-        Win32.UnregisterHotKey(_window.Handle, Id);
+        Clear();
         return TryParse(text, out var modifiers, out var key) && Win32.RegisterHotKey(_window.Handle, Id, modifiers | NoRepeat, key);
     }
+
+    public void Clear() => Win32.UnregisterHotKey(_window.Handle, Id);
 
     /// <summary>Accepts at least one of Ctrl, Alt or Win, plus one other key.</summary>
     public static bool TryParse(string text, out uint modifiers, out uint key)
@@ -56,7 +58,7 @@ internal sealed class HotKey : IDisposable
 
     public void Dispose()
     {
-        Win32.UnregisterHotKey(_window.Handle, Id);
+        Clear();
         _window.Dispose();
     }
 }

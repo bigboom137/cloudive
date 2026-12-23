@@ -26,6 +26,7 @@ public partial class SettingsWindow : Window
 
     private readonly AppSettings _settings;
     private Draft? _shown;
+    private readonly int _place;
 
     public SettingsWindow(AppSettings settings)
     {
@@ -59,13 +60,19 @@ public partial class SettingsWindow : Window
         AskBefore.Text = settings.AskBefore;
         Instructions.Text = settings.CustomInstructions;
         Shortcut.Text = settings.Shortcut;
+        TypeShortcut.Text = settings.TypeShortcut;
         SpeechBox.SelectedIndex = (int)settings.SpeechQuality;
         AppearanceBox.SelectedIndex = (int)settings.Appearance;
+        if (settings.BarX is not null) PlaceBox.Items.Add(new ComboBoxItem { Content = "Where I dragged it" });
+        PlaceBox.SelectedIndex = _place = settings.BarX is not null ? PlaceBox.Items.Count - 1 : (int)settings.BarPlace;
+        SizeBox.SelectedItem = SizeBox.Items.Cast<ComboBoxItem>().MinBy(item => Math.Abs(Percent(item) - settings.BarSize));
 
         var drafts = settings.Providers.Select(p => new Draft(p)).ToList();
         Providers.ItemsSource = drafts;
         Providers.SelectedItem = drafts.First(d => d.Provider == settings.Provider);
     }
+
+    private static int Percent(object item) => int.Parse((string)((ComboBoxItem)item).Tag);
 
     private void ColorTitleBar() =>
         Win32.SetTitleBarColor(new WindowInteropHelper(this).Handle, ((System.Windows.Media.SolidColorBrush)FindResource("SkyTop")).Color);
@@ -95,6 +102,8 @@ public partial class SettingsWindow : Window
         // Claude and OpenAI each have one address and one position style, so there's nothing to choose.
         ConnectionPanel.Visibility = provider.Protocol == Protocol.ChatCompletions ? Visibility.Visible : Visibility.Collapsed;
 
+        // Whatever was being looked up belonged to the one shown before.
+        LoadButton.IsEnabled = true;
         var plan = provider.Protocol == Protocol.ClaudeCode;
         PlanPanel.Visibility = plan ? Visibility.Visible : Visibility.Collapsed;
         KeyPanel.Visibility = LoadButton.Visibility = plan ? Visibility.Collapsed : Visibility.Visible;
@@ -105,8 +114,61 @@ public partial class SettingsWindow : Window
             Note("Sonnet is quick and costs less to use. Opus is more capable and costs more.");
             _ = CheckPlanAsync();
         }
+        else if (provider.IsOllama)
+        {
+            // Ollama has no key. One saved by an earlier version still shows, so that it can be taken out.
+            if (draft.Key.Length == 0) KeyPanel.Visibility = Visibility.Collapsed;
+            _ = ScanOllamaAsync(draft);
+        }
         else Note("It has to be able to see images and use tools.");
+        LoadButton.Content = provider.IsOllama ? "Look again" : "Check key and list models";
     }
+
+    /// <summary>Fills the list with the models Ollama has on this PC.</summary>
+    private async Task ScanOllamaAsync(Draft draft)
+    {
+        LoadButton.IsEnabled = false;
+        Note("Looking for models on this PC…");
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var found = await ModelCatalog.ScanOllamaAsync(Probe(draft), draft.Key, limit.Token);
+            draft.Models = found.Usable;
+            if (_shown != draft) return;
+            var typed = Model.Text.Trim();
+            Model.ItemsSource = draft.Models;
+            // A model that isn't there can't be what they want, and the built-in suggestion often isn't.
+            Model.Text = found.Usable.FirstOrDefault(name => OllamaModels.Same(name, typed))
+                ?? (found.Usable.Count > 0 && !found.Has(typed) ? found.Usable[0] : typed);
+            Note(Describe(found));
+        }
+        catch (Exception error)
+        {
+            if (_shown == draft) Note(error is ProviderException ? $"{error.Message} Open Ollama, then choose Look again." : "Ollama took too long to answer. Choose Look again to retry.", isError: true);
+        }
+        finally
+        {
+            if (_shown == draft) LoadButton.IsEnabled = true;
+        }
+    }
+
+    internal static string Describe(OllamaModels found)
+    {
+        var text = found.Usable.Count switch
+        {
+            0 => "Ollama has no models on this PC that can see images and use tools. To get one, run: ollama pull qwen3-vl",
+            1 => "Found 1 model that can see images and use tools.",
+            var count => $"Found {count} models that can see images and use tools.",
+        };
+        if (found.Unsuited.Count > 0) text += $" Left out, because they can't: {string.Join(", ", found.Unsuited)}.";
+        if (found.Online.Count > 0) text += $" Left out, because they run on Ollama's servers: {string.Join(", ", found.Online)}.";
+        if (found.Usable.Count > 0) text += " If it loses track of what it's doing, raise the context length in Ollama's settings, to 32k or more if your PC can manage it.";
+        return text;
+    }
+
+    /// <summary>The provider with the edits that haven't been saved yet.</summary>
+    private static ProviderSettings Probe(Draft draft) =>
+        new() { Id = draft.Provider.Id, Name = draft.Name, Protocol = draft.Provider.Protocol, BaseUrl = draft.BaseUrl };
 
     private async Task CheckPlanAsync()
     {
@@ -139,6 +201,11 @@ public partial class SettingsWindow : Window
     {
         Stash();
         var draft = _shown!;
+        if (draft.Provider.IsOllama)
+        {
+            await ScanOllamaAsync(draft);
+            return;
+        }
         if (draft.Provider.NeedsKey && draft.Key.Length == 0)
         {
             Note("Enter an API key first.", isError: true);
@@ -150,8 +217,7 @@ public partial class SettingsWindow : Window
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var probe = new ProviderSettings { Id = draft.Provider.Id, Name = draft.Name, Protocol = draft.Provider.Protocol, BaseUrl = draft.BaseUrl };
-            draft.Models = await ModelCatalog.ListAsync(probe, draft.Key, limit.Token);
+            draft.Models = await ModelCatalog.ListAsync(Probe(draft), draft.Key, limit.Token);
             if (_shown != draft) return;
             var typed = Model.Text;
             Model.ItemsSource = draft.Models;
@@ -181,7 +247,9 @@ public partial class SettingsWindow : Window
         Uri? uri = null;
         if (!plan && (!Uri.TryCreate(chosen.BaseUrl, UriKind.Absolute, out uri) || uri.Scheme is not ("http" or "https"))) { Problem.Text = "Enter a full web address, starting with https://."; return; }
         if (uri is { Scheme: "http", IsLoopback: false } && chosen.Key.Length > 0) { Problem.Text = "Use https://, or your key could be read by others on the network."; return; }
-        if (!HotKey.TryParse(Shortcut.Text, out _, out _)) { Problem.Text = "That shortcut won't work. Try something like Ctrl+Space."; return; }
+        if (!HotKey.TryParse(Shortcut.Text, out var talkModifiers, out var talkKey)) { Problem.Text = "The shortcut to talk won't work. Try something like Ctrl+Space."; return; }
+        if (!HotKey.TryParse(TypeShortcut.Text, out var typeModifiers, out var typeKey)) { Problem.Text = "The shortcut to type won't work. Try something like Ctrl+Shift+Space."; return; }
+        if ((talkModifiers, talkKey) == (typeModifiers, typeKey)) { Problem.Text = "Talking and typing need different shortcuts."; return; }
 
         foreach (Draft draft in Providers.ItemsSource)
         {
@@ -196,8 +264,16 @@ public partial class SettingsWindow : Window
         _settings.AskBefore = AskBefore.Text.Trim();
         _settings.CustomInstructions = Instructions.Text.Trim();
         _settings.Shortcut = Shortcut.Text.Trim();
+        _settings.TypeShortcut = TypeShortcut.Text.Trim();
         _settings.SpeechQuality = (SpeechQuality)SpeechBox.SelectedIndex;
         _settings.Appearance = (Appearance)AppearanceBox.SelectedIndex;
+        _settings.BarSize = Percent(SizeBox.SelectedItem);
+        // Left alone if it wasn't changed here, because the bar may have been dragged since this opened.
+        if (PlaceBox.SelectedIndex != _place)
+        {
+            _settings.BarPlace = (BarPlace)PlaceBox.SelectedIndex;
+            _settings.BarX = _settings.BarY = null;
+        }
         _settings.Save();
         Saved?.Invoke();
         Close();

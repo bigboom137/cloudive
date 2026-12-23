@@ -10,23 +10,26 @@ You need Windows 10 (version 2004) or later on a 64-bit PC. Download **CloudiveS
 
 Windows may say it "protected your PC", because the installer isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
 
-If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, open Settings and pick an AI. Press **Ctrl+Space** to bring up the bar from anywhere, and again to hide it.
+If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, open Settings and pick an AI. Press **Ctrl+Space** anywhere to talk to Cloudive, or **Ctrl+Shift+Space** to type. Press the same one again to hide it.
 
 | AI | Needs |
 | --- | --- |
 | Claude (via Claude Code) | [Claude Code](https://claude.com/claude-code), installed and signed in however you like: a Claude plan, an API key or a cloud provider. On a plan, usage counts toward its limits. |
 | Claude, OpenAI, Gemini, OpenRouter | An API key. The provider charges for usage, separately from any chat subscription. |
-| Ollama | Nothing. It runs on your PC, and you need a model that can see images and use tools. |
+| Ollama | Nothing. It runs on your PC. Settings lists the models you have that can see images and use tools. If it loses track partway through a task, raise the context length in Ollama's settings, because the usual 4k is too short for a long one. |
 | Other | The address of any OpenAI-compatible API, such as LM Studio or Groq. |
 
 ## Use it
 
-- **Type or talk.** The microphone button keeps listening until you turn it off. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.
+- **Type or talk.** Once the microphone is on, it keeps listening until you turn it off or hide the bar. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.
+- **It stays small.** Listening, it's a circle at the top of the screen, with a ring that moves with your voice. It widens to show what it's doing. For typing, it's a short bar. Point at the circle for more buttons.
+- **Read what it says** in captions at the bottom of the screen, which clicks go straight through. Your own spoken words show there too, so you can see what it heard. To read an answer again, open the **…** menu and choose **Read the last answer**.
+- **Move it** by dragging, or pick a position and size in Settings. The captions change size with it.
 - **Change course** at any time by sending another message.
 - **See what it's doing.** The icon is wind while the AI thinks, a racing cloud while it acts, and the sun when it's your turn. While the AI has the mouse, the pointer turns blue and the edge of the screen glows. It's a daytime sky or a night one, to match Windows, or whichever you pick in Settings.
 - **Take over** by using your mouse or keyboard. The AI pauses until you hand back control.
 - **Stop** with the stop button, by pressing Esc twice, or by saying "stop".
-- **Show me** (the pointer button) highlights where to click and leaves the clicking to you.
+- **Show me** (in the **…** menu) highlights where to click and leaves the clicking to you.
 
 ## What to know before you trust it
 
@@ -48,7 +51,7 @@ It takes a screenshot, asks the model for the next few actions, carries them out
 | `src/Cloudive/Providers` | One adapter each for Claude, OpenAI and OpenAI-compatible APIs |
 | `src/Cloudive/Native` | Screen capture, mouse and keyboard |
 | `src/Cloudive/Voice` | Speech recognition |
-| `src/Cloudive/UI` | The bar, the pointer and Settings |
+| `src/Cloudive/UI` | The bar, the captions, the pointer and Settings |
 
 ## Build it
 
@@ -67,12 +70,12 @@ To release a new version, change `Version` in `src/Cloudive/Cloudive.csproj`, de
 dotnet test tests/Cloudive.Tests
 ```
 
-Four tests do nothing unless you ask for them:
+These do nothing unless you ask for them:
 
 - `CLOUDIVE_PLAN=1` has Claude fill in a drawn form, using a little of your plan's limits. It doesn't touch your screen.
 - `CLOUDIVE_RENDER=<folder>` saves pictures of each window. Nothing appears on screen.
 - `CLOUDIVE_SPEECH=Standard` or `Best` has a Windows voice read commands to the speech recognition, without playing or recording anything. It downloads the speech model if you don't have it.
-- `CLOUDIVE_LIVE=<folder>` runs the real app against a small test window with a scripted model. **It takes over the mouse for several seconds, and saves screenshots of your desktop to that folder.** Don't touch anything until it finishes.
+- `CLOUDIVE_LIVE=<folder>` runs the real app against a small test window with a scripted model, then presses its shortcuts. **It takes over the mouse and keyboard and turns on the microphone for several seconds, and saves screenshots of your desktop to that folder.** Don't touch anything until it finishes.
 
 ## Credits
 

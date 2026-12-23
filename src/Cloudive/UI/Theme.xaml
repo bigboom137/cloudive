@@ -218,7 +218,7 @@
                         </ToggleButton>
                         <ContentPresenter x:Name="Chosen" IsHitTestVisible="False" Margin="10,0,34,0" VerticalAlignment="Center"
                                           Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
-                        <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Margin="1,1,34,1" BorderBrush="Transparent" VerticalContentAlignment="Center" Padding="8,6" />
+                        <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Margin="1,1,34,1" Background="Transparent" BorderBrush="Transparent" VerticalContentAlignment="Center" Padding="8,6" />
                         <Popup IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" Placement="Bottom">
                             <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource FieldLine}" BorderThickness="1" CornerRadius="10" Margin="0,4,0,0" Padding="0,4"
                                     MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
