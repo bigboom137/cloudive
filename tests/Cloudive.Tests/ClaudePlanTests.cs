@@ -101,17 +101,42 @@ public class ClaudePlanTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Gives_claude_only_cloudives_tools_and_hides_the_token()
+    public async Task Gives_claude_only_cloudives_tools_and_web_search_and_hides_the_token()
     {
         var claude = new FakeClaudeCode { OnInput = (c, _) => { c.End(); return Task.CompletedTask; } };
         using var conversation = Conversation(claude);
         conversation.AddUser("hi", null);
         await conversation.NextAsync(default);
 
-        Assert.Equal("", claude.Arguments[Array.IndexOf(claude.Arguments, "--tools") + 1]);
+        // Nothing that could read or change this PC, or reach its network.
+        Assert.Equal("WebSearch", claude.Arguments[Array.IndexOf(claude.Arguments, "--tools") + 1]);
+        Assert.Equal(["mcp__cloudive__computer", "mcp__cloudive__point_at", "mcp__cloudive__wait_for_user", "mcp__cloudive__confirm", "WebSearch"],
+            claude.Arguments[Array.IndexOf(claude.Arguments, "--allowedTools") + 1].Split(','));
         Assert.Contains("--strict-mcp-config", claude.Arguments);
         Assert.Contains("--no-session-persistence", claude.Arguments);
         Assert.DoesNotContain(claude.Arguments, a => a.Contains(claude.Environment["CLOUDIVE_TOKEN"]));
+    }
+
+    [Fact]
+    public async Task Leaves_what_it_said_before_searching_out_of_the_answer()
+    {
+        var claude = new FakeClaudeCode
+        {
+            OnInput = (c, _) =>
+            {
+                c.Say("Let me look that up.");
+                c.Emit("""{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"s1","name":"WebSearch","input":{"query":"q"}}]}}""");
+                c.Emit("""{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","content":"results"}]}}""");
+                c.Say("It opens at nine.");
+                c.End();
+                return Task.CompletedTask;
+            },
+        };
+        using var conversation = Conversation(claude);
+        var desktop = new FakeDesktop();
+        await new AgentSession(desktop, _ui, new AgentOptions(), () => conversation).SubmitAsync("when does it open?").WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("It opens at nine.", Assert.Single(_ui.Answers));
+        Assert.Empty(desktop.Performed);
     }
 
     [Theory]

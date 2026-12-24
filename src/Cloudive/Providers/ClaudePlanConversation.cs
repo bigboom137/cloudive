@@ -16,10 +16,14 @@ namespace Cloudive.Providers;
 internal sealed class ClaudePlanConversation : IConversation, IDisposable
 {
     private const string Server = "cloudive";
+    /// <summary>The one tool of Claude Code's own that it gets. The search happens at Anthropic, so it can't get at this PC or its network, which opening pages from here could.</summary>
+    private const string Search = "WebSearch";
     private const string SkippedAfterFailure = "Not executed: an earlier computer action in this turn failed.";
 
     private abstract record Event;
     private sealed record Said(string Text) : Event;
+    /// <summary>It's looking something up, and what it said about that isn't part of the answer.</summary>
+    private sealed record Searched : Event;
     private sealed record Called(ToolServer.Call Call) : Event;
     private sealed record Ended(string? Error) : Event;
     private sealed record Exited : Event;
@@ -91,6 +95,10 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                         said.Add(s.Text);
                         break;
 
+                    case Searched:
+                        said.Clear();
+                        break;
+
                     case Called { Call: var call }:
                         if (IsStale(call))
                         {
@@ -136,9 +144,9 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
             "--model", _model,
             "--effort", _speed switch { Speed.Deliberate => "high", Speed.Balanced => "medium", _ => "low" },
             "--system-prompt", _system,
-            // Only Cloudive's tools: no shell, no files, and none of the person's own Claude Code add-ons. Their
+            // Only Cloudive's tools and web search: no shell, no files, and none of the person's own Claude Code add-ons. Their
             // settings file still has to load, because it can hold how they sign in.
-            "--tools", "",
+            "--tools", Search,
             "--strict-mcp-config",
             "--mcp-config", new JsonObject
             {
@@ -153,7 +161,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                     },
                 },
             }.ToJsonString(),
-            "--allowedTools", string.Join(',', Tools.Select(t => $"mcp__{Server}__{t.Name}")),
+            "--allowedTools", string.Join(',', Tools.Select(t => $"mcp__{Server}__{t.Name}").Append(Search)),
             "--setting-sources", "user",
             "--settings", """{"disableAllHooks":true}""",
             "--disable-slash-commands",
@@ -256,6 +264,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                         {
                             if (block?["type"]?.ToString() == "text" && block["text"]!.ToString().Trim() is { Length: > 0 } text) _events.Writer.TryWrite(new Said(text));
                             if (block?["type"]?.ToString() == "tool_use") _messageOfCall[block["id"]!.ToString()] = message["message"]!["id"]?.ToString() ?? "";
+                            if (block?["type"]?.ToString() == "tool_use" && block["name"]?.ToString() == Search) _events.Writer.TryWrite(new Searched());
                         }
                         break;
 

@@ -34,7 +34,7 @@ To connect it to your PC, open Settings in Cloudive for Windows, find **Your pho
 - The PC has to be on, awake, and running Cloudive. It won't go to sleep in the middle of a task.
 - Both have to be on the same network. Away from home, a VPN such as [Tailscale](https://tailscale.com) on both works too.
 - If Windows asks whether Cloudive may use the network, allow it.
-- The connection is encrypted, and each end checks that it has the right one. A connected phone can use Claude Code, but it can't see or control the PC or its files. Remove a lost phone from the same place.
+- The connection is encrypted, and each end checks that it has the right one. A connected phone can use Claude Code, web search included, but it can't see or control the PC or its files. Remove a lost phone from the same place.
 
 To open it by holding the power button, make it your phone's digital assistant: in Cloudive's settings, under **Power button**, tap **Choose the digital assistant** and pick Cloudive. It takes the place of the one you have now, such as Gemini. If holding the button still does something else, look for the power or side button in your phone's settings. Cloudive has to be turned on in Accessibility settings for this too, and on a locked phone it asks you to unlock first. The accessibility shortcut does nothing while the phone is locked.
 
@@ -80,7 +80,7 @@ If you use the Material Island app, version 1.4 or later, Cloudive's status show
 
 It takes a screenshot, asks the model for the next few actions, carries them out, and repeats.
 
-"Claude (via Claude Code)" runs the unmodified copy of Claude Code you installed yourself, with its file and command tools turned off and only Cloudive's mouse and keyboard tools turned on. You sign in inside Claude Code, and Cloudive never sees your login. How you may use a Claude plan is between you and Anthropic: see [their terms](https://code.claude.com/docs/en/legal-and-compliance).
+"Claude (via Claude Code)" runs the unmodified copy of Claude Code you installed yourself, with its file and command tools turned off, and only its web search and Cloudive's own mouse and keyboard tools turned on. Searches go to Anthropic. With the other AIs, looking something up still takes a browser on your screen. You sign in inside Claude Code, and Cloudive never sees your login. How you may use a Claude plan is between you and Anthropic: see [their terms](https://code.claude.com/docs/en/legal-and-compliance).
 
 | Folder | What's there |
 | --- | --- |

@@ -70,7 +70,7 @@ public sealed class PhoneLinkTests(ITestOutputHelper output) : IDisposable
         Assert.False((bool)result!["isError"]!);
         Assert.Equal("image", result["content"]![1]!["type"]!.ToString());
         Assert.Equal("image", claude.Input[0]["message"]!["content"]![0]!["type"]!.ToString());
-        Assert.Equal("", claude.Arguments[Array.IndexOf(claude.Arguments, "--tools") + 1]);
+        Assert.Equal("WebSearch", claude.Arguments[Array.IndexOf(claude.Arguments, "--tools") + 1]);
         Assert.Equal("sonnet", claude.Arguments[Array.IndexOf(claude.Arguments, "--model") + 1]);
     }
 

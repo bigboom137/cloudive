@@ -228,7 +228,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         Send(question, $"""
             {question}
 
-            (This is about the part of my screen that I circled. On the left of the picture is the whole screen with that part outlined in red, and on the right is that part close up. Answer from the picture and what you know, briefly, and don't do anything on the phone unless I asked for that. The picture isn't laid out like the screen, so take a screenshot first if you do. If it's something I could look up on the web, end with a line that says Search: and what to search for.)
+            (This is about the part of my screen that I circled. On the left of the picture is the whole screen with that part outlined in red, and on the right is that part close up. Answer from the picture and what you know, or look it up if you have a web search tool. Be brief, and don't do anything on the phone unless I asked for that. The picture isn't laid out like the screen, so take a screenshot first if you do. If it's something I could look up on the web, end with a line that says Search: and what to search for.)
             """, shot, cut);
     }
 
