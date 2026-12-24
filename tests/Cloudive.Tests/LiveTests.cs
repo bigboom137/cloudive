@@ -64,7 +64,11 @@ public class LiveTests
             var yes = await FindAsync(bar, Named("Yes, go ahead"), seconds: 20);
             Assert.Equal(0, _sent);
             Press(yes);
-            await FindAsync(await Captions(app), Named("Finished."), seconds: 20);
+            // The answer at the end has a window of its own.
+            var window = await FindAsync(AutomationElement.RootElement, new AndCondition(
+                new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id), Named("Cloudive's answer")), TreeScope.Children, seconds: 20);
+            var answer = await FindAsync(window, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+            Assert.Equal("Finished.", ((TextPattern)answer.GetCurrentPattern(TextPattern.Pattern)).DocumentRange.GetText(-1).Trim());
 
             _window.Dispatcher.Invoke(() =>
             {
@@ -192,7 +196,6 @@ public class LiveTests
 
     private static AndCondition CaptionsOf(Process app) =>
         new(new PropertyCondition(AutomationElement.ProcessIdProperty, app.Id), new PropertyCondition(AutomationElement.NameProperty, "Cloudive captions"));
-    private static Task<AutomationElement> Captions(Process app) => FindAsync(AutomationElement.RootElement, CaptionsOf(app), TreeScope.Children, seconds: 20);
 
     private static PropertyCondition Named(string name) => new(AutomationElement.NameProperty, name);
     private static void Press(AutomationElement button) => ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
@@ -201,7 +204,7 @@ public class LiveTests
     {
         for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds; await Task.Delay(100))
             if (root.FindFirst(scope, condition) is { } found) return found;
-        throw new TimeoutException(((condition as PropertyCondition)?.Value ?? "Cloudive's window") + " never appeared.");
+        throw new TimeoutException(((condition as PropertyCondition)?.Value ?? "One of Cloudive's windows") + " never appeared.");
     }
 
     private static void SaveScreenshots(FakeServer server, string folder)
