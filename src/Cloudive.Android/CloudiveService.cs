@@ -36,7 +36,9 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private Speaker _speaker = null!;
     private Android.Graphics.Bitmap? _picture;
     private ScreenMap? _map;
-    private bool _live, _wantsLive, _asked, _freezing;
+    private bool _live, _wantsLive, _asked, _freezing, _recap, _pictureForChat, _growing;
+    /// <summary>When something was last said, so that an old chat isn't gone on with by accident.</summary>
+    private long _usedAt;
     private string _lastAnswer = "";
     private bool _rebuild;
     /// <summary>When a finger last came down on the island, and when one last got in the way of the agent's own touch.</summary>
@@ -65,7 +67,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
         _voice = new PhoneListener(this);
         _speaker = new Speaker(this);
-        _speaker.Changed += () => _overlay.SetReading(_speaker.Talking && !_live);
+        _speaker.Changed += () => { _overlay.SetReading(_speaker.Talking && !_live); Progress?.Invoke(); };
         _speaker.Word += () =>
         {
             if (!_live) return;
@@ -95,6 +97,9 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         screen.AddAction(Intent.ActionUserPresent);
         RegisterReceiver(_watcher = new Watcher(this), screen);
         Current = this;
+        // The AI has forgotten a chat that was going on before Android started this again.
+        _recap = Chats.Current.Turns.Count > 0;
+        Tidy();
 
         _island.Touched += () => { _islandTouched = SystemClock.UptimeMillis(); CarryOnIfIsland(); };
         _island.StopClicked += () => _overlay.StopOrHush();
@@ -141,7 +146,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.PictureDropped += () => SetPicture(null);
         _overlay.OrbClicked += () => { if (_speaker.Talking) ListenLive(); };
         _overlay.ReadAloudChanged += on => { if (on) _speaker.Say(AnswerText.Plain(_lastAnswer)); else _speaker.Hush(); };
-        _overlay.Left += () => { if (!_live) _speaker.Hush(); };
+        _overlay.Left += () => { if (!_live && !ChatActivity.Visible) _speaker.Hush(); };
+        _overlay.Raised += GrowIntoChat;
         _overlay.SetPicture(_picture);
     }
 
@@ -155,13 +161,14 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         {
             case Quick.Circle: StartCircle(); break;
             case Quick.Live: SetLive(true); break;
-            case Quick.Picture or Quick.Camera:
+            case Quick.Picture or Quick.Camera: FetchPicture(quick == Quick.Camera, forChat: false); break;
+            case Quick.Chats:
                 _overlay.Close();
-                Open(new Intent(quick == Quick.Camera ? HandoffActivity.Take : HandoffActivity.Pick).SetClass(this, typeof(HandoffActivity)));
+                Open(new Intent(this, typeof(ChatActivity)));
                 break;
-            case Quick.Explain: Submit($"Explain what's on my screen. {JustLook}"); break;
-            case Quick.Summarize: Submit($"Summarize what's on my screen. {JustLook}"); break;
-            case Quick.Translate: Submit($"Translate what's on my screen into {MyLanguage}. {JustLook}"); break;
+            case Quick.Explain: Submit("Explain what's on my screen.", JustLook); break;
+            case Quick.Summarize: Submit("Summarize what's on my screen.", JustLook); break;
+            case Quick.Translate: Submit($"Translate what's on my screen into {MyLanguage}.", JustLook); break;
             case Quick.WhatIsIt: AskAboutCircle("What is this?"); break;
             case Quick.TranslateIt: AskAboutCircle($"Translate this into {MyLanguage}."); break;
             case Quick.CopyIt: CopyCircled(); break;
@@ -217,11 +224,12 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         var most = LargestPicture;
         var shot = await Task.Run(() => Pictures.Marked(copy, part, most));
         if (Current != this || !_overlay.Circling) return;
-        Send($"""
+        using var cut = Pictures.Cut(copy, part);
+        Send(question, $"""
             {question}
 
             (This is about the part of my screen that I circled. On the left of the picture is the whole screen with that part outlined in red, and on the right is that part close up. Answer from the picture and what you know, briefly, and don't do anything on the phone unless I asked for that. The picture isn't laid out like the screen, so take a screenshot first if you do. If it's something I could look up on the web, end with a line that says Search: and what to search for.)
-            """, shot);
+            """, shot, cut);
     }
 
     private void CopyCircled()
@@ -265,6 +273,13 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     internal void Attach(Android.Graphics.Bitmap? picture, string text)
     {
         if (picture is not null) SetPicture(picture);
+        // The app is still there behind this.
+        if (_pictureForChat && text.Length == 0)
+        {
+            _pictureForChat = false;
+            return;
+        }
+        _pictureForChat = false;
         if (!_settings.Ready) _overlay.ShowSetup();
         else _overlay.Write(text);
     }
@@ -273,7 +288,95 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         _picture = picture;
         _overlay.SetPicture(picture);
+        Progress?.Invoke();
     }
+
+    // ----- the app
+
+    /// <summary>What it's doing, reading or holding for the next message has changed.</summary>
+    internal event System.Action? Progress;
+    internal bool Working => _session.Running;
+    internal string Doing { get; private set; } = "";
+    internal bool Reading => _speaker.Talking;
+    internal bool Ready => _settings.Ready;
+    internal Android.Graphics.Bitmap? Picture => _picture;
+    internal void DropPicture() => SetPicture(null);
+    internal void StopWork() => _session.Stop();
+    internal void GoLive() => SetLive(true);
+
+    internal void ReadAloud(string? text)
+    {
+        if (text is null) _speaker.Hush();
+        else _speaker.Say(text);
+    }
+
+    internal void FetchPicture(bool camera, bool forChat)
+    {
+        _pictureForChat = forChat;
+        _overlay.Close();
+        Open(new Intent(camera ? HandoffActivity.Take : HandoffActivity.Pick).SetClass(this, typeof(HandoffActivity)));
+    }
+
+    internal void OnChat(bool visible)
+    {
+        _overlay.SetInApp(visible);
+        ShowGlow();
+        if (!visible && !_live) _speaker.Hush();
+    }
+
+    /// <summary>The answer in the panel becomes the page in the app.</summary>
+    private void GrowIntoChat()
+    {
+        if (_growing) return;
+        _growing = true;
+        _overlay.Grow();
+        StartActivity(new Intent(this, typeof(ChatActivity)).AddFlags(ActivityFlags.NewTask | ActivityFlags.NoAnimation), ActivityOptions.MakeCustomAnimation(this, 0, 0)!.ToBundle());
+        // Whatever becomes of the app, the panel mustn't stay like that.
+        _main.PostDelayed(EndGrowing, 2500);
+    }
+
+    /// <summary>Called by the app once there's something to see.</summary>
+    internal void OnChatDrawn()
+    {
+        if (_growing) _main.PostDelayed(EndGrowing, Motion.On ? 260 : 0);
+    }
+
+    private void EndGrowing()
+    {
+        if (!_growing) return;
+        _growing = false;
+        _overlay.Close();
+    }
+
+    /// <summary>Another chat was opened, or a new one started.</summary>
+    internal void OnOtherChat()
+    {
+        _session.Reset();
+        _recap = Chats.Current.Turns.Count > 0;
+        _usedAt = SystemClock.ElapsedRealtime();
+        SetPicture(null);
+        var last = Chats.Current.Turns.LastOrDefault(t => t.From == From.Cloudive);
+        Remember(last?.Text ?? "", last?.Look);
+    }
+
+    internal void SubmitFromChat(string text)
+    {
+        if (_picture is not null) Submit(text);
+        // A picture of the chat itself would be of no use.
+        else Send(text, $"{text}\n\n(I'm in Cloudive's own app, so there's no screenshot with this. If you need to see or do something on the phone, open an app or take a screenshot.)", look: false);
+    }
+
+    /// <summary>Throws away what's more than 30 days old, now and then for as long as this runs.</summary>
+    private void Tidy()
+    {
+        if (Current != this) return;
+        Chats.Tidy();
+        _main.PostDelayed(Tidy, 6 * 60 * 60 * 1000);
+    }
+
+    /// <summary>The light around the screen, except in the app, which says itself that it's thinking.</summary>
+    private void ShowGlow() => _overlay.Sky.SetGlow(!_options.ShowMe && (_phase == AgentPhase.Acting || _phase == AgentPhase.Thinking && !ChatActivity.Visible));
+    private AgentPhase _phase = AgentPhase.Idle;
 
     // ----- a spoken conversation
 
@@ -324,7 +427,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _speaker.Say(text, ListenLive);
     }
 
-    private void Submit(string text)
+    /// <param name="aside">What the AI is told as well, but nobody has to read again.</param>
+    private void Submit(string text, string aside = "")
     {
         if (!_settings.Ready)
         {
@@ -336,18 +440,24 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         {
             var shot = Pictures.Encode(picture);
             SetPicture(null);
-            Send($"{text}\n\n(The picture is one I'm sending you, not my screen. If this needs something done on the phone, take a screenshot first.)", shot);
+            Send(text, $"{text}\n\n(The picture is one I'm sending you, not my screen. If this needs something done on the phone, take a screenshot first.)", shot, picture);
             return;
         }
-        _asked = false;
-        Send(_live ? $"{text}\n\n(We're talking out loud. Say your answer the way you'd say it to someone, in one to three short sentences without any formatting.)" : text);
+        Send(text, _live ? $"{text}\n\n(We're talking out loud. Say your answer the way you'd say it to someone, in one to three short sentences without any formatting.)" : aside.Length > 0 ? $"{text} {aside}" : text);
     }
 
-    private void Send(string text, Shot? picture = null)
+    /// <param name="said">What the person sees of it in the chat.</param>
+    /// <param name="shown">What the picture is of, for the chat.</param>
+    private void Send(string said, string text, Shot? picture = null, Android.Graphics.Bitmap? shown = null, bool look = true)
     {
         _asked = picture is not null;
+        if (_recap && Chats.Current.Turns.Count > 0) text = $"(We talked before, but you can't see that any more. This is what was said:)\n\n{Chats.Current.Recap()}\n\n(And now:)\n\n{text}";
+        _recap = false;
+        _usedAt = SystemClock.ElapsedRealtime();
+        Chats.Add(From.Person, said, picture: shown);
         _island.Connect();
-        _ = _session.SubmitAsync(text, picture);
+        _ = _session.SubmitAsync(text, picture, look);
+        Progress?.Invoke();
     }
 
     private void Remember(string answer, string? look = null) => _overlay.Remember(_lastAnswer = answer, look);
@@ -356,6 +466,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         _session.Reset();
         Remember("");
+        _recap = false;
+        Chats.Open(new Chat());
         SetPicture(null);
         _overlay.Sky.ClearCaption();
     }
@@ -404,6 +516,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     internal void Summon(bool circle = false)
     {
         _island.Connect();
+        // After a while, it's about something else.
+        if (!_session.Running && !_overlay.Open && Chats.Current.Turns.Count > 0 && _settings.NewChatAfterMinutes is > 0 and var quiet && SystemClock.ElapsedRealtime() - _usedAt > quiet * 60_000L) NewTask();
         var opens = circle ? OpensAs.Circle : _settings.Opens;
         if (!_overlay.Summon(_settings.Ready, write: opens is OpensAs.Typing or OpensAs.Listening) || _session.Running) return;
         if (opens == OpensAs.Listening) SetVoice(true);
@@ -414,9 +528,10 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>Called when settings have been saved.</summary>
     internal void OnSettingsSaved()
     {
-        // A conversation belongs to the model it started with.
+        // A conversation belongs to the model it started with. The next one is told what was said.
         _session.Reset();
-        Remember("");
+        _recap = Chats.Current.Turns.Count > 0;
+        if (!_recap) Remember("");
         _overlay.Close();
         ApplySettings();
     }
@@ -487,8 +602,10 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
     void IAgentUi.Status(AgentStatus status) => _main.Post(() =>
     {
+        (_phase, Doing) = (status.Phase, status.Text);
         _overlay.SetStatus(status);
-        _overlay.Sky.SetGlow(status.Phase is AgentPhase.Thinking or AgentPhase.Acting && !_options.ShowMe);
+        ShowGlow();
+        Progress?.Invoke();
     });
     void IAgentUi.Say(string text) => _main.Post(() => { Remember(text); _overlay.Sky.Say(text); });
     void IAgentUi.Answer(string text) => _main.Post(() =>
@@ -496,17 +613,22 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         string? look = null;
         if (_asked) (text, look) = AnswerText.SplitSearch(text);
         Remember(text, look);
+        _usedAt = SystemClock.ElapsedRealtime();
+        Chats.Add(From.Cloudive, text, look);
         // The person can get another message in just before this.
         if (_session.Running) _overlay.Sky.Say(text);
         else if (_live && !Locked) SayLive(AnswerText.Plain(text));
-        else _overlay.ShowAnswer();
+        else if (!ChatActivity.Visible || Locked) _overlay.ShowAnswer();
     });
     void IAgentUi.Fail(string message)
     {
         Android.Util.Log.Warn("Cloudive", message);
         _main.Post(() =>
         {
-            _overlay.Fail(message);
+            // What it knew may be gone along with the connection.
+            _recap = true;
+            Chats.Add(From.Trouble, message);
+            if (!ChatActivity.Visible || _live) _overlay.Fail(message);
             if (_live) SayLive(message);
         });
     }

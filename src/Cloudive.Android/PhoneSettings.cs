@@ -35,6 +35,10 @@ public sealed class PhoneSettings
     public double PillHeight { get; set; }
     /// <summary>What the shortcut and holding the power button open.</summary>
     public OpensAs Opens { get; set; }
+    /// <summary>Whether chats are saved on the phone, for as long as <see cref="Phone.ChatLog.Keeps"/>.</summary>
+    public bool KeepsChats { get; set; } = true;
+    /// <summary>Minutes without a word after which opening the panel starts a new chat. 0 never does.</summary>
+    public int NewChatAfterMinutes { get; set; } = 30;
     /// <summary>What <see cref="Opens"/> was before 0.8.0. Only read.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool OpensListening { get; set; }
 

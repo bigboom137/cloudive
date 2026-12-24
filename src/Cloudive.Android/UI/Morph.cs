@@ -30,6 +30,10 @@ internal sealed class Morph : FrameLayout
 
     /// <summary>Told how far down it's being pulled. While this is null it can't be.</summary>
     public Action<float>? Pulled { get; set; }
+    /// <summary>Whether what's in it stays with its upper edge while it grows, rather than with where it will be.</summary>
+    public bool TopFirst { get; set; }
+    /// <summary>Whether it can be pulled up as well right now.</summary>
+    public Func<bool>? Rises { get; set; }
     /// <summary>Told how fast it was going when it was let go of.</summary>
     public Action<float>? LetGo { get; set; }
 
@@ -80,7 +84,8 @@ internal sealed class Morph : FrameLayout
             case MotionEventActions.Move:
                 Track(e);
                 float down = e.RawY - _fromY, across = Math.Abs(e.RawX - _fromX);
-                _pulling = down > ViewConfiguration.Get(Context!)!.ScaledTouchSlop && down > across * 1.4f && !Scrolls(this, e.RawX, e.RawY);
+                var far = Math.Abs(down);
+                _pulling = far > ViewConfiguration.Get(Context!)!.ScaledTouchSlop && far > across * 1.4f && (down > 0 || Rises?.Invoke() == true) && !Scrolls(this, e.RawX, e.RawY, down > 0 ? -1 : 1);
                 // On a busy phone, this can be the only one before the finger is gone again.
                 if (_pulling) Pulled(down);
                 break;
@@ -97,15 +102,15 @@ internal sealed class Morph : FrameLayout
         there.Recycle();
     }
 
-    /// <summary>Whether there's something under the finger that would rather scroll up itself.</summary>
-    private static bool Scrolls(View view, float x, float y)
+    /// <summary>Whether there's something under the finger that would rather scroll that way itself.</summary>
+    private static bool Scrolls(View view, float x, float y, int way)
     {
         var at = new int[2];
         view.GetLocationOnScreen(at);
         if (view.Visibility != ViewStates.Visible || x < at[0] || y < at[1] || x > at[0] + view.Width || y > at[1] + view.Height) return false;
-        if (view is ScrollView or EditText && view.CanScrollVertically(-1)) return true;
+        if (view is ScrollView or EditText && view.CanScrollVertically(way)) return true;
         if (view is not ViewGroup group) return false;
-        for (var i = 0; i < group.ChildCount; i++) if (Scrolls(group.GetChildAt(i)!, x, y)) return true;
+        for (var i = 0; i < group.ChildCount; i++) if (Scrolls(group.GetChildAt(i)!, x, y, way)) return true;
         return false;
     }
 
@@ -116,7 +121,7 @@ internal sealed class Morph : FrameLayout
         switch (e.ActionMasked)
         {
             case MotionEventActions.Move:
-                if (!_pulling && e.RawY - _fromY > ViewConfiguration.Get(Context!)!.ScaledTouchSlop) (_pulling, _fromY) = (true, e.RawY);
+                if (!_pulling && (e.RawY - _fromY > ViewConfiguration.Get(Context!)!.ScaledTouchSlop || Rises?.Invoke() == true && _fromY - e.RawY > ViewConfiguration.Get(Context!)!.ScaledTouchSlop)) (_pulling, _fromY) = (true, e.RawY);
                 if (_pulling) Pulled(e.RawY - _fromY);
                 break;
             case MotionEventActions.Up or MotionEventActions.Cancel:
@@ -208,6 +213,7 @@ internal sealed class Morph : FrameLayout
         canvas.DrawPath(_shape, _fill);
         canvas.Save();
         canvas.ClipPath(_shape);
+        if (TopFirst) canvas.Translate(0, _bounds.Top - GetChildAt(0)!.Top);
         base.DispatchDraw(canvas);
         canvas.Restore();
         _lit = Motion.On ? Motion.Mix(_lit, _wantsLight ? 1 : 0, 0.12f) : _wantsLight ? 1 : 0;

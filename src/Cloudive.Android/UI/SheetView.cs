@@ -14,7 +14,7 @@ namespace Cloudive.UI;
 internal enum SheetShows { Nothing, Compose, Listen, Question, Setup, Answer, Circle, Live }
 
 /// <summary>What can be asked with a tap.</summary>
-internal enum Quick { Circle, Live, Picture, Camera, Explain, Summarize, Translate, WhatIsIt, TranslateIt, CopyIt, LensIt }
+internal enum Quick { Circle, Live, Picture, Camera, Chats, Explain, Summarize, Translate, WhatIsIt, TranslateIt, CopyIt, LensIt }
 
 /// <summary>
 /// The panel that comes up from the bottom of the screen: to type or talk to Cloudive, and for it to ask something or give its answer. It
@@ -29,7 +29,7 @@ internal sealed class SheetView : FrameLayout
     private readonly CappedScroll _bodyScroll;
     private readonly EditText _input;
     private readonly Wave _wave;
-    private readonly ImageButton _mic, _send, _stop, _keyboard, _close;
+    private readonly ImageButton _mic, _send, _stop, _keyboard, _close, _expand;
     private readonly HorizontalScrollView _chipScroll;
     private readonly LinearLayout _chips, _buttons, _partChips, _live;
     private readonly HorizontalScrollView _partScroll;
@@ -55,6 +55,8 @@ internal sealed class SheetView : FrameLayout
     public event Action<Quick>? QuickClicked;
     public event Action<string>? SearchClicked;
     public event Action? PictureDropped, OrbClicked;
+    /// <summary>The answer was pulled up, to read it in the app.</summary>
+    public event Action? Raised;
 
     public SheetShows Shows { get; private set; }
     public EditText Input => _input;
@@ -127,6 +129,7 @@ internal sealed class SheetView : FrameLayout
         row.AddView(_mic = context.Round(Resource.Drawable.ic_mic, "Talk instead", () => VoiceChanged?.Invoke(true)));
         row.AddView(_stop = context.Round(Resource.Drawable.ic_stop, "Stop", () => StopClicked?.Invoke(), Resource.Color.coral));
         row.AddView(_send = context.Round(Resource.Drawable.ic_send, "Send", Submit, Resource.Color.on_sky, Resource.Color.sky));
+        row.AddView(_expand = context.Round(Resource.Drawable.ic_expand, "Open in the app", () => Raised?.Invoke()));
         row.AddView(_close = context.Round(Resource.Drawable.ic_close, "Close", () => Dismissed?.Invoke()));
         column.AddView(row, context.Wide());
         column.AddView(_shimmer = new Shimmer(context) { ContentDescription = "Looking" }, context.Wide(top: 12, bottom: 4));
@@ -151,6 +154,7 @@ internal sealed class SheetView : FrameLayout
         Chip("Live", Quick.Live, Resource.Drawable.ic_live);
         Chip("Photo", Quick.Picture, Resource.Drawable.ic_picture);
         Chip("Camera", Quick.Camera, Resource.Drawable.ic_camera);
+        Chip("Chats", Quick.Chats, Resource.Drawable.ic_chats);
         // Not first, or the others would be somewhere else each time.
         _newTask = Chip("New task", () => NewTaskClicked?.Invoke());
         Chip("Explain this screen", Quick.Explain, Resource.Drawable.ic_spark);
@@ -188,11 +192,17 @@ internal sealed class SheetView : FrameLayout
         _panel.Pulled = down =>
         {
             // A question isn't to be got rid of by accident, so it only gives a little.
-            _panel.Put(Moves.Y, Shows == SheetShows.Question ? 12 * MathF.Log(1 + Math.Max(0, down) / 12) : down > 0 ? down : -14 * MathF.Log(1 - down / 14));
+            _panel.Put(Moves.Y, Shows == SheetShows.Question ? 12 * MathF.Log(1 + Math.Max(0, down) / 12) : down > 0 ? down : Rising ? down * 0.6f : -14 * MathF.Log(1 - down / 14));
             _shade.Alpha = Math.Clamp(1 - down / Math.Max(1, _panel.Height), 0.15f, 1);
         };
+        _panel.Rises = () => Rising;
         _panel.LetGo = speed =>
         {
+            if (Rising && (_panel.TranslationY < -Context!.Dp(48) && speed < 300 || speed < -1100))
+            {
+                Raised?.Invoke();
+                return;
+            }
             if (Shows != SheetShows.Question && (_panel.TranslationY > _panel.Height * 0.33f && speed > -300 || speed > 1400))
             {
                 _thrown = speed;
@@ -280,6 +290,7 @@ internal sealed class SheetView : FrameLayout
         _wave.Show(listening);
         _keyboard.Show(listening);
         _close.Show(listening || answering || circling);
+        _expand.Show(Rising);
         _body.SetTextColor(Context!.Paint(composing ? Resource.Color.text_quiet : Resource.Color.text));
         _bodyScroll.Show(text.Length > 0 && !listening && !living && !_waiting);
         // An answer gets most of the screen. Otherwise there has to be space for the keyboard.
@@ -420,12 +431,32 @@ internal sealed class SheetView : FrameLayout
         _orb.SetLevel(level);
     }
 
+    // ----- growing into the app
+
+    private bool _growing;
+
+    /// <summary>Whether there's an answer in it that could be opened in the app.</summary>
+    private bool Rising => Shows == SheetShows.Answer && !_growing;
+
+    /// <summary>Takes up the whole screen, for the app to appear in its place.</summary>
+    public void Grow()
+    {
+        _growing = true;
+        _expand.Show(false);
+        _search.Show(false);
+        _buttons.Show(false);
+        _bodyScroll.Fill = _panel.TopFirst = true;
+        _panel.Go(Moves.Y, 0, 260, 1);
+        PerformHapticFeedback(FeedbackConstants.ContextClick);
+    }
+
     // ----- coming and going
 
     public void Arrive()
     {
         if (_leaving) RequestApplyInsets();
-        _leaving = false;
+        (_leaving, _growing, _bodyScroll.Fill, _panel.TopFirst) = (false, false, false, false);
+        Circle.Alpha = 1;
         _panel.Forget();
         // The same buttons are in the same place each time.
         _chipScroll.ScrollTo(0, 0);
@@ -446,6 +477,14 @@ internal sealed class SheetView : FrameLayout
     {
         _leaving = true;
         _surge.Fall();
+        if (_growing)
+        {
+            // The app is behind it by now, and looks much the same.
+            Circle.Go(Moves.Alpha, 0, 500, 1);
+            _shade.Go(Moves.Alpha, 0, 500, 1);
+            _panel.Go(Moves.Alpha, 0, 420, 1, done: done);
+            return;
+        }
         Circle.Fade();
         _shade.Go(Moves.Alpha, 0, 700, 1);
         _panel.Go(Moves.Scale, 0.95f, 600, 1);
@@ -510,6 +549,18 @@ internal sealed class SheetView : FrameLayout
     private sealed class CappedScroll(Context context) : ScrollView(context)
     {
         private double _share;
+        private bool _fill;
+        /// <summary>Whether it takes all the space there is.</summary>
+        public bool Fill
+        {
+            get => _fill;
+            set
+            {
+                if (_fill == value) return;
+                _fill = value;
+                RequestLayout();
+            }
+        }
         public double Share
         {
             set
@@ -522,6 +573,11 @@ internal sealed class SheetView : FrameLayout
 
         protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
         {
+            if (_fill)
+            {
+                base.OnMeasure(widthMeasureSpec, MeasureSpec.MakeMeasureSpec(MeasureSpec.GetSize(heightMeasureSpec), MeasureSpecMode.Exactly));
+                return;
+            }
             // Turned sideways, what's above and below it takes up much of the screen.
             var screen = Context!.Resources!.DisplayMetrics!.HeightPixels;
             var most = Math.Max(Context!.Dp(72), Math.Min(screen * _share, screen - Context!.Dp(215)));

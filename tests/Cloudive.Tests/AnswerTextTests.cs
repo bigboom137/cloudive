@@ -47,6 +47,7 @@ public class AnswerTextTests
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (var part in new[] { "**a ", "*a", "_a ", "`", "[a](", "| ", "- - ", "> > " }) AnswerText.Read(string.Concat(Enumerable.Repeat(part, 5000)));
-        Assert.True(clock.ElapsedMilliseconds < 5000, $"Took {clock.ElapsedMilliseconds} ms.");
+        // It takes a few seconds, and a slow machine needs longer. If it grew out of hand, it would take minutes.
+        Assert.True(clock.ElapsedMilliseconds < 20_000, $"Took {clock.ElapsedMilliseconds} ms.");
     }
 }

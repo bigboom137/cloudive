@@ -47,6 +47,8 @@ The buttons in the panel do more:
 - **Photo** and **Camera** add a picture to your next message. From other apps, share a picture or some text to **Ask Cloudive**.
 - **Explain this screen**, **Summarize it** and **Translate it** are about whatever is on the screen.
 
+**Your chats** are in the app, which Cloudive's icon opens once it's set up. Pull an answer up, or tap the arrows in its corner, to open it there and go on with it. Chats are saved on the phone and nowhere else, and each message is deleted after 30 days, or the next time Cloudive runs after that. You can delete them sooner, or turn saving off in Cloudive's settings. When you go on with an old chat, the AI gets what was said in it again. Opening the panel after 30 minutes without a word starts a new chat. You can change how long that is in Cloudive's settings.
+
 **Listen**, below an answer, reads it out loud. What you circle goes to the AI you chose along with the rest of the screen, and what you open in Google Lens goes to Google.
 
 If you use the Material Island app, version 1.4 or later, Cloudive's status shows in the island around the camera instead of in the strip. Expand it for the stop button and to send a message. Its quick panel also has buttons to ask Cloudive something and to talk to it. There's nothing to set up beyond turning both on in Accessibility settings. The strip comes back where the island doesn't go, such as in landscape.

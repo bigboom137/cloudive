@@ -32,7 +32,7 @@ public sealed class SettingsActivity : Activity
     private LinearLayout _setup = null!, _open = null!, _assist = null!, _floating = null!, _connection = null!, _keyPart = null!, _pcPart = null!, _pairing = null!;
     private TextView _state = null!, _assistNote = null!, _keyNote = null!, _modelNote = null!, _pcNote = null!;
     private Button _setAssist = null!, _getKey = null!, _loadModels = null!, _pair = null!, _unpair = null!, _save = null!;
-    private Spinner _provider = null!, _coordinates = null!, _speed = null!, _resume = null!, _opens = null!;
+    private Spinner _provider = null!, _coordinates = null!, _speed = null!, _resume = null!, _opens = null!, _keeps = null!, _newChat = null!;
     private EditText _key = null!, _model = null!, _address = null!, _askBefore = null!, _instructions = null!, _pcAddress = null!, _pcCode = null!;
     private ProviderSettings _shown = null!;
 
@@ -42,10 +42,23 @@ public sealed class SettingsActivity : Activity
     private bool _filled, _saveThere;
 
     private static readonly int[] ResumeSeconds = [0, 3, 10];
+    private static readonly int[] NewChatMinutes = [5, 15, 30, 60, 180, 480, 0];
+
+    /// <summary>Whether Cloudive is turned on, though Android may still be about to start it.</summary>
+    private bool TurnedOn() => CloudiveService.Current is not null
+        || Android.Provider.Settings.Secure.GetString(ContentResolver, Android.Provider.Settings.Secure.EnabledAccessibilityServices)?.Contains(PackageName!) == true;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // The app's icon opens this until everything is set up, and the chats from then on. The icon can't lead there
+        // directly, or the one people have put on their home screen would be gone.
+        if (savedInstanceState is null && Intent?.HasCategory(Intent.CategoryLauncher) == true && _settings.Ready && TurnedOn())
+        {
+            StartActivity(new Intent(this, typeof(ChatActivity)));
+            Finish();
+            return;
+        }
         // Keeps the API key out of screenshots, the agent's included.
 #if DEBUG
         if (Intent?.GetBooleanExtra("allow_screenshots", false) != true)
@@ -134,8 +147,15 @@ public sealed class SettingsActivity : Activity
         works.AddView(_instructions = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences), this.Wide());
         works.AddView(Note("For example: use Firefox, not Chrome. Reply to messages in Spanish."), this.Wide(top: 6));
 
+        Label(works, "Save your chats");
+        works.AddView(_keeps = Choice(["For 30 days, on this phone", "No, and delete the saved ones"]), this.Wide());
+        Label(works, "Start a new chat after");
+        works.AddView(_newChat = Choice(["5 quiet minutes", "15 quiet minutes", "30 quiet minutes", "1 quiet hour", "3 quiet hours", "8 quiet hours", "Only when I ask for one"]), this.Wide());
+        works.AddView(Note("When you open the panel after that long without a word. The old one stays in your chats, where you can go on with it."), this.Wide(top: 6));
+        works.AddView(this.Push("Open your chats", () => StartActivity(new Intent(this, typeof(ChatActivity)))), this.Wide(top: 10));
+
         page.AddView(this.Words("What gets sent", 14, bold: true), this.Wide(top: 10));
-        page.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
+        page.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it. Chats are saved on this phone only. If you go on with an old one, the AI gets what was said in it again.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
         page.AddView(this.Words($"Version {PackageManager!.GetPackageInfo(PackageName!, (PackageInfoFlags)0)!.VersionName}", 13, Resource.Color.text_quiet), this.Wide(top: 14));
 
         var whole = new FrameLayout(this);
@@ -183,9 +203,11 @@ public sealed class SettingsActivity : Activity
         _resume.SetSelection(before?.Resume ?? Math.Max(0, Array.IndexOf(ResumeSeconds, _settings.ResumeAfterSeconds)));
         _askBefore.Text = before?.AskBefore ?? _settings.AskBefore;
         _instructions.Text = before?.Instructions ?? _settings.CustomInstructions;
+        _newChat.SetSelection(before?.NewChat ?? NewChatChosen);
+        _keeps.SetSelection(before?.Keeps ?? (_settings.KeepsChats ? 0 : 1));
         _opens.SetSelection(before?.Opens ?? (int)_settings.Opens);
         foreach (var field in new[] { _key, _model, _address, _askBefore, _instructions }) field.TextChanged += (_, _) => NoticeChanges();
-        foreach (var choice in new[] { _coordinates, _speed, _resume, _opens }) choice.ItemSelected += (_, _) => NoticeChanges();
+        foreach (var choice in new[] { _coordinates, _speed, _resume, _opens, _keeps, _newChat }) choice.ItemSelected += (_, _) => NoticeChanges();
         _filled = true;
         NoticeChanges();
         AskIfWanted(Intent);
@@ -202,6 +224,8 @@ public sealed class SettingsActivity : Activity
         public required int Speed { get; init; }
         public required int Resume { get; init; }
         public required int Opens { get; init; }
+        public required int Keeps { get; init; }
+        public required int NewChat { get; init; }
     }
 
     public override Java.Lang.Object OnRetainNonConfigurationInstance()
@@ -210,19 +234,26 @@ public sealed class SettingsActivity : Activity
         return new Unsaved
         {
             Keys = _keys, Entered = _entered, Shown = _shown.Id, AskBefore = _askBefore.Text ?? "", Instructions = _instructions.Text ?? "",
-            Speed = _speed.SelectedItemPosition, Resume = _resume.SelectedItemPosition, Opens = _opens.SelectedItemPosition,
+            Speed = _speed.SelectedItemPosition, Resume = _resume.SelectedItemPosition, Opens = _opens.SelectedItemPosition, Keeps = _keeps.SelectedItemPosition, NewChat = _newChat.SelectedItemPosition,
         };
     }
 
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+        if (intent?.HasCategory(Intent.CategoryLauncher) == true && _settings.Ready && TurnedOn() && !Changed())
+        {
+            StartActivity(new Intent(this, typeof(ChatActivity)));
+            Finish();
+            return;
+        }
         AskIfWanted(intent);
     }
 
     protected override void OnResume()
     {
         base.OnResume();
+        if (IsFinishing) return;
         var on = CloudiveService.Current is not null;
         ShowSetup(on);
         // Android connects the service a moment after it's turned on.
@@ -263,6 +294,8 @@ public sealed class SettingsActivity : Activity
         catch (Java.Lang.SecurityException) { return false; }
     }
 
+    private int NewChatChosen => Array.IndexOf(NewChatMinutes, _settings.NewChatAfterMinutes) is >= 0 and var found ? found : Array.IndexOf(NewChatMinutes, 30);
+
     private bool Changed()
     {
         return _shown.Id != _settings.Provider.Id
@@ -270,7 +303,8 @@ public sealed class SettingsActivity : Activity
             || _settings.Providers.Any(p => (p == _shown && !ThroughPc(p) ? _key.Text?.Trim() : _keys.GetValueOrDefault(p.Id)) is { } key && key != SavedKey(p))
             || (int)_settings.Speed != _speed.SelectedItemPosition || _settings.ResumeAfterSeconds != ResumeSeconds[_resume.SelectedItemPosition]
             || _settings.AskBefore != (_askBefore.Text?.Trim() ?? "") || _settings.CustomInstructions != (_instructions.Text?.Trim() ?? "")
-            || (int)_settings.Opens != _opens.SelectedItemPosition;
+            || (int)_settings.Opens != _opens.SelectedItemPosition || _settings.KeepsChats != (_keeps.SelectedItemPosition == 0)
+            || NewChatChosen != _newChat.SelectedItemPosition;
     }
 
     /// <summary>The Save button is only there while there's something to save.</summary>
@@ -522,6 +556,9 @@ public sealed class SettingsActivity : Activity
         _settings.AskBefore = _askBefore.Text?.Trim() ?? "";
         _settings.CustomInstructions = _instructions.Text?.Trim() ?? "";
         _settings.Opens = (OpensAs)_opens.SelectedItemPosition;
+        if (_settings.KeepsChats && _keeps.SelectedItemPosition == 1) Chats.Clear();
+        _settings.KeepsChats = _keeps.SelectedItemPosition == 0;
+        _settings.NewChatAfterMinutes = NewChatMinutes[_newChat.SelectedItemPosition];
         _settings.Save();
         CloudiveService.Current?.OnSettingsSaved();
         NoticeChanges();

@@ -1,0 +1,122 @@
+using System.IO;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Cloudive.Phone;
+
+/// <summary>Who something in a chat is from. Trouble is what went wrong instead of an answer.</summary>
+internal enum From { Person, Cloudive, Trouble }
+
+/// <param name="Look">What to look up on the web to find out more, if anything.</param>
+/// <param name="Picture">A small copy of the picture that went with it, as a JPEG.</param>
+internal sealed record Turn(From From, string Text, DateTimeOffset At, string? Look = null, byte[]? Picture = null);
+
+internal sealed class Chat
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public List<Turn> Turns { get; init; } = [];
+
+    [JsonIgnore] public DateTimeOffset Last => Turns.Count == 0 ? DateTimeOffset.MinValue : Turns.Max(t => t.At);
+
+    /// <summary>What the person first asked, as far as it fits on a line.</summary>
+    [JsonIgnore]
+    public string Title
+    {
+        get
+        {
+            var words = string.Join(' ', (Turns.FirstOrDefault(t => t.From == From.Person) ?? Turns.FirstOrDefault())?.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) ?? []);
+            return words.Length <= 80 ? words : words[..79].TrimEnd() + "…";
+        }
+    }
+
+    /// <summary>What was said so far, for an AI that wasn't there. The latest is what matters most, so that's what's kept if it's too long.</summary>
+    public string Recap(int most = 12_000)
+    {
+        var lines = new List<string>();
+        var length = 0;
+        foreach (var turn in Turns.Where(t => t.From != From.Trouble).Reverse())
+        {
+            var line = $"{(turn.From == From.Person ? "Me" : "You")}: {turn.Text}{(turn.Picture is null ? "" : " (with a picture)")}";
+            if (length + line.Length > most)
+            {
+                lines.Add("…");
+                break;
+            }
+            lines.Add(line);
+            length += line.Length;
+        }
+        lines.Reverse();
+        return string.Join("\n\n", lines);
+    }
+}
+
+/// <summary>Chats, each in a file of its own on the phone and nowhere else. Everything in them is thrown away 30 days after it was said.</summary>
+internal sealed class ChatLog(string folder, Func<DateTimeOffset> now)
+{
+    public static readonly TimeSpan Keeps = TimeSpan.FromDays(30);
+
+    private static readonly JsonSerializerOptions Json = new() { Converters = { new JsonStringEnumConverter() }, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private string PathOf(string id) => Path.Combine(folder, id + ".json");
+
+    /// <summary>Takes out what's too old. A clock that was wrong for a while mustn't keep something forever.</summary>
+    /// <returns>Whether there was any.</returns>
+    public bool Trim(Chat chat) => chat.Turns.RemoveAll(t => now() - t.At > Keeps || t.At - now() > TimeSpan.FromDays(1)) > 0;
+
+    /// <summary>Everything that's saved, the latest first. What's too old is thrown away on the way.</summary>
+    public List<Chat> All()
+    {
+        var chats = new List<Chat>();
+        if (!Directory.Exists(folder)) return chats;
+        foreach (var file in Directory.EnumerateFiles(folder))
+        {
+            Chat? chat = null;
+            try { chat = file.EndsWith(".json") ? JsonSerializer.Deserialize<Chat>(File.ReadAllText(file), Json) : null; }
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { }
+            if (chat is null)
+            {
+                // Whatever it was, it can't be read, but it may still say something.
+                if (now() - File.GetLastWriteTimeUtc(file) > Keeps) Discard(file);
+                continue;
+            }
+            if (Trim(chat)) Save(chat);
+            if (chat.Turns.Count > 0) chats.Add(chat);
+        }
+        return [.. chats.OrderByDescending(c => c.Last)];
+    }
+
+    public void Save(Chat chat)
+    {
+        if (chat.Turns.Count == 0)
+        {
+            Delete(chat);
+            return;
+        }
+        Directory.CreateDirectory(folder);
+        var temporary = PathOf(chat.Id) + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(chat, Json), new UTF8Encoding(false));
+        File.Move(temporary, PathOf(chat.Id), overwrite: true);
+    }
+
+    public void Delete(Chat chat) => Discard(PathOf(chat.Id));
+
+    public void Clear()
+    {
+        if (Directory.Exists(folder)) foreach (var file in Directory.EnumerateFiles(folder)) Discard(file);
+    }
+
+    private static void Discard(string file)
+    {
+        try { File.Delete(file); }
+        // It gets another chance the next time.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>The heading a chat goes under in the list.</summary>
+    public static string Group(DateTimeOffset at, DateTimeOffset now) => (now.LocalDateTime.Date - at.LocalDateTime.Date).Days switch
+    {
+        <= 0 => "Today", 1 => "Yesterday", < 7 => "Past 7 days", _ => "Earlier",
+    };
+}

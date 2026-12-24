@@ -51,7 +51,7 @@ internal sealed class Overlay : ICurtain
     public event Action<string>? Asked;
     /// <summary>The panel has closed.</summary>
     public event Action? Left;
-    public event Action? PictureDropped, OrbClicked;
+    public event Action? PictureDropped, OrbClicked, Raised;
     /// <summary>Something other than the pill was touched, by the person or by the agent.</summary>
     /// <summary>Says whether it was certainly a finger. If not, it may have been the agent.</summary>
     public event Action<bool>? TouchedOutside;
@@ -96,6 +96,7 @@ internal sealed class Overlay : ICurtain
         _sheet.SearchClicked += look => { Close(); SearchClicked?.Invoke(look); };
         _sheet.PictureDropped += () => PictureDropped?.Invoke();
         _sheet.OrbClicked += () => OrbClicked?.Invoke();
+        _sheet.Raised += () => Raised?.Invoke();
         _sheet.ReadAloudChanged += on => ReadAloudChanged?.Invoke(on);
         _sheet.Circle.Picked += _ => { _note = ""; if (_shows == SheetShows.Answer) _shows = SheetShows.Circle; Refresh(); };
         _sheet.Circle.Touched += CloseKeyboard;
@@ -216,6 +217,21 @@ internal sealed class Overlay : ICurtain
         else if (write || Busy) Compose();
         return ready;
     }
+
+    // ----- the app
+
+    private bool _inApp;
+
+    /// <summary>Whether the app is open, which shows what's going on by itself.</summary>
+    public void SetInApp(bool on)
+    {
+        if (_inApp == on) return;
+        _inApp = on;
+        Refresh();
+    }
+
+    /// <summary>The answer grows to fill the screen. It's closed once the app is there.</summary>
+    public void Grow() => _sheet.Grow();
 
     // ----- circling something
 
@@ -515,7 +531,7 @@ internal sealed class Overlay : ICurtain
             Left?.Invoke();
         }
 
-        var going = !open && (Busy || _listening || _leaving);
+        var going = !open && (Busy || _listening || _leaving) && !(_inApp && !_listening && _phase is (AgentPhase.Idle or AgentPhase.Thinking));
         var text = Busy ? _status : _leaving ? "Done" : _ready ? "Listening" : "Getting ready";
         // The island is told even while it has no room, because it may have some again before this is over.
         _island.Show(!going ? IslandPhase.Nothing : _phase switch

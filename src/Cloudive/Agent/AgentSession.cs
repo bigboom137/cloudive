@@ -46,7 +46,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     private const string SkippedStop = "Not executed: the user pressed Stop.";
 
     private readonly object _sync = new();
-    private readonly ConcurrentQueue<(string Text, Shot? Picture)> _inbox = new();
+    private readonly ConcurrentQueue<(string Text, Shot? Picture, bool Look)> _inbox = new();
     private IConversation? _conversation;
     private bool _running;
     private AgentPhase _phase = AgentPhase.Idle;
@@ -64,11 +64,12 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
 
     /// <summary>Starts a task, or redirects the one in progress.</summary>
     /// <param name="picture">What the message is about, if that isn't what's on the screen now. The message has to say what it shows.</param>
-    public Task SubmitAsync(string text, Shot? picture = null)
+    /// <param name="look">Whether what's on the screen has anything to do with it.</param>
+    public Task SubmitAsync(string text, Shot? picture = null, bool look = true)
     {
         lock (_sync)
         {
-            _inbox.Enqueue((text, picture));
+            _inbox.Enqueue((text, picture, look));
             _takenOver = false;
             _composing = false;
             _graceUntil = DateTime.UtcNow.AddSeconds(1);
@@ -215,9 +216,9 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 lock (_sync) if (_redirect.IsCancellationRequested) _redirect = new CancellationTokenSource();
                 if (DrainInbox() is { } message)
                 {
-                    conversation.AddUser(Frame(message.Text), message.Picture ?? (seen ? null : await desktop.CaptureAsync(stop)));
+                    conversation.AddUser(Frame(message.Text), message.Picture ?? (seen || !message.Look ? null : await desktop.CaptureAsync(stop)));
                     // The next message may be about the screen again.
-                    if (message.Picture is not null) seen = false;
+                    if (message.Picture is not null || !message.Look) seen = false;
                 }
 
                 SetPhase(AgentPhase.Thinking, "Thinking");
@@ -282,16 +283,18 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         }
     }
 
-    private (string Text, Shot? Picture)? DrainInbox()
+    private (string Text, Shot? Picture, bool Look)? DrainInbox()
     {
         var parts = new List<string>();
         Shot? picture = null;
+        var look = false;
         while (_inbox.TryDequeue(out var message))
         {
             parts.Add(message.Text);
             picture = message.Picture ?? picture;
+            look |= message.Look;
         }
-        return parts.Count == 0 ? null : (string.Join("\n", parts), picture);
+        return parts.Count == 0 ? null : (string.Join("\n", parts), picture, look);
     }
 
     private string Frame(string message) => options.ShowMe ? $"{message}\n\n(Show me mode is on.)" : message;

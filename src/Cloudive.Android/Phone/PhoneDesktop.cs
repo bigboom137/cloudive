@@ -225,7 +225,7 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
 
         // Otherwise it could change its own settings, such as what it has to ask about.
         var leaves = action.Kind == ActionKind.OpenApp || (action.Kind == ActionKind.Key && PhoneKeyboard.IsPhoneButton(action.Text));
-        if (!leaves && _reader.FrontPackage == service.PackageName) throw new ArgumentException("This is Cloudive's own settings screen, which only the user may change. Open another app, or ask them.");
+        if (!leaves && _reader.FrontPackage == service.PackageName) throw new ArgumentException("This is Cloudive itself, which only the user may operate. Open another app, or ask them.");
 
         Px? at = action.At is { } a ? View.ToScreen(a) : null;
         switch (action.Kind)
