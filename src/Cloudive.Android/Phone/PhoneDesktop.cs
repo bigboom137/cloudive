@@ -27,7 +27,8 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
 {
     // Android turns down screenshots that come sooner than this after the last one.
     private static readonly long ShotGap = OperatingSystem.IsAndroidVersionAtLeast(31) ? 350 : 1050;
-    private static readonly TimeSpan InspectLimit = TimeSpan.FromMilliseconds(1200);
+    private (string App, long Until) _silent = ("", 0);
+    private static readonly TimeSpan InspectLimit = TimeSpan.FromMilliseconds(2500);
 
     private readonly ScreenReader _reader = new(service);
     private readonly SemaphoreSlim _camera = new(1, 1);
@@ -150,9 +151,15 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
             _ => null,
         };
         // Apps that don't respond can hang these calls. A slow answer counts as no answer.
-        var lookup = Task.Run(() =>
+        var lookup = Task.Run(async () =>
         {
-            var name = at is { } spot ? _reader.NameAt(spot, slidersOnly: action.Kind == ActionKind.Drag)
+            string? found = null;
+            var app = _reader.FrontPackage;
+            // An app that never answers isn't waited for each time.
+            var most = _silent.App == app && SystemClock.UptimeMillis() < _silent.Until ? 1 : 7;
+            for (var tries = 0; at is { } place && tries < most && (found = _reader.NameAt(place, slidersOnly: action.Kind == ActionKind.Drag)) is null; tries++) await Task.Delay(250);
+            if (at is not null && found is null && most > 1) _silent = (app, SystemClock.UptimeMillis() + 60_000);
+            var name = at is not null ? found ?? ""
                 : action.Kind is ActionKind.Key && Keyboard.EnterSends() && IsEnter(action.Text) ? "Send" : "";
             return new ActionTarget(_reader.FrontApp(), name);
         });
@@ -253,6 +260,8 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         var all = touches.SelectMany(t => new[] { t.From, t.To }).ToList();
         var (left, top) = (all.Min(p => p.X), all.Min(p => p.Y));
         using var way = await curtain.MakeWayAsync(Rectangle.FromLTRB(left, top, all.Max(p => p.X) + 1, all.Max(p => p.Y) + 1));
+        // The person may have opened the panel in the meantime, and this would land on it.
+        ct.ThrowIfCancellationRequested();
         ActingAt?.Invoke(touches[0].From);
 
         var strokes = touches.Select(t => new Stroke(PathOf(t.From, t.To), t.Start, t.Length, hold)).ToArray();

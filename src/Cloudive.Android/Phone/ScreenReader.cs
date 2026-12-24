@@ -76,9 +76,9 @@ internal sealed class ScreenReader(AccessibilityService service)
         }
     }
 
-    /// <summary>What the button at a position is called, or an empty string if nothing there has a name.</summary>
+    /// <summary>What the button at a position is called, or an empty string if nothing there has a name. It's null when what's there hasn't been described yet, which browsers only start on once they're asked.</summary>
     /// <param name="slidersOnly">Only counts things that are meant to be slid, because swiping over anything else just scrolls.</param>
-    public string NameAt(Px at, bool slidersOnly = false)
+    public string? NameAt(Px at, bool slidersOnly = false)
     {
         // The first is the one on top.
         foreach (var window in service.Windows ?? [])
@@ -91,6 +91,14 @@ internal sealed class ScreenReader(AccessibilityService service)
             AccessibilityNodeInfo? deepest = null, button = null;
             var budget = MostNodes;
             Descend(root);
+            if (button is null && deepest is { ChildCount: 0 } box && box.ClassName is "android.widget.FrameLayout" or "android.webkit.WebView")
+            {
+                // A container with nothing in it, taking up much of the screen, is a page that's still to be described.
+                box.GetBoundsInScreen(bounds);
+                var size = (long)bounds.Width() * bounds.Height();
+                window.GetBoundsInScreen(bounds);
+                if (size * 4 > (long)bounds.Width() * bounds.Height()) return null;
+            }
             // What's written in a text field says nothing about what tapping it does.
             var name = (button ?? deepest) is { Editable: true } ? "" : Name(button ?? deepest);
             if (!slidersOnly) return name;

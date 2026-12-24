@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="service_summary">Lets an AI use your phone when you ask it to</string>
-  <string name="service_description">Cloudive uses this to do the tasks you give it. During a task it takes screenshots, sends them to the AI you chose, and taps and types for you. It also reads the names of buttons, so that it can ask you before pressing ones like Send or Delete.\n\nIt does nothing until you give it a task, and touching the screen makes it stop and wait.</string>
+  <string name="service_description">Cloudive uses this to do the tasks you give it. During a task it takes screenshots, sends them to the AI you chose, and taps and types for you. It also reads the names of buttons, so that it can ask you before pressing ones like Send or Delete.\n\nIt stays out of sight until you use its shortcut, does nothing until you give it a task, and touching the screen makes it stop and wait.</string>
 </resources>

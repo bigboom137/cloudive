@@ -13,7 +13,7 @@ namespace Cloudive;
 
 /// <summary>
 /// Cloudive while it's turned on in Accessibility settings. Android starts this, keeps it running, and lets it see and
-/// touch the screen. It ties the agent to the bar, the captions and the microphone, as App does on Windows.
+/// touch the screen. It ties the agent to the panel, the captions and the microphone, as App does on Windows.
 /// </summary>
 [Service(Name = "app.cloudive.android.CloudiveService", Label = "Cloudive", Exported = true, Permission = Android.Manifest.Permission.BindAccessibilityService)]
 [IntentFilter(["android.accessibilityservice.AccessibilityService"])]
@@ -31,7 +31,9 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private Overlay _overlay = null!;
     private PhoneListener _voice = null!;
     private Summoner? _summoner;
+    private string _lastAnswer = "";
     private bool _rebuild;
+    private (UiMode, int, float) _style;
 
     protected override void OnServiceConnected()
     {
@@ -47,56 +49,51 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _desktop.Interrupted += () => _session.OnUserActivity(UserActivity.Click);
 
         _voice = new PhoneListener(this);
-        _voice.Heard += text => { _overlay.Sky.Echo(text, finished: true); Submit(text); };
-        _voice.Hearing += text => _overlay.Sky.Echo(text, finished: false);
+        _voice.Heard += text => { _overlay.Echo(text, finished: true); Submit(text); };
+        _voice.Hearing += text => _overlay.Echo(text, finished: false);
         _voice.StopHeard += () => { _overlay.Sky.ClearCaption(); _session.Stop(); };
-        _voice.Ready += () => _overlay.Bar.SetVoice(true, ready: true);
-        _voice.SpeakingChanged += on => _overlay.Bar.SetHearing(on);
-        _voice.Level += level => _overlay.Bar.SetLevel(level);
-        _voice.Failed += message => { _overlay.Bar.SetVoice(false, false); _overlay.Sky.Warn(message); };
+        _voice.Ready += () => _overlay.SetVoice(true, ready: true);
+        _voice.SpeakingChanged += on => _overlay.SetHearing(on);
+        _voice.Level += level => _overlay.SetLevel(level);
+        _voice.Failed += message => { _overlay.SetVoice(false, false); _overlay.Sky.Warn(message); };
 
+        _style = StyleOf(Resources!.Configuration!);
         ApplySettings();
         AccessibilityButtonController.RegisterAccessibilityButtonCallback(_summoner = new Summoner(this));
         Current = this;
-        if (!_settings.BarHidden) ShowBar();
     }
 
     private void BuildOverlay()
     {
-        _overlay = new Overlay(this, _settings);
-        var bar = _overlay.Bar;
-        bar.Submitted += text => { _overlay.Sky.ClearCaption(); Submit(text); };
-        bar.StopClicked += () => _session.Stop();
-        bar.ResumeClicked += () => _session.Resume();
-        bar.SettingsClicked += () => OpenSettings();
-        bar.NewTaskClicked += NewTask;
-        bar.HideClicked += () => HideBar();
-        bar.ShowMeChanged += on => _options.ShowMe = on;
-        bar.ComposingChanged += on => _session?.SetComposing(on);
-        bar.VoiceChanged += SetVoice;
-        _overlay.Held += () => SetVoice(!_voice.Active);
-        _overlay.TouchedOutside += () =>
-        {
-            // While the bar has the keyboard, those are the person typing to the agent.
-            if (!_desktop.Touching && !bar.Typing) _session.OnUserActivity(UserActivity.Click);
-        };
+        _overlay = new Overlay(this, _settings, _options.ShowMe);
+        _overlay.Submitted += text => { _overlay.Sky.ClearCaption(); Submit(text); };
+        _overlay.StopClicked += () => _session.Stop();
+        _overlay.ResumeClicked += () => _session.Resume();
+        _overlay.SettingsClicked += () => OpenSettings();
+        _overlay.NewTaskClicked += NewTask;
+        _overlay.ShowMeChanged += on => _options.ShowMe = on;
+        _overlay.ComposingChanged += on => _session?.SetComposing(on);
+        _overlay.VoiceChanged += SetVoice;
+        _overlay.TouchedOutside += () => { if (!_desktop.Touching) _session.OnUserActivity(UserActivity.Click); };
     }
 
     private void Submit(string text)
     {
         if (!_settings.Ready)
         {
-            _overlay.Bar.ShowSetup();
+            _overlay.ShowSetup();
             return;
         }
-        _overlay.Bar.CloseCard();
+        _overlay.Close();
         _ = _session.SubmitAsync(text);
     }
+
+    private void Remember(string answer) => _overlay.Remember(_lastAnswer = answer);
 
     private void NewTask()
     {
         _session.Reset();
-        _overlay.Bar.Remember("");
+        Remember("");
         _overlay.Sky.ClearCaption();
     }
 
@@ -105,13 +102,17 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         if (!on)
         {
             _voice.Stop();
-            _overlay.Bar.SetVoice(false, false);
+            _overlay.SetVoice(false, false);
         }
-        else if (!_settings.Ready) _overlay.Bar.ShowSetup();
-        else if (!PhoneListener.Allowed(this)) OpenSettings(askForMicrophone: true);
+        else if (!_settings.Ready) _overlay.ShowSetup();
+        else if (!PhoneListener.Allowed(this))
+        {
+            _overlay.Close();
+            OpenSettings(askForMicrophone: true);
+        }
         else
         {
-            _overlay.Bar.SetVoice(true, ready: false);
+            _overlay.SetVoice(true, ready: false);
             _voice.Start();
         }
     }
@@ -122,26 +123,10 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>Called by the settings screen once the microphone may be used.</summary>
     internal void StartListening() => SetVoice(true);
 
-    internal void ShowBar()
+    /// <summary>What the accessibility shortcut does: opens the panel, or closes it.</summary>
+    internal void Summon()
     {
-        _overlay.Show();
-        Remember(hidden: false);
-    }
-
-    /// <summary>Puts the bar away, and stops listening: a microphone that's on has to be in plain sight.</summary>
-    private void HideBar()
-    {
-        SetVoice(false);
-        _overlay.Hide();
-        _overlay.Sky.Say("To bring Cloudive back, open its app.");
-        Remember(hidden: true);
-    }
-
-    private void Remember(bool hidden)
-    {
-        if (_settings.BarHidden == hidden) return;
-        _settings.BarHidden = hidden;
-        _settings.Save();
+        if (_overlay.Summon(_settings.Ready) && _settings.OpensListening && !_session.Running) SetVoice(true);
     }
 
     /// <summary>Called when settings have been saved.</summary>
@@ -149,8 +134,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         // A conversation belongs to the model it started with.
         _session.Reset();
-        _overlay.Bar.Remember("");
-        _overlay.Bar.CloseCard();
+        Remember("");
+        _overlay.Close();
         ApplySettings();
     }
 
@@ -172,21 +157,29 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         base.OnConfigurationChanged(newConfig!);
         if (Current is null) return;
-        _overlay.Place();
-        // Day or night may have changed, and with it every color. During a task that can wait.
-        _rebuild = true;
-        if (!_session.Running) Rebuild();
+        _overlay.PlacePill();
+        // Every color changes from day to night, and every size with the size of text. During a task that can wait.
+        if (StyleOf(newConfig!) is var style && style == _style) return;
+        (_style, _rebuild) = (style, true);
+        Rebuild();
     }
+
+    private static (UiMode, int, float) StyleOf(Configuration look) => (look.UiMode & UiMode.NightMask, look.DensityDpi, look.FontScale);
 
     private void Rebuild()
     {
-        if (!_rebuild || _overlay.Bar.Typing) return;
+        if (!_rebuild || Current is null) return;
+        if (_session.Running || _overlay.Open || _overlay.Sky.Talking)
+        {
+            _main.PostDelayed(Rebuild, 2000);
+            return;
+        }
         _rebuild = false;
-        var shown = _overlay.Shown;
+        var answer = _lastAnswer;
         _overlay.Remove();
         BuildOverlay();
-        if (shown) _overlay.Show();
-        if (_voice.Active) _overlay.Bar.SetVoice(true, ready: true);
+        _overlay.Remember(answer);
+        if (_voice.Active) _overlay.SetVoice(true, ready: true, aside: true);
     }
 
     public override bool OnUnbind(Intent? intent)
@@ -207,19 +200,22 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
     void IAgentUi.Status(AgentStatus status) => _main.Post(() =>
     {
-        _overlay.Bar.SetStatus(status);
+        _overlay.SetStatus(status);
         _overlay.Sky.SetGlow(status.Phase is AgentPhase.Thinking or AgentPhase.Acting && !_options.ShowMe);
-        if (status.Phase == AgentPhase.Idle) Rebuild();
     });
-    void IAgentUi.Say(string text) => _main.Post(() => { _overlay.Bar.Remember(text); _overlay.Sky.Say(text); });
-    void IAgentUi.Fail(string message) => _main.Post(() => _overlay.Sky.Warn(message));
+    void IAgentUi.Say(string text) => _main.Post(() => { Remember(text); _overlay.Sky.Say(text); });
+    void IAgentUi.Fail(string message)
+    {
+        Android.Util.Log.Warn("Cloudive", message);
+        _main.Post(() => _overlay.Fail(message));
+    }
     void IAgentUi.Point(Px screenPosition, string label) => _main.Post(() => _overlay.Sky.Pin(screenPosition, label));
     void IAgentUi.ClearPointer() => _main.Post(() => _overlay.Sky.ClearMark());
 
     Task<bool> IAgentUi.ConfirmAsync(string question, CancellationToken ct)
     {
         var asked = new TaskCompletionSource<Task<bool>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _main.Post(() => asked.TrySetResult(_overlay.Bar.ConfirmAsync(question, ct)));
+        _main.Post(() => asked.TrySetResult(_overlay.ConfirmAsync(question, ct)));
         return asked.Task.Unwrap();
     }
 
@@ -231,13 +227,9 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         public Task<IDisposable> MakeWayAsync(System.Drawing.Rectangle area) => service._overlay.MakeWayAsync(area);
     }
 
-    /// <summary>Android's accessibility button or shortcut, for those who have it turned on. It opens the bar to type in.</summary>
+    /// <summary>Android's accessibility shortcut: both volume keys, a swipe with two fingers, or a button, whichever the person ticked. Android counts Cloudive as turned on while one of them is.</summary>
     private sealed class Summoner(CloudiveService service) : AccessibilityButtonController.AccessibilityButtonCallback
     {
-        public override void OnClicked(AccessibilityButtonController? controller)
-        {
-            service.ShowBar();
-            service._overlay.Bar.SetTyping(true);
-        }
+        public override void OnClicked(AccessibilityButtonController? controller) => service.Summon();
     }
 }

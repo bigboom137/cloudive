@@ -18,7 +18,7 @@ internal static class Device
         - If an action did nothing, look at why before repeating it. After two failed attempts, try another way or ask.
         - The user can speak or type to you while you work. The latest instruction wins.
         - The user can touch the screen at any time. When they hand back control, look at the screen again, because it may have changed.
-        - Cloudive's own floating button and captions are not in the screenshots.
+        - Cloudive's own panel, status and captions are not in the screenshots.
         - Some apps, such as banking ones, block screenshots and look black. Ask the user to take over in those.
         - Making a call counts as something with lasting effects.
         """;

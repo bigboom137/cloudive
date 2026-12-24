@@ -5,8 +5,8 @@
     <item name="android:windowNoTitle">true</item>
     <item name="android:windowBackground">@color/haze</item>
     <item name="android:colorAccent">@color/sky</item>
-    <item name="android:statusBarColor">@color/haze</item>
-    <item name="android:navigationBarColor">@color/haze</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:windowLightStatusBar">@bool/day</item>
     <item name="android:windowLightNavigationBar">@bool/day</item>
   </style>

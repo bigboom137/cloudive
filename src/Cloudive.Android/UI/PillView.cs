@@ -1,0 +1,83 @@
+using Android.Content;
+using Android.Text;
+using Android.Views;
+using Android.Widget;
+using Cloudive.Agent;
+
+namespace Cloudive.UI;
+
+/// <summary>A small strip at the top of the screen, only there while something is going on: what it is, and a way to stop it.</summary>
+internal sealed class PillView
+{
+    private readonly Context _context;
+    private readonly SkyIcon _icon;
+    private readonly TextView _status;
+    private readonly Wave _wave;
+    private readonly Button _resume;
+    private readonly ImageButton _stop;
+    private bool _listening;
+
+    public Morph View { get; }
+    /// <summary>The part that opens the panel when tapped, and moves the pill when dragged.</summary>
+    public View Grip { get; }
+    public event Action? StopClicked, ResumeClicked;
+
+    public PillView(Context context)
+    {
+        _context = context;
+        var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+        row.SetGravity(GravityFlags.CenterVertical);
+        var grip = new LinearLayout(context) { Orientation = Orientation.Horizontal, ContentDescription = "Cloudive. Opens to send it a message." };
+        grip.SetGravity(GravityFlags.CenterVertical);
+        grip.AddView(_icon = new SkyIcon(context), new LinearLayout.LayoutParams(context.Dp(34), context.Dp(34)) { LeftMargin = context.Dp(9), TopMargin = context.Dp(6), BottomMargin = context.Dp(6) });
+        _status = context.Words("", 15, bold: true);
+        _status.SetSingleLine(true);
+        _status.SetMaxWidth(context.Dp(190));
+        _status.Ellipsize = TextUtils.TruncateAt.End;
+        grip.AddView(_status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, 1) { LeftMargin = context.Dp(9), RightMargin = context.Dp(8) });
+        grip.AddView(_wave = new Wave(context), new LinearLayout.LayoutParams(context.Dp(27), context.Dp(20)) { RightMargin = context.Dp(4) });
+        // When there isn't enough space, it's the words that give way, and never the buttons.
+        row.AddView(Grip = grip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, 1));
+        _resume = context.Push("Carry on", () => ResumeClicked?.Invoke(), primary: true);
+        _resume.SetMinHeight(0);
+        _resume.SetMinimumHeight(0);
+        _resume.SetPadding(context.Dp(15), 0, context.Dp(15), 0);
+        row.AddView(_resume, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, context.Dp(34)));
+        _stop = context.Round(Resource.Drawable.ic_stop, "Stop", () => StopClicked?.Invoke(), Resource.Color.coral);
+        row.AddView(_stop, new LinearLayout.LayoutParams(context.Dp(40), context.Dp(40)) { LeftMargin = context.Dp(2), RightMargin = context.Dp(4) });
+        View = new Morph(context, row, 24, fromBottom: false, full: false);
+    }
+
+    /// <summary>What's going on, or null for the moment after it's finished.</summary>
+    public void Show(AgentPhase? phase, string text, bool listening, bool speaking)
+    {
+        if (_status.Text != text)
+        {
+            _status.Text = text;
+            _status.Animate()!.Cancel();
+            _status.Alpha = 0;
+            _status.Animate()!.Alpha(1)!.SetDuration(260)!.Start();
+        }
+        _listening = listening;
+        _wave.Show(listening);
+        _resume.Show(phase == AgentPhase.TakenOver);
+        _stop.Show(phase is not null);
+        _stop.SetImageResource(phase == AgentPhase.Idle ? Resource.Drawable.ic_close : Resource.Drawable.ic_stop);
+        _stop.ContentDescription = phase == AgentPhase.Idle ? "Stop listening" : "Stop";
+        var theirs = phase is AgentPhase.TakenOver or AgentPhase.YourTurn;
+        View.SetEdge(theirs ? Resource.Color.sun_deep : Resource.Color.sky_bright, 1.5);
+        _icon.Show(phase switch
+        {
+            AgentPhase.Thinking => Weather.Windy,
+            AgentPhase.Acting => Weather.Racing,
+            AgentPhase.Idle => speaking ? Weather.Windy : Weather.Calm,
+            _ => Weather.Sunny,
+        });
+    }
+
+    public void SetLevel(double level)
+    {
+        _wave.SetLevel(level);
+        _icon.SetLevel(_listening ? level : 0);
+    }
+}

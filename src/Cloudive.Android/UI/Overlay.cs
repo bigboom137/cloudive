@@ -4,64 +4,94 @@ using Android.OS;
 using Android.Runtime;
 using Android.Views;
 using Android.Views.InputMethods;
-using Cloudive.Native;
+using Cloudive.Agent;
 using Cloudive.Phone;
 using Rectangle = System.Drawing.Rectangle;
 
 namespace Cloudive.UI;
 
-/// <summary>Puts Cloudive's two windows over other apps: the bar, which can be touched, and the sky, which can't.</summary>
+/// <summary>
+/// Everything Cloudive puts over other apps, and when. With nothing going on, that's nothing at all. The panel comes when
+/// it's asked for, the pill is there while the agent works or the microphone is on, and the sky can't be touched.
+/// </summary>
 internal sealed class Overlay : ICurtain
 {
-    private const double Gap = 8;
+    /// <summary>How long the microphone stays on when nobody says anything.</summary>
+    private const long Patience = 20_000;
+    /// <summary>How soon after a touch the shortcut follows, if that touch was part of the shortcut.</summary>
+    private const long Moment = 1500;
 
     private readonly Context _context;
     private readonly IWindowManager _windows;
     private readonly PhoneSettings _settings;
-    private readonly Handler _main = new(Looper.MainLooper!);
-    private readonly WindowManagerLayoutParams _barPlace, _skyPlace;
+    private readonly Handler _main = new(Looper.MainLooper!), _quiet = new(Looper.MainLooper!), _goodbye = new(Looper.MainLooper!);
+    private readonly PillView _pill;
+    private readonly SheetView _sheet;
+    private readonly Layer _pillLayer, _sheetLayer;
+    private readonly WindowManagerLayoutParams _skyPlace;
+    private AgentPhase _phase = AgentPhase.Idle;
+    private SheetShows _shows;
+    private TaskCompletionSource<bool>? _answer;
+    private string _status = "", _lastAnswer = "", _question = "";
+    private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed;
     private int _lifted;
-    private bool _shown, _letsThrough;
-    private Rectangle _covers, _covered;
-    private long _coveredUntil;
+    private long _takenOverAt = -Moment;
 
-    public BarView Bar { get; }
     public SkyView Sky { get; }
-    /// <summary>The bar was held down, which is the quick way to start talking.</summary>
-    public event Action? Held;
-    /// <summary>Something other than the bar was touched, by the person or by the agent.</summary>
+    public event Action<string>? Submitted;
+    public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked;
+    public event Action<bool>? ShowMeChanged, VoiceChanged, ComposingChanged;
+    /// <summary>Something other than the pill was touched, by the person or by the agent.</summary>
     public event Action? TouchedOutside;
 
-    public Overlay(Context context, PhoneSettings settings)
+    public Overlay(Context context, PhoneSettings settings, bool showMe)
     {
         (_context, _settings) = (context, settings);
         _windows = context.GetSystemService(Context.WindowService).JavaCast<IWindowManager>()!;
-        Bar = new BarView(context);
         Sky = new SkyView(context);
+        _skyPlace = NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchable | WindowManagerFlags.LayoutNoLimits, "Cloudive captions");
 
-        _skyPlace = NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchable | WindowManagerFlags.LayoutInScreen | WindowManagerFlags.LayoutNoLimits, "Cloudive captions");
-        _barPlace = NewPlace(ViewGroup.LayoutParams.WrapContent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchModal | WindowManagerFlags.WatchOutsideTouch | WindowManagerFlags.LayoutInScreen | WindowManagerFlags.LayoutNoLimits, "Cloudive");
-        Bar.Reshaped += Place;
-        Bar.LayoutChange += (_, _) => Remember();
-        Bar.Touch += (_, e) =>
+        _pill = new PillView(context);
+        _pill.StopClicked += () => { if (Busy) Stop(); else VoiceChanged?.Invoke(false); };
+        _pill.ResumeClicked += () => ResumeClicked?.Invoke();
+        _pill.View.Touch += (_, e) =>
         {
             e.Handled = false;
-            if (e.Event?.Action == MotionEventActions.Outside) TouchedOutside?.Invoke();
+            if (e.Event?.Action == MotionEventActions.Outside && _pillLayer!.There) TouchedOutside?.Invoke();
         };
-        Bar.Grip.SetOnTouchListener(new Dragger(this));
+        _pill.Grip.SetOnTouchListener(new Dragger(this));
+        _pill.Grip.Click += (_, _) => { if (_shows == SheetShows.Nothing && !_leaving) Compose(); };
+        _pillLayer = new Layer(this, _pill.View, NewPlace(ViewGroup.LayoutParams.WrapContent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchModal | WindowManagerFlags.WatchOutsideTouch | WindowManagerFlags.LayoutNoLimits, "Cloudive"));
+        // Stops the phone from switching off partway through a task.
+        _pillLayer.Place.Flags |= WindowManagerFlags.KeepScreenOn;
+
+        _sheet = new SheetView(context);
+        _sheet.SetShowMe(showMe);
+        _sheet.Submitted += text => { Submitted?.Invoke(text); Close(); };
+        _sheet.Dismissed += Dismiss;
+        _sheet.StopClicked += () => { Close(); Stop(); };
+        _sheet.SettingsClicked += () => { Close(); SettingsClicked?.Invoke(); };
+        _sheet.NewTaskClicked += () => { NewTaskClicked?.Invoke(); Refresh(); };
+        _sheet.ShowMeChanged += on => ShowMeChanged?.Invoke(on);
+        _sheet.VoiceChanged += on =>
+        {
+            if (!on) _shows = SheetShows.Compose;
+            VoiceChanged?.Invoke(on);
+        };
+        _sheet.Answered += yes => _answer?.TrySetResult(yes);
+        _sheetLayer = new Layer(this, _sheet, NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable, "Cloudive panel"));
         _windows.AddView(Sky, _skyPlace);
-        Place();
     }
 
     private static WindowManagerLayoutParams NewPlace(int size, WindowManagerFlags flags, string title)
     {
-        var place = new WindowManagerLayoutParams(size, size, WindowManagerTypes.AccessibilityOverlay, flags | WindowManagerFlags.HardwareAccelerated, Format.Translucent)
+        var place = new WindowManagerLayoutParams(size, size, WindowManagerTypes.AccessibilityOverlay, flags | WindowManagerFlags.LayoutInScreen | WindowManagerFlags.HardwareAccelerated, Format.Translucent)
         {
-            Gravity = GravityFlags.Top | GravityFlags.Left,
+            Gravity = GravityFlags.Top | GravityFlags.CenterHorizontal,
             LayoutInDisplayCutoutMode = LayoutInDisplayCutoutMode.Always,
             // Positions are then counted from the corner of the screen, not from below the status bar.
             FitInsetsTypes = 0,
-            SoftInputMode = SoftInput.AdjustNothing | SoftInput.StateVisible,
+            SoftInputMode = SoftInput.AdjustResize | SoftInput.StateUnspecified,
             Title = title,
         };
         // While it slides somewhere, it catches touches along the way.
@@ -69,31 +99,227 @@ internal sealed class Overlay : ICurtain
         return place;
     }
 
-    public bool Shown => _shown;
-
-    public void Show()
-    {
-        if (_shown) return;
-        _shown = true;
-        _windows.AddView(Bar, _barPlace);
-        Place();
-    }
-
-    public void Hide()
-    {
-        if (!_shown) return;
-        _shown = false;
-        Bar.SetTyping(false);
-        _windows.RemoveView(Bar);
-    }
-
     public void Remove()
     {
-        Hide();
+        // The session still reports that it has ended, after the windows are gone.
+        _removed = true;
+        _quiet.RemoveCallbacksAndMessages(null);
+        _goodbye.RemoveCallbacksAndMessages(null);
+        _answer?.TrySetCanceled();
+        _pillLayer.Drop();
+        _sheetLayer.Drop();
         _windows.RemoveView(Sky);
     }
 
-    // ----- where the bar goes
+    // ----- what's going on
+
+    private bool Busy => _phase != AgentPhase.Idle;
+    /// <summary>Whether the panel is up, and mustn't be replaced by one in other colors.</summary>
+    public bool Open => _shows != SheetShows.Nothing;
+
+    /// <summary>The accessibility shortcut: opens the panel, or closes it if it's open.</summary>
+    /// <returns>Whether it opened, and so whether it should start listening if that's what the person likes.</returns>
+    public bool Summon(bool ready)
+    {
+        if (_shows == SheetShows.Question) return false;
+        if (Open)
+        {
+            Dismiss();
+            return false;
+        }
+        Sky.ClearCaption();
+        // Swiping up with two fingers, or tapping Android's floating button, also counts as touching the screen. That was
+        // to get here, and not to take over, so the agent carries on afterwards.
+        _carryOn = _phase == AgentPhase.TakenOver && SystemClock.UptimeMillis() - _takenOverAt < Moment;
+        if (!ready) ShowSetup();
+        else Compose();
+        return ready;
+    }
+
+    private void Compose()
+    {
+        _shows = SheetShows.Compose;
+        // Typing and talking at once would send the sound of the keys.
+        if (_listening) VoiceChanged?.Invoke(false);
+        Refresh();
+    }
+
+    public void ShowSetup()
+    {
+        _shows = SheetShows.Setup;
+        if (_listening) VoiceChanged?.Invoke(false);
+        Refresh();
+    }
+
+    public void Close()
+    {
+        if (_shows is SheetShows.Nothing or SheetShows.Question) return;
+        _shows = SheetShows.Nothing;
+        Refresh();
+    }
+
+    private void Dismiss()
+    {
+        Close();
+        if (_listening && !Busy) VoiceChanged?.Invoke(false);
+    }
+
+    private void Stop()
+    {
+        // Nothing to celebrate.
+        _failed = true;
+        StopClicked?.Invoke();
+    }
+
+    public void SetStatus(AgentStatus status)
+    {
+        var was = _phase;
+        (_phase, _status) = (status.Phase, status.Text);
+        if (_phase == AgentPhase.TakenOver && was != _phase) _takenOverAt = SystemClock.UptimeMillis();
+        _goodbye.RemoveCallbacksAndMessages(null);
+        _leaving = was != AgentPhase.Idle && !Busy && !_failed && !_listening;
+        if (_leaving) _goodbye.PostDelayed(() => { _leaving = false; Refresh(); }, 1400);
+        if (Busy && was == AgentPhase.Idle) _failed = false;
+        if (Busy != (was != AgentPhase.Idle)) WaitForWords();
+        Refresh();
+    }
+
+    public void Fail(string message)
+    {
+        _failed = true;
+        Sky.Warn(message);
+    }
+
+    /// <param name="aside">Whether to leave the panel closed, and show only the pill.</param>
+    public void SetVoice(bool on, bool ready, bool aside = false)
+    {
+        // It's told so again each time the phone's speech recognition starts over, which it does every few seconds.
+        var changed = _listening != on;
+        (_listening, _ready) = (on, ready);
+        if (changed) WaitForWords();
+        if (!on) _speaking = false;
+        if (on && Busy && _shows == SheetShows.Compose) _shows = SheetShows.Nothing;
+        else if (on && !Busy && !aside && _shows is SheetShows.Nothing or SheetShows.Compose && !(_shows == SheetShows.Nothing && _pillLayer.There)) _shows = SheetShows.Listen;
+        else if (!on && _shows == SheetShows.Listen) _shows = SheetShows.Nothing;
+        Refresh();
+    }
+
+    public void SetHearing(bool on)
+    {
+        if (_speaking == on) return;
+        _speaking = on;
+        _sheet.SetSpeaking(on);
+        Refresh();
+    }
+
+    public void SetLevel(double level)
+    {
+        if (_shows == SheetShows.Listen) _sheet.SetLevel(level);
+        else _pill.SetLevel(level);
+    }
+
+    /// <summary>What the person is heard saying.</summary>
+    public void Echo(string text, bool finished)
+    {
+        if (_shows == SheetShows.Listen) _sheet.SetHeard(text);
+        else Sky.Echo(text, finished);
+        WaitForWords();
+    }
+
+    /// <summary>Keeps what the AI last said, so that it's there when the panel is next opened.</summary>
+    public void Remember(string answer) => _lastAnswer = answer;
+
+    public async Task<bool> ConfirmAsync(string question, CancellationToken ct)
+    {
+        // Anything said while it waits would count as a No, and nothing here shows that the microphone is on.
+        if (_listening) VoiceChanged?.Invoke(false);
+        (_shows, _question) = (SheetShows.Question, question);
+        Refresh();
+        var answer = _answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var _ = ct.Register(() => answer.TrySetCanceled(ct));
+        try { return await answer.Task; }
+        finally
+        {
+            _answer = null;
+            if (_shows == SheetShows.Question) _shows = SheetShows.Nothing;
+            Refresh();
+        }
+    }
+
+    /// <summary>A microphone that nobody is talking to shouldn't stay on, and neither should the pill that says so.</summary>
+    private void WaitForWords()
+    {
+        _quiet.RemoveCallbacksAndMessages(null);
+        if (!_listening || Busy) return;
+        // Only words count: speech recognition takes all kinds of sounds for someone starting to speak. But whoever is in
+        // the middle of a sentence gets to finish it.
+        _quiet.PostDelayed(() =>
+        {
+            if (_speaking) _quiet.PostDelayed(() => VoiceChanged?.Invoke(false), Patience / 4);
+            else VoiceChanged?.Invoke(false);
+        }, Patience);
+    }
+
+    // ----- showing it
+
+    private void Refresh()
+    {
+        if (_removed) return;
+        if (Open)
+        {
+            _sheet.Show(_shows, _shows switch
+            {
+                SheetShows.Question => _question,
+                SheetShows.Setup => "Choose which AI does the work, and then tell it what to do.",
+                SheetShows.Compose when !Busy => _lastAnswer,
+                _ => "",
+            }, Busy);
+            if (_shows == SheetShows.Listen && !_ready) _sheet.SetHeard("Getting ready…");
+            else if (_shows == SheetShows.Listen && !_speaking) _sheet.SetHeard("");
+            var typing = _shows == SheetShows.Compose;
+            // Back closes it only while it has the focus. A question leaves that with the app it's about.
+            _sheetLayer.Flag(WindowManagerFlags.NotFocusable, _shows == SheetShows.Question);
+            _sheetLayer.Flag(WindowManagerFlags.KeepScreenOn, Busy);
+            if (_sheetLayer.Come()) _sheet.Arrive();
+            if (typing) OpenKeyboard();
+            else CloseKeyboard();
+        }
+        else if (_sheetLayer.There)
+        {
+            CloseKeyboard();
+            _sheetLayer.Go(_sheet.Leave);
+        }
+
+        if (!Open && (Busy || _listening || _leaving))
+        {
+            var text = Busy ? _status : _leaving ? "Done" : _ready ? "Listening" : "Getting ready";
+            _pill.Show(_leaving && !Busy ? null : _phase, text, _listening, _speaking);
+            if (!_dragging) PlacePill();
+            if (_pillLayer.Come())
+            {
+                var view = _pill.View;
+                view.Forget();
+                view.Animate()!.Cancel();
+                (view.TranslationY, view.Alpha, view.ScaleX, view.ScaleY) = (-_context.Dp(46), 0, 0.8f, 0.8f);
+                view.Animate()!.TranslationY(0)!.Alpha(1)!.ScaleX(1)!.ScaleY(1)!.SetDuration(Motion.In)!.SetInterpolator(Motion.Spring)!.Start();
+            }
+        }
+        else if (_pillLayer.There)
+        {
+            _pillLayer.Go(done =>
+            {
+                _pill.View.Animate()!.Cancel();
+                _pill.View.Animate()!.TranslationY(-_context.Dp(40))!.Alpha(0)!.ScaleX(0.85f)!.ScaleY(0.85f)!.SetDuration(Motion.Out)!.SetInterpolator(Motion.Leave)!.WithEndAction(new Java.Lang.Runnable(done))!.Start();
+            });
+        }
+
+        // The agent holds still while it's being written to.
+        var composing = _shows == SheetShows.Compose && Busy;
+        if (composing != _composing) ComposingChanged?.Invoke(_composing = composing);
+        if (!_carryOn || Open) return;
+        _carryOn = false;
+        if (_phase == AgentPhase.TakenOver) ResumeClicked?.Invoke();
+    }
 
     private (Rect Screen, Insets Kept) Area()
     {
@@ -101,61 +327,118 @@ internal sealed class Overlay : ICurtain
         return (metrics.Bounds, metrics.WindowInsets.GetInsetsIgnoringVisibility(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout()));
     }
 
-    /// <summary>Works out the bar's place and size from what it's showing.</summary>
-    public void Place()
+    /// <summary>Puts the pill where the person left it, or below the status bar.</summary>
+    public void PlacePill()
     {
         var (screen, kept) = Area();
-        var right = _settings.BarOnRight;
-        _barPlace.Gravity = GravityFlags.Top | (right ? GravityFlags.Right : GravityFlags.Left);
-        _barPlace.X = _context.Dp(Gap) + (right ? kept.Right : kept.Left);
-        _barPlace.Width = Bar.Wide ? Math.Min(screen.Width() - kept.Left - kept.Right - _context.Dp(2 * Gap), _context.Dp(420)) : ViewGroup.LayoutParams.WrapContent;
-
-        double top = kept.Top + _context.Dp(4), bottom = screen.Height() - kept.Bottom - _context.Dp(BarView.Circle + 4);
-        // The on-screen keyboard and the card both need the space below.
-        if (Bar.Wide) bottom = Math.Max(top, screen.Height() * 0.28);
-        _barPlace.Y = (int)Math.Clamp(screen.Height() * _settings.BarHeight, top, Math.Max(top, bottom));
-
-        var focus = Bar.Typing;
-        Flag(WindowManagerFlags.NotFocusable, !focus);
-        // Stops the phone from switching off partway through a task.
-        Flag(WindowManagerFlags.KeepScreenOn, Bar.Busy);
-        Update();
-        if (focus) _main.Post(() =>
-        {
-            if (!Bar.Typing || Bar.Input.HasFocus && Bar.Input.HasWindowFocus) return;
-            Bar.Input.RequestFocus();
-            // The window has to have become focusable first.
-            _main.PostDelayed(() => Keyboard?.ShowSoftInput(Bar.Input, ShowFlags.Implicit), 120);
-        });
-        else if (Bar.Input.HasFocus)
-        {
-            Keyboard?.HideSoftInputFromWindow(Bar.WindowToken, HideSoftInputFlags.None);
-            Bar.Input.ClearFocus();
-        }
+        var room = _pill.View.Room;
+        double top = kept.Top + _context.Dp(5), bottom = screen.Height() - kept.Bottom - _context.Dp(56);
+        _pillLayer.Place.Y = (int)Math.Clamp(screen.Height() * _settings.PillHeight, top, Math.Max(top, bottom)) - room;
+        _pillLayer.Update();
     }
 
     private InputMethodManager? Keyboard => (InputMethodManager?)_context.GetSystemService(Context.InputMethodService);
 
-    private void Flag(WindowManagerFlags flag, bool on)
+    private void OpenKeyboard(int tries = 0)
     {
-        if (on) _barPlace.Flags |= flag;
-        else _barPlace.Flags &= ~flag;
+        var input = _sheet.Input;
+        input.RequestFocus();
+        // The window has to have become focusable first, which takes a moment.
+        _main.PostDelayed(() =>
+        {
+            if (_shows != SheetShows.Compose || tries > 8) return;
+            if (!input.HasWindowFocus || Keyboard?.ShowSoftInput(input, ShowFlags.Implicit) != true) OpenKeyboard(tries + 1);
+        }, tries == 0 ? 40 : 70);
     }
 
-    private void Update()
+    private void CloseKeyboard()
     {
-        if (_shown) _windows.UpdateViewLayout(Bar, _barPlace);
+        if (!_sheet.Input.HasFocus) return;
+        Keyboard?.HideSoftInputFromWindow(_sheet.WindowToken, HideSoftInputFlags.None);
+        _sheet.Input.ClearFocus();
     }
 
-    private void Remember()
+    /// <summary>One of the windows that can be touched.</summary>
+    private sealed class Layer(Overlay overlay, View view, WindowManagerLayoutParams place)
     {
-        var at = new int[2];
-        Bar.GetLocationOnScreen(at);
-        var covers = new Rectangle(at[0], at[1], Bar.Width, Bar.Height);
-        if (covers == _covers) return;
-        // A card that has just closed still catches touches until the phone has caught up.
-        if (_covers.Width > covers.Width || _covers.Height > covers.Height) (_covered, _coveredUntil) = (_covers, SystemClock.UptimeMillis() + 700);
-        _covers = covers;
+        private Rectangle _covered;
+        private long _coveredUntil;
+        private int _visit;
+        private bool _attached;
+
+        public WindowManagerLayoutParams Place => place;
+        /// <summary>Whether it's on the screen and staying there.</summary>
+        public bool There { get; private set; }
+
+        /// <summary>Puts it on the screen, and says whether it wasn't there yet.</summary>
+        public bool Come()
+        {
+            if (There)
+            {
+                Update();
+                return false;
+            }
+            (There, _visit) = (true, _visit + 1);
+            Flag(WindowManagerFlags.NotTouchable, overlay._letsThrough);
+            if (_attached) Update();
+            else
+            {
+                _attached = true;
+                overlay._windows.AddView(view, place);
+            }
+            return true;
+        }
+
+        /// <summary>Lets it leave in its own way. From now on it no longer catches touches.</summary>
+        public void Go(Action<Action> leave)
+        {
+            Covers();
+            There = false;
+            Flag(WindowManagerFlags.NotTouchable, true);
+            Flag(WindowManagerFlags.NotFocusable, true);
+            Update();
+            var visit = _visit;
+            void Gone() { if (visit == _visit && !There) Drop(); }
+            leave(() => overlay._main.Post(Gone));
+            // Whatever becomes of the animation, it mustn't stay.
+            overlay._main.PostDelayed(Gone, 2 * Motion.Out);
+        }
+
+        public void Drop()
+        {
+            There = false;
+            if (!_attached) return;
+            _attached = false;
+            view.Animate()!.Cancel();
+            overlay._windows.RemoveView(view);
+        }
+
+        public void Flag(WindowManagerFlags flag, bool on)
+        {
+            if (on) place.Flags |= flag;
+            else place.Flags &= ~flag;
+        }
+
+        public void Update()
+        {
+            if (_attached) overlay._windows.UpdateViewLayout(view, place);
+        }
+
+        /// <summary>The part of the screen where it catches touches, or did until a moment ago: the phone takes a while to catch up.</summary>
+        public Rectangle Covers()
+        {
+            var now = SystemClock.UptimeMillis();
+            if (There)
+            {
+                var at = new int[2];
+                view.GetLocationOnScreen(at);
+                // Where it's heading, rather than where it is on its way there.
+                var covers = new Rectangle(at[0], at[1] - (int)view.TranslationY, view.Width, view.Height);
+                _covered = now < _coveredUntil ? Rectangle.Union(_covered, covers) : covers;
+                _coveredUntil = now + 700;
+            }
+            return now < _coveredUntil ? _covered : Rectangle.Empty;
+        }
     }
 
     // ----- getting out of the way. These are called from other threads.
@@ -191,19 +474,22 @@ internal sealed class Overlay : ICurtain
         public void DoFrame(long frameTimeNanos) => _done.TrySetResult();
     }
 
+    private IEnumerable<View> Views => [Sky, _pill.View, _sheet];
+
     public async Task LiftAsync()
     {
         await OnMainAsync(() =>
         {
             _lifted++;
-            (Bar.Alpha, Sky.Alpha) = (0, 0);
+            // Not with Alpha, which the views are using to come and go.
+            foreach (var view in Views) view.TransitionAlpha = 0;
         });
         await DrawnAsync();
     }
 
     public void Drop() => _main.Post(() =>
     {
-        if (--_lifted == 0) (Bar.Alpha, Sky.Alpha) = (1, 1);
+        if (_lifted > 0 && --_lifted == 0) foreach (var view in Views) view.TransitionAlpha = 1;
     });
 
     public async Task<IDisposable> MakeWayAsync(Rectangle area)
@@ -212,77 +498,64 @@ internal sealed class Overlay : ICurtain
         var inTheWay = false;
         await OnMainAsync(() =>
         {
-            Remember();
-            var covers = SystemClock.UptimeMillis() < _coveredUntil ? Rectangle.Union(_covers, _covered) : _covers;
-            inTheWay = _shown && Rectangle.Inflate(covers, slack, slack).IntersectsWith(area);
-            if (!inTheWay) return;
-            _letsThrough = true;
-            Flag(WindowManagerFlags.NotTouchable, true);
-            Update();
+            inTheWay = new[] { _pillLayer, _sheetLayer }.Any(layer => layer.Covers() is { IsEmpty: false } covers && Rectangle.Inflate(covers, slack, slack).IntersectsWith(area));
+            if (inTheWay) LetThrough(true);
         });
         if (inTheWay) await DrawnAsync();
         return new Way(this);
     }
 
-    private sealed class Way(Overlay overlay) : IDisposable
+    private void LetThrough(bool on)
     {
-        public void Dispose() => overlay._main.Post(() =>
+        if (_letsThrough == on) return;
+        _letsThrough = on;
+        foreach (var layer in new[] { _pillLayer, _sheetLayer }.Where(l => l.There))
         {
-            if (!overlay._letsThrough) return;
-            overlay._letsThrough = false;
-            overlay.Flag(WindowManagerFlags.NotTouchable, false);
-            overlay.Update();
-        });
+            layer.Flag(WindowManagerFlags.NotTouchable, on);
+            layer.Update();
+        }
     }
 
-    /// <summary>Tells a tap, a long press and a drag on the bar's icon apart.</summary>
+    private sealed class Way(Overlay overlay) : IDisposable
+    {
+        public void Dispose() => overlay._main.Post(() => overlay.LetThrough(false));
+    }
+
+    /// <summary>Tells a tap on the pill from dragging it up or down.</summary>
     private sealed class Dragger(Overlay overlay) : Java.Lang.Object, View.IOnTouchListener
     {
-        private float _x, _y;
-        private int _fromX, _fromY;
-        private bool _dragging, _held;
-        private Java.Lang.IRunnable? _hold;
+        private float _y;
+        private int _fromY;
 
         public bool OnTouch(View? view, MotionEvent? e)
         {
-            if (view is null || e is null) return false;
-            // The agent's own touch, on its way to the app underneath.
-            if (overlay._letsThrough) return true;
-            var place = overlay._barPlace;
-            var right = (place.Gravity & GravityFlags.Right) == GravityFlags.Right;
-            float dx = e.RawX - _x, dy = e.RawY - _y;
+            // The agent's own touch, on its way to the app underneath, isn't meant for this.
+            if (view is null || e is null || overlay._letsThrough) return true;
+            var layer = overlay._pillLayer;
             switch (e.Action)
             {
                 case MotionEventActions.Down:
-                    (_x, _y, _fromX, _fromY, _dragging, _held) = (e.RawX, e.RawY, place.X, place.Y, false, false);
-                    view.PostDelayed(_hold = new Java.Lang.Runnable(() =>
-                    {
-                        _held = true;
-                        view.PerformHapticFeedback(FeedbackConstants.LongPress);
-                        overlay.Held?.Invoke();
-                    }), ViewConfiguration.LongPressTimeout);
-                    return true;
+                    (_y, _fromY, overlay._dragging) = (e.RawY, layer.Place.Y, false);
+                    overlay._pill.View.Animate()!.ScaleX(0.96f)!.ScaleY(0.96f)!.SetDuration(120)!.Start();
+                    break;
 
-                case MotionEventActions.Move when !_held:
-                    if (!_dragging && Math.Abs(dx) + Math.Abs(dy) < ViewConfiguration.Get(overlay._context)!.ScaledTouchSlop * 1.5) return true;
-                    _dragging = true;
-                    view.RemoveCallbacks(_hold);
-                    (place.X, place.Y) = (_fromX + (int)(right ? -dx : dx), _fromY + (int)dy);
-                    overlay.Update();
-                    return true;
+                case MotionEventActions.Move when overlay._dragging || Math.Abs(e.RawY - _y) > ViewConfiguration.Get(overlay._context)!.ScaledTouchSlop * 1.5:
+                    overlay._dragging = true;
+                    layer.Place.Y = _fromY + (int)(e.RawY - _y);
+                    layer.Update();
+                    break;
 
                 case MotionEventActions.Up or MotionEventActions.Cancel:
-                    view.RemoveCallbacks(_hold);
-                    if (_dragging)
+                    overlay._pill.View.Animate()!.ScaleX(1)!.ScaleY(1)!.SetDuration(Motion.In)!.SetInterpolator(Motion.Spring)!.Start();
+                    if (overlay._dragging)
                     {
-                        var (screen, _) = overlay.Area();
-                        overlay._settings.BarOnRight = e.RawX > screen.Width() / 2f;
-                        overlay._settings.BarHeight = Math.Clamp((double)place.Y / screen.Height(), 0, 1);
+                        overlay._dragging = false;
+                        overlay._settings.PillHeight = Math.Clamp((layer.Place.Y + overlay._pill.View.Room) / (double)overlay.Area().Screen.Height(), 0, 1);
                         overlay._settings.Save();
-                        overlay.Place();
+                        overlay.PlacePill();
                     }
-                    else if (!_held && e.Action == MotionEventActions.Up) overlay.Bar.OnGripTapped();
-                    return true;
+                    else if (e.Action == MotionEventActions.Up) view.PerformClick();
+                    break;
             }
             return true;
         }

@@ -24,8 +24,10 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 Cloudive for Android works on the phone's own screen: tell it what to do, and it taps, swipes and types for you. It needs Android 11 or later on a 64-bit phone.
 
 1. On the phone, download **Cloudive-Android.apk** from this repository's Releases page and open it. Android asks you to allow installs from wherever you opened it.
-2. Open Cloudive and turn on its accessibility service, which is what lets it see and touch the screen. If Android says the setting is restricted, open **App info** from the same page, tap **⋮**, choose **Allow restricted settings**, and try again.
-3. Pick an AI. **Claude (through your PC)** uses the Claude Code on your PC, so the phone needs no key. The others need an API key, or the address of a computer running Ollama.
+2. Open Cloudive and follow its steps to turn it on: in Accessibility settings, choose **Cloudive**, tap the words **Cloudive shortcut**, allow it, and tick **Volume keys** (hold both) or **Accessibility gesture** (swipe up with two fingers). That's both what lets Cloudive see and touch the screen, and how you open it. The switch beside those words gives you Android's floating button instead, which never leaves your screen.
+
+   If Android says the setting is restricted, or that the app was denied access, tap **App info** in Cloudive, then **⋮** and **Allow restricted settings**, and try again.
+3. Pick an AI under **Your AI**, and save. **Claude (through your PC)** uses the Claude Code on your PC, so the phone needs no key. The others need an API key, or the address of a computer running Ollama.
 
 To connect it to your PC, open Settings in Cloudive for Windows, find **Your phone** and choose **Connect a phone**. Enter the address and code it shows into the phone. From then on:
 
@@ -34,7 +36,7 @@ To connect it to your PC, open Settings in Cloudive for Windows, find **Your pho
 - If Windows asks whether Cloudive may use the network, allow it.
 - The connection is encrypted, and each end checks that it has the right one. A connected phone can use Claude Code, but it can't see or control the PC or its files. Remove a lost phone from the same place.
 
-Tap the cloud at the side of the screen to type, hold it to talk, and drag it to move it. Touch the screen anywhere to take over. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
+Cloudive stays off your screen until you use the shortcut. A panel then comes up to type or talk to it, and a tap beside it, going back or the shortcut again closes it. In Cloudive's settings, you can have it open listening instead of ready to type. During a task, a small strip at the top shows what it's doing, with a stop button. Tap the strip to send another message, or drag it up or down to move it. Touch the screen anywhere else to take over. The microphone turns itself off after 20 seconds of quiet. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
 
 ## Use it
 

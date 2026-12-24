@@ -29,10 +29,10 @@ public sealed class PhoneSettings
     public string? AskBeforeOffered { get; set; } = RiskGuard.DefaultAskBefore;
     /// <summary>Seconds without a touch before the agent carries on after the person takes over. 0 waits for them to say so.</summary>
     public int ResumeAfterSeconds { get; set; }
-    public bool BarOnRight { get; set; } = true;
-    /// <summary>How far down the screen the bar is, from 0 to 1.</summary>
-    public double BarHeight { get; set; } = 0.3;
-    public bool BarHidden { get; set; }
+    /// <summary>How far down the screen the pill is while the agent works, from 0 to 1. 0 is below the status bar.</summary>
+    public double PillHeight { get; set; }
+    /// <summary>Whether the shortcut opens the panel listening, rather than ready to type in.</summary>
+    public bool OpensListening { get; set; }
 
     [JsonIgnore] public ProviderSettings Provider => Providers.FirstOrDefault(p => p.Id == ActiveProvider) ?? Providers[0];
 

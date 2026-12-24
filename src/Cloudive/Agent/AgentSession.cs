@@ -398,7 +398,10 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                     return new Done($"The user approved. You may now use {action.Control} once.", null, null, null);
             }
 
-            if (options.Guard.Check(action, await desktop.InspectAsync(action)) is { } risk && !SpendApproval(risk.Control))
+            var target = await desktop.InspectAsync(action);
+            // Looking can take a moment, and the person may have started typing a message or taken over.
+            either.Token.ThrowIfCancellationRequested();
+            if (options.Guard.Check(action, target) is { } risk && !SpendApproval(risk.Control))
             {
                 if (!await ConfirmAsync(risk.Question, stop))
                 {
