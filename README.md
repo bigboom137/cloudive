@@ -116,3 +116,7 @@ These do nothing unless you ask for them:
 ## Credits
 
 Cloudive is an independent project. It isn't made or endorsed by Anthropic, OpenAI or Google. The open-source software it includes is listed in [installer/licenses](installer/licenses/THIRD-PARTY-NOTICES.txt).
+
+## License
+
+[MIT](LICENSE). The parts it is built with keep their own licenses, listed in [installer/licenses](installer/licenses/THIRD-PARTY-NOTICES.txt).
