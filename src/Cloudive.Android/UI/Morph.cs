@@ -21,6 +21,17 @@ internal sealed class Morph : FrameLayout
     private float _width, _height;
     private int _toWidth, _toHeight;
     private ValueAnimator? _run;
+    private readonly Aurora _light = new(Light.Field);
+    private float _lit;
+    private bool _wantsLight;
+    private VelocityTracker? _pull;
+    private float _fromX, _fromY;
+    private bool _pulling;
+
+    /// <summary>Told how far down it's being pulled. While this is null it can't be.</summary>
+    public Action<float>? Pulled { get; set; }
+    /// <summary>Told how fast it was going when it was let go of.</summary>
+    public Action<float>? LetGo { get; set; }
 
     /// <param name="fromBottom">Whether its lower edge stays put, rather than its upper one.</param>
     /// <param name="full">Whether it's as wide as it may be.</param>
@@ -44,6 +55,79 @@ internal sealed class Morph : FrameLayout
         _edge.Color = Context!.Paint(color);
         _edge.StrokeWidth = Context!.Dp(width);
         Invalidate();
+    }
+
+    /// <summary>Whether light runs around its edge, as it does while something is going on.</summary>
+    public void SetLight(bool on)
+    {
+        _wantsLight = on;
+        Invalidate();
+    }
+
+    // ----- pulling it down
+
+    public override bool OnInterceptTouchEvent(MotionEvent? e)
+    {
+        if (Pulled is null || e is null) return false;
+        switch (e.ActionMasked)
+        {
+            case MotionEventActions.Down:
+                (_fromX, _fromY, _pulling) = (e.RawX, e.RawY, false);
+                _pull?.Recycle();
+                _pull = VelocityTracker.Obtain();
+                Track(e);
+                break;
+            case MotionEventActions.Move:
+                Track(e);
+                float down = e.RawY - _fromY, across = Math.Abs(e.RawX - _fromX);
+                _pulling = down > ViewConfiguration.Get(Context!)!.ScaledTouchSlop && down > across * 1.4f && !Scrolls(this, e.RawX, e.RawY);
+                // On a busy phone, this can be the only one before the finger is gone again.
+                if (_pulling) Pulled(down);
+                break;
+        }
+        return _pulling;
+    }
+
+    /// <summary>The panel moves with the finger, so only where that is on the screen says how fast it's going.</summary>
+    private void Track(MotionEvent e)
+    {
+        var there = MotionEvent.Obtain(e)!;
+        there.SetLocation(e.RawX, e.RawY);
+        _pull?.AddMovement(there);
+        there.Recycle();
+    }
+
+    /// <summary>Whether there's something under the finger that would rather scroll up itself.</summary>
+    private static bool Scrolls(View view, float x, float y)
+    {
+        var at = new int[2];
+        view.GetLocationOnScreen(at);
+        if (view.Visibility != ViewStates.Visible || x < at[0] || y < at[1] || x > at[0] + view.Width || y > at[1] + view.Height) return false;
+        if (view is ScrollView or EditText && view.CanScrollVertically(-1)) return true;
+        if (view is not ViewGroup group) return false;
+        for (var i = 0; i < group.ChildCount; i++) if (Scrolls(group.GetChildAt(i)!, x, y)) return true;
+        return false;
+    }
+
+    public override bool OnTouchEvent(MotionEvent? e)
+    {
+        if (Pulled is null || e is null) return base.OnTouchEvent(e);
+        Track(e);
+        switch (e.ActionMasked)
+        {
+            case MotionEventActions.Move:
+                if (!_pulling && e.RawY - _fromY > ViewConfiguration.Get(Context!)!.ScaledTouchSlop) (_pulling, _fromY) = (true, e.RawY);
+                if (_pulling) Pulled(e.RawY - _fromY);
+                break;
+            case MotionEventActions.Up or MotionEventActions.Cancel:
+                _pull?.ComputeCurrentVelocity(1000);
+                if (_pulling && e.ActionMasked == MotionEventActions.Up) Pulled(e.RawY - _fromY);
+                if (_pulling) LetGo?.Invoke(e.ActionMasked == MotionEventActions.Cancel ? 0 : _pull?.YVelocity ?? 0);
+                _pull?.Recycle();
+                (_pull, _pulling) = (null, false);
+                break;
+        }
+        return true;
     }
 
     protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
@@ -74,7 +158,7 @@ internal sealed class Morph : FrameLayout
             return;
         }
         var (fromWidth, fromHeight) = (_width, _height);
-        _run = Motion.Run(Motion.In, Motion.Settle, share =>
+        _run = Motion.Run(Motion.In, Motion.Spring, share =>
         {
             (_width, _height) = (Motion.Mix(fromWidth, _toWidth, share), Motion.Mix(fromHeight, _toHeight, share));
             Invalidate();
@@ -126,8 +210,22 @@ internal sealed class Morph : FrameLayout
         canvas.ClipPath(_shape);
         base.DispatchDraw(canvas);
         canvas.Restore();
-        canvas.DrawPath(_shape, _edge);
+        _lit = Motion.On ? Motion.Mix(_lit, _wantsLight ? 1 : 0, 0.12f) : _wantsLight ? 1 : 0;
+        if (_lit < 0.99f) canvas.DrawPath(_shape, _edge);
+        if (_lit < 0.01f) return;
+        var light = _light.At(Width, Height);
+        light.SetStyle(Paint.Style.Stroke);
+        // A soft one that spreads outwards, and a sharp one on the edge itself.
+        foreach (var (wide, strength) in Halo)
+        {
+            light.StrokeWidth = Context!.Dp(1) * wide;
+            light.Alpha = (int)(strength * _lit);
+            canvas.DrawPath(_shape, light);
+        }
+        if (Motion.On) this.Again(60);
     }
+
+    private static readonly (float Wide, int Strength)[] Halo = [(15, 16), (10, 26), (6, 48), (2.4f, 255)];
 
     private sealed class Outliner(Morph panel) : ViewOutlineProvider
     {

@@ -88,7 +88,8 @@ public sealed class SettingsActivity : Activity
         _floating.AddView(Note("Android is keeping a Cloudive button on your screen. Change the shortcut: tick Volume keys or Accessibility gesture first, and then untick Accessibility button."));
         _open.AddView(_floating, this.Wide(top: 10));
         Label(_open, "When it opens");
-        _open.AddView(_opens = Choice(["Ready to type", "Listening"]), this.Wide());
+        _open.AddView(_opens = Choice(["Ready to type", "Listening", "Circle to search", "Live: a spoken conversation"]), this.Wide());
+        _open.AddView(Note("Circle to search and Live are also buttons in the panel. For Circle to search from anywhere, you can add its tile to Quick Settings too."), this.Wide(top: 6));
         _open.AddView(this.Push("Try it now", () => CloudiveService.Current?.Summon(), primary: true), this.Wide(top: 14));
         _open.AddView(this.Push("Change the shortcut", OpenAccessibility), this.Wide(top: 8));
 
@@ -182,7 +183,7 @@ public sealed class SettingsActivity : Activity
         _resume.SetSelection(before?.Resume ?? Math.Max(0, Array.IndexOf(ResumeSeconds, _settings.ResumeAfterSeconds)));
         _askBefore.Text = before?.AskBefore ?? _settings.AskBefore;
         _instructions.Text = before?.Instructions ?? _settings.CustomInstructions;
-        _opens.SetSelection(before?.Opens ?? (_settings.OpensListening ? 1 : 0));
+        _opens.SetSelection(before?.Opens ?? (int)_settings.Opens);
         foreach (var field in new[] { _key, _model, _address, _askBefore, _instructions }) field.TextChanged += (_, _) => NoticeChanges();
         foreach (var choice in new[] { _coordinates, _speed, _resume, _opens }) choice.ItemSelected += (_, _) => NoticeChanges();
         _filled = true;
@@ -269,7 +270,7 @@ public sealed class SettingsActivity : Activity
             || _settings.Providers.Any(p => (p == _shown && !ThroughPc(p) ? _key.Text?.Trim() : _keys.GetValueOrDefault(p.Id)) is { } key && key != SavedKey(p))
             || (int)_settings.Speed != _speed.SelectedItemPosition || _settings.ResumeAfterSeconds != ResumeSeconds[_resume.SelectedItemPosition]
             || _settings.AskBefore != (_askBefore.Text?.Trim() ?? "") || _settings.CustomInstructions != (_instructions.Text?.Trim() ?? "")
-            || _settings.OpensListening != (_opens.SelectedItemPosition == 1);
+            || (int)_settings.Opens != _opens.SelectedItemPosition;
     }
 
     /// <summary>The Save button is only there while there's something to save.</summary>
@@ -520,7 +521,7 @@ public sealed class SettingsActivity : Activity
         _settings.ResumeAfterSeconds = ResumeSeconds[_resume.SelectedItemPosition];
         _settings.AskBefore = _askBefore.Text?.Trim() ?? "";
         _settings.CustomInstructions = _instructions.Text?.Trim() ?? "";
-        _settings.OpensListening = _opens.SelectedItemPosition == 1;
+        _settings.Opens = (OpensAs)_opens.SelectedItemPosition;
         _settings.Save();
         CloudiveService.Current?.OnSettingsSaved();
         NoticeChanges();

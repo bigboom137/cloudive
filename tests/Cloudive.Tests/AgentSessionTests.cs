@@ -29,6 +29,20 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task A_picture_takes_the_place_of_the_screen_for_that_message_only()
+    {
+        var picture = new Shot([1, 2, 3], "image/jpeg", 30, 20);
+        var model = new FakeConversation(Says("A teapot."), Says("Done."));
+        var session = Session(model);
+        await session.SubmitAsync("What's this?", picture).WaitAsync(TimeSpan.FromSeconds(5));
+        await session.SubmitAsync("Now open the clock").WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Same(picture, model.UserPictures[0]);
+        Assert.NotNull(model.UserPictures[1]);
+        Assert.NotSame(picture, model.UserPictures[1]);
+    }
+
+    [Fact]
     public async Task A_failed_action_skips_the_rest_but_answers_every_call()
     {
         _desktop.OnPerform = (_, _) => throw new ArgumentException("nope");

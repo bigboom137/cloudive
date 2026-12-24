@@ -33,6 +33,10 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private IslandLink _island = null!;
     private Summoner? _summoner;
     private Watcher? _watcher;
+    private Speaker _speaker = null!;
+    private Android.Graphics.Bitmap? _picture;
+    private ScreenMap? _map;
+    private bool _live, _wantsLive, _asked, _freezing;
     private string _lastAnswer = "";
     private bool _rebuild;
     /// <summary>When a finger last came down on the island, and when one last got in the way of the agent's own touch.</summary>
@@ -60,13 +64,28 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         };
 
         _voice = new PhoneListener(this);
+        _speaker = new Speaker(this);
+        _speaker.Changed += () => _overlay.SetReading(_speaker.Talking && !_live);
+        _speaker.Word += () =>
+        {
+            if (!_live) return;
+            _overlay.SetLevel(0.75);
+            _main.PostDelayed(() => { if (_speaker.Talking) _overlay.SetLevel(0.2); }, 130);
+        };
+        _speaker.Failed += message => Android.Widget.Toast.MakeText(this, message, Android.Widget.ToastLength.Long)!.Show();
         _voice.Heard += text => { _overlay.Echo(text, finished: true); Submit(text); };
         _voice.Hearing += text => _overlay.Echo(text, finished: false);
-        _voice.StopHeard += () => { _overlay.Sky.ClearCaption(); _session.Stop(); };
+        _voice.StopHeard += () =>
+        {
+            _overlay.Sky.ClearCaption();
+            // With nothing to stop, it's the conversation that's over.
+            if (_live && !_session.Running) SetLive(false);
+            else _session.Stop();
+        };
         _voice.Ready += () => _overlay.SetVoice(true, ready: true);
         _voice.SpeakingChanged += on => _overlay.SetHearing(on);
         _voice.Level += level => _overlay.SetLevel(level);
-        _voice.Failed += message => { _overlay.SetVoice(false, false); _overlay.Sky.Warn(message); };
+        _voice.Failed += message => { SetVoice(false); _overlay.Sky.Warn(message); };
 
         _style = StyleOf(Resources!.Configuration!);
         ApplySettings();
@@ -81,7 +100,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _island.StopClicked += () => _overlay.StopOrHush();
         _island.ResumeClicked += () => _session.Resume();
         _island.AskClicked += () => { if (!_overlay.Open && !Locked) Summon(); };
-        _island.ListenClicked += () => { if (!_overlay.Open && !Locked) SetVoice(true, aside: _island.HasRoom); };
+        _island.ListenClicked += () => { if (!_overlay.Open && !_live && !Locked) SetVoice(true, aside: _island.HasRoom); };
         _island.Open();
     }
 
@@ -116,6 +135,193 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.ComposingChanged += on => _session?.SetComposing(on);
         _overlay.VoiceChanged += on => SetVoice(on);
         _overlay.TouchedOutside += TouchedOutside;
+        _overlay.QuickClicked += Do;
+        _overlay.Asked += AskAboutCircle;
+        _overlay.SearchClicked += look => Open(new Intent(Intent.ActionView, Android.Net.Uri.Parse("https://www.google.com/search?q=" + Uri.EscapeDataString(look))));
+        _overlay.PictureDropped += () => SetPicture(null);
+        _overlay.OrbClicked += () => { if (_speaker.Talking) ListenLive(); };
+        _overlay.ReadAloudChanged += on => { if (on) _speaker.Say(AnswerText.Plain(_lastAnswer)); else _speaker.Hush(); };
+        _overlay.Left += () => { if (!_live) _speaker.Hush(); };
+        _overlay.SetPicture(_picture);
+    }
+
+    // ----- what can be done with a tap
+
+    private const string JustLook = "Answer from what you can see, without doing anything on the phone.";
+
+    private void Do(Quick quick)
+    {
+        switch (quick)
+        {
+            case Quick.Circle: StartCircle(); break;
+            case Quick.Live: SetLive(true); break;
+            case Quick.Picture or Quick.Camera:
+                _overlay.Close();
+                Open(new Intent(quick == Quick.Camera ? HandoffActivity.Take : HandoffActivity.Pick).SetClass(this, typeof(HandoffActivity)));
+                break;
+            case Quick.Explain: Submit($"Explain what's on my screen. {JustLook}"); break;
+            case Quick.Summarize: Submit($"Summarize what's on my screen. {JustLook}"); break;
+            case Quick.Translate: Submit($"Translate what's on my screen into {MyLanguage}. {JustLook}"); break;
+            case Quick.WhatIsIt: AskAboutCircle("What is this?"); break;
+            case Quick.TranslateIt: AskAboutCircle($"Translate this into {MyLanguage}."); break;
+            case Quick.CopyIt: CopyCircled(); break;
+            case Quick.LensIt: SendToLens(); break;
+        }
+    }
+
+    private static string MyLanguage => Java.Util.Locale.Default!.GetDisplayLanguage(Java.Util.Locale.English!) ?? "English";
+
+    private void Open(Intent intent)
+    {
+        try { StartActivity(intent.AddFlags(ActivityFlags.NewTask)); }
+        catch (ActivityNotFoundException) { _overlay.Sky.Warn("This phone has nothing that can open that."); }
+    }
+
+    /// <param name="fromShade">Whether Quick Settings are still over what it's about.</param>
+    private async void StartCircle(bool fromShade = false)
+    {
+        if (_freezing || Locked) return;
+        // Its next look at the screen would be at this instead.
+        if (_session.Running)
+        {
+            _overlay.Write();
+            return;
+        }
+        _freezing = true;
+        try
+        {
+            _overlay.Close();
+            if (fromShade)
+            {
+                if (OperatingSystem.IsAndroidVersionAtLeast(31)) PerformGlobalAction(GlobalAction.DismissNotificationShade);
+                await Task.Delay(600);
+            }
+            (var screen, _map) = await _desktop.FreezeAsync(CancellationToken.None);
+            if (Current == this) _overlay.BeginCircle(screen, _map);
+            else screen.Dispose();
+        }
+        catch (InvalidOperationException e) { _overlay.Sky.Warn(e.Message); }
+        finally { _freezing = false; }
+    }
+
+    private async void AskAboutCircle(string question)
+    {
+        if (!_settings.Ready)
+        {
+            _overlay.ShowSetup();
+            return;
+        }
+        if (_overlay.Circle is not { Screen: { } screen, Part: { } part }) return;
+        // It may be closed while this is still being made.
+        using var copy = screen.Copy(screen.GetConfig()!, false)!;
+        var most = LargestPicture;
+        var shot = await Task.Run(() => Pictures.Marked(copy, part, most));
+        if (Current != this || !_overlay.Circling) return;
+        Send($"""
+            {question}
+
+            (This is about the part of my screen that I circled. On the left of the picture is the whole screen with that part outlined in red, and on the right is that part close up. Answer from the picture and what you know, briefly, and don't do anything on the phone unless I asked for that. The picture isn't laid out like the screen, so take a screenshot first if you do. If it's something I could look up on the web, end with a line that says Search: and what to search for.)
+            """, shot);
+    }
+
+    private void CopyCircled()
+    {
+        if (_overlay.Circle.Part is not { } part) return;
+        var text = _map?.TextIn(part) ?? "";
+        if (text.Length == 0)
+        {
+            // It's in a picture, so somebody has to read it.
+            AskAboutCircle("Write out the text in this, exactly as it is and nothing else.");
+            return;
+        }
+        ((ClipboardManager)GetSystemService(ClipboardService)!).PrimaryClip = ClipData.NewPlainText("Cloudive", text);
+        _overlay.Note($"Copied: {text}");
+    }
+
+    private void SendToLens()
+    {
+        if (_overlay.Circle is not { Screen: { } screen, Part: { } part }) return;
+        using var cut = Pictures.Cut(screen, part);
+        var place = Shelf.Put(this, cut);
+        Intent Share() => new Intent(Intent.ActionSend).SetType("image/jpeg").PutExtra(Intent.ExtraStream, place).AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.NewTask);
+        var lens = Share();
+        lens.ClipData = ClipData.NewRawUri("", place);
+        lens.SetClassName("com.google.android.googlequicksearchbox", "com.google.android.apps.search.lens.LensShareEntryPointActivity");
+        _overlay.Close();
+        try { StartActivity(lens); }
+        // Without the Google app, another may still know what to do with it.
+        catch (Exception e) when (e is ActivityNotFoundException or Java.Lang.SecurityException)
+        {
+            var any = Share();
+            any.ClipData = ClipData.NewRawUri("", place);
+            Open(Intent.CreateChooser(any, "Search with")!.AddFlags(ActivityFlags.GrantReadUriPermission));
+        }
+    }
+
+    /// <summary>The longest side a picture may have for the AI that's chosen.</summary>
+    internal int LargestPicture => _settings.Provider.MaxImageEdge;
+
+    /// <summary>Puts a picture or some words in the panel, for the person to send.</summary>
+    internal void Attach(Android.Graphics.Bitmap? picture, string text)
+    {
+        if (picture is not null) SetPicture(picture);
+        if (!_settings.Ready) _overlay.ShowSetup();
+        else _overlay.Write(text);
+    }
+
+    private void SetPicture(Android.Graphics.Bitmap? picture)
+    {
+        _picture = picture;
+        _overlay.SetPicture(picture);
+    }
+
+    // ----- a spoken conversation
+
+    private void SetLive(bool on)
+    {
+        if (_live == on) return;
+        if (!on)
+        {
+            _live = false;
+            _speaker.Hush();
+            _voice.Stop();
+            _overlay.SetLive(false);
+            _overlay.SetVoice(false, false);
+            return;
+        }
+        if (!_settings.Ready) _overlay.ShowSetup();
+        else if (!PhoneListener.Allowed(this))
+        {
+            _wantsLive = true;
+            _overlay.Close();
+            OpenSettings(askForMicrophone: true);
+        }
+        else
+        {
+            _voice.Stop();
+            _live = true;
+            _overlay.SetLive(true);
+            ListenLive();
+        }
+    }
+
+    private void ListenLive()
+    {
+        if (!_live) return;
+        _speaker.Hush();
+        _overlay.SetLevel(0);
+        _overlay.BackToLive();
+        _overlay.SetVoice(true, ready: false);
+        _voice.Start();
+    }
+
+    private void SayLive(string text)
+    {
+        // Otherwise it would hear itself.
+        _voice.Stop();
+        _overlay.BackToLive();
+        _overlay.LiveSays("Tap the light to interrupt", text, theirs: false);
+        _speaker.Say(text, ListenLive);
     }
 
     private void Submit(string text)
@@ -125,17 +331,32 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
             _overlay.ShowSetup();
             return;
         }
-        _overlay.Close();
-        _island.Connect();
-        _ = _session.SubmitAsync(text);
+        if (!_live) _overlay.Close();
+        if (_picture is { } picture)
+        {
+            var shot = Pictures.Encode(picture);
+            SetPicture(null);
+            Send($"{text}\n\n(The picture is one I'm sending you, not my screen. If this needs something done on the phone, take a screenshot first.)", shot);
+            return;
+        }
+        _asked = false;
+        Send(_live ? $"{text}\n\n(We're talking out loud. Say your answer the way you'd say it to someone, in one to three short sentences without any formatting.)" : text);
     }
 
-    private void Remember(string answer) => _overlay.Remember(_lastAnswer = answer);
+    private void Send(string text, Shot? picture = null)
+    {
+        _asked = picture is not null;
+        _island.Connect();
+        _ = _session.SubmitAsync(text, picture);
+    }
+
+    private void Remember(string answer, string? look = null) => _overlay.Remember(_lastAnswer = answer, look);
 
     private void NewTask()
     {
         _session.Reset();
         Remember("");
+        SetPicture(null);
         _overlay.Sky.ClearCaption();
     }
 
@@ -144,6 +365,11 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         if (!on)
         {
+            if (_live)
+            {
+                SetLive(false);
+                return;
+            }
             _voice.Stop();
             _overlay.SetVoice(false, false);
         }
@@ -164,15 +390,25 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         .AddFlags(ActivityFlags.NewTask).PutExtra(SettingsActivity.AskForMicrophone, askForMicrophone));
 
     /// <summary>Called by the settings screen once the microphone may be used.</summary>
-    internal void StartListening() => SetVoice(true);
+    internal void StartListening()
+    {
+        if (_wantsLive) SetLive(true);
+        else SetVoice(true);
+        _wantsLive = false;
+    }
 
     private bool Locked => GetSystemService(KeyguardService) is KeyguardManager { IsKeyguardLocked: true };
 
     /// <summary>What the accessibility shortcut and holding the power button do: opens the panel, or closes it.</summary>
-    internal void Summon()
+    /// <param name="circle">Whether it's for Circle to search, rather than what the person has it open with.</param>
+    internal void Summon(bool circle = false)
     {
         _island.Connect();
-        if (_overlay.Summon(_settings.Ready) && _settings.OpensListening && !_session.Running) SetVoice(true);
+        var opens = circle ? OpensAs.Circle : _settings.Opens;
+        if (!_overlay.Summon(_settings.Ready, write: opens is OpensAs.Typing or OpensAs.Listening) || _session.Running) return;
+        if (opens == OpensAs.Listening) SetVoice(true);
+        else if (opens == OpensAs.Circle) StartCircle(fromShade: circle);
+        else if (opens == OpensAs.Live) SetLive(true);
     }
 
     /// <summary>Called when settings have been saved.</summary>
@@ -203,7 +439,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         base.OnConfigurationChanged(newConfig!);
         if (Current is null) return;
-        _overlay.PlacePill();
+        _overlay.OnTurned();
         // Every color changes from day to night, and every size with the size of text. During a task that can wait.
         if (StyleOf(newConfig!) is var style && style == _style) return;
         (_style, _rebuild) = (style, true);
@@ -240,6 +476,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         Current = null;
         _session.Reset();
         _voice.Stop();
+        _speaker.Dispose();
+        _live = false;
         _overlay.Remove();
         _island.Dispose();
         if (_watcher is not null) UnregisterReceiver(_watcher);
@@ -255,15 +493,22 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     void IAgentUi.Say(string text) => _main.Post(() => { Remember(text); _overlay.Sky.Say(text); });
     void IAgentUi.Answer(string text) => _main.Post(() =>
     {
-        Remember(text);
+        string? look = null;
+        if (_asked) (text, look) = AnswerText.SplitSearch(text);
+        Remember(text, look);
         // The person can get another message in just before this.
         if (_session.Running) _overlay.Sky.Say(text);
+        else if (_live && !Locked) SayLive(AnswerText.Plain(text));
         else _overlay.ShowAnswer();
     });
     void IAgentUi.Fail(string message)
     {
         Android.Util.Log.Warn("Cloudive", message);
-        _main.Post(() => _overlay.Fail(message));
+        _main.Post(() =>
+        {
+            _overlay.Fail(message);
+            if (_live) SayLive(message);
+        });
     }
     void IAgentUi.Point(Px screenPosition, string label) => _main.Post(() => _overlay.Sky.Pin(screenPosition, label));
     void IAgentUi.ClearPointer() => _main.Post(() => _overlay.Sky.ClearMark());
@@ -278,6 +523,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>The overlay is replaced when the colors change, but the desktop needs one that stays.</summary>
     private sealed class Curtain(CloudiveService service) : ICurtain
     {
+        public bool Stays => service._overlay.Stays;
         public Task LiftAsync() => service._overlay.LiftAsync();
         public void Drop() => service._overlay.Drop();
         public Task<IWay> MakeWayAsync(System.Drawing.Rectangle area) => service._overlay.MakeWayAsync(area);

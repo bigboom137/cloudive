@@ -47,7 +47,7 @@ internal static class Look
         button.SetMinimumHeight(context.Dp(44));
         button.SetPadding(context.Dp(18), 0, context.Dp(18), 0);
         button.Click += (_, _) => clicked();
-        return button;
+        return button.Yields();
     }
 
     /// <summary>A round button with a picture on it. The description is what screen readers say.</summary>
@@ -61,7 +61,7 @@ internal static class Look
         button.SetScaleType(ImageView.ScaleType.FitCenter);
         button.LayoutParameters = new LinearLayout.LayoutParams(context.Dp(42), context.Dp(42)) { Gravity = GravityFlags.CenterVertical };
         button.Click += (_, _) => clicked();
-        return button;
+        return button.Yields(0.86f);
     }
 
     public static void Show(this View view, bool on) => view.Visibility = on ? ViewStates.Visible : ViewStates.Gone;

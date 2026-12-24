@@ -91,6 +91,10 @@ internal static partial class AnswerText
         return plain.ToString();
     }
 
+    /// <summary>Takes off the last line if it says what to look up, which is asked for along with questions about a picture.</summary>
+    public static (string Text, string? Search) SplitSearch(string text) =>
+        Search().Match(text) is { Success: true } found && found.Index > 0 ? (text[..found.Index].TrimEnd(), found.Groups[1].Value.Trim()) : (text, null);
+
     private static List<AnswerWords> Inline(string text, bool bold = false, bool italic = false)
     {
         var words = new List<AnswerWords>();
@@ -114,6 +118,8 @@ internal static partial class AnswerText
         return words;
     }
 
+    [GeneratedRegex(@"\n\s*[*_]*Search:[*_]*\s*[""“]?([^\n]{2,120}?)[""”*_]*\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex Search();
     [GeneratedRegex(@"^\s{0,3}#{1,6}\s+(.+?)\s*#*$")]
     private static partial Regex Heading();
     [GeneratedRegex(@"^(\s*)([-*+•]|\d{1,3}[.)])\s+(.+)$")]

@@ -11,6 +11,8 @@ using Javax.Crypto.Spec;
 
 namespace Cloudive;
 
+public enum OpensAs { Typing, Listening, Circle, Live }
+
 public sealed class PhoneSettings
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
@@ -31,8 +33,10 @@ public sealed class PhoneSettings
     public int ResumeAfterSeconds { get; set; }
     /// <summary>How far down the screen the pill is while the agent works, from 0 to 1. 0 is below the status bar.</summary>
     public double PillHeight { get; set; }
-    /// <summary>Whether the shortcut opens the panel listening, rather than ready to type in.</summary>
-    public bool OpensListening { get; set; }
+    /// <summary>What the shortcut and holding the power button open.</summary>
+    public OpensAs Opens { get; set; }
+    /// <summary>What <see cref="Opens"/> was before 0.8.0. Only read.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool OpensListening { get; set; }
 
     [JsonIgnore] public ProviderSettings Provider => Providers.FirstOrDefault(p => p.Id == ActiveProvider) ?? Providers[0];
 
@@ -50,6 +54,7 @@ public sealed class PhoneSettings
             File.Copy(FilePath, FilePath + ".bad", overwrite: true);
             settings = new PhoneSettings();
         }
+        if (settings.OpensListening) (settings.Opens, settings.OpensListening) = (OpensAs.Listening, false);
         var presets = ProviderSettings.Presets();
         // Providers added in newer versions go where a new install would have them.
         for (var i = 0; i < presets.Count; i++)

@@ -7,10 +7,14 @@ using Android.Views.InputMethods;
 using Android.Widget;
 using Android.Window;
 using Cloudive.Agent;
+using Cloudive.Native;
 
 namespace Cloudive.UI;
 
-internal enum SheetShows { Nothing, Compose, Listen, Question, Setup, Answer }
+internal enum SheetShows { Nothing, Compose, Listen, Question, Setup, Answer, Circle, Live }
+
+/// <summary>What can be asked with a tap.</summary>
+internal enum Quick { Circle, Live, Picture, Camera, Explain, Summarize, Translate, WhatIsIt, TranslateIt, CopyIt, LensIt }
 
 /// <summary>
 /// The panel that comes up from the bottom of the screen: to type or talk to Cloudive, and for it to ask something or give its answer. It
@@ -27,8 +31,19 @@ internal sealed class SheetView : FrameLayout
     private readonly Wave _wave;
     private readonly ImageButton _mic, _send, _stop, _keyboard, _close;
     private readonly HorizontalScrollView _chipScroll;
-    private readonly LinearLayout _chips, _buttons;
-    private readonly Button _newTask, _showMe;
+    private readonly LinearLayout _chips, _buttons, _partChips, _live;
+    private readonly HorizontalScrollView _partScroll;
+    private readonly Button _newTask, _showMe, _search;
+    private readonly Shimmer _shimmer;
+    private readonly Orb _orb;
+    private readonly TextView _liveState, _liveWords;
+    private readonly CappedScroll _liveScroll;
+    private readonly FrameLayout _attached;
+    private readonly ImageView _picture;
+    private readonly Surge _surge;
+    private Button? _listen;
+    private string? _look;
+    private bool _reading, _circling, _waiting;
     private int _under;
     private bool _busy, _showsWhere, _leaving;
     private string _text = "";
@@ -36,10 +51,14 @@ internal sealed class SheetView : FrameLayout
 
     public event Action<string>? Submitted;
     public event Action? Dismissed, StopClicked, SettingsClicked, NewTaskClicked, ReplyClicked;
-    public event Action<bool>? ShowMeChanged, VoiceChanged, Answered;
+    public event Action<bool>? ShowMeChanged, VoiceChanged, Answered, ReadAloudChanged;
+    public event Action<Quick>? QuickClicked;
+    public event Action<string>? SearchClicked;
+    public event Action? PictureDropped, OrbClicked;
 
     public SheetShows Shows { get; private set; }
     public EditText Input => _input;
+    public CircleView Circle { get; }
 
     public SheetView(Context context) : base(context)
     {
@@ -47,10 +66,25 @@ internal sealed class SheetView : FrameLayout
         // Darker towards the bottom, where the panel is.
         _shade.Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, [Color.Argb(40, 6, 18, 32), Color.Argb(150, 6, 18, 32)]);
         _shade.Click += (_, _) => { if (Shows != SheetShows.Question) Dismissed?.Invoke(); };
-        AddView(_shade, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        var fill = new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+        AddView(_shade, fill);
+        AddView(Circle = new CircleView(context) { Visibility = ViewStates.Gone }, new LayoutParams(fill));
+        AddView(_surge = new Surge(context), new LayoutParams(fill));
 
-        var column = new LinearLayout(context) { Orientation = Orientation.Vertical, Clickable = true };
-        column.SetPadding(context.Dp(14), context.Dp(12), context.Dp(14), context.Dp(14));
+        var column = new LinearLayout(context) { Orientation = Orientation.Vertical, Clickable = true, Focusable = false };
+        column.SetPadding(context.Dp(14), context.Dp(8), context.Dp(14), context.Dp(14));
+        // Says that it can be pulled down.
+        column.AddView(new View(context) { Background = context.Rounded(Resource.Color.line, 2) }, new LinearLayout.LayoutParams(context.Dp(34), context.Dp(4)) { Gravity = GravityFlags.CenterHorizontal, BottomMargin = context.Dp(8) });
+
+        _attached = new FrameLayout(context);
+        _picture = new ImageView(context) { ContentDescription = "The picture that goes with your message", ClipToOutline = true, Background = context.Rounded(Resource.Color.haze, 16), OutlineProvider = ViewOutlineProvider.Background };
+        _picture.SetScaleType(ImageView.ScaleType.CenterCrop);
+        _attached.AddView(_picture, new LayoutParams(context.Dp(84), context.Dp(84)));
+        var drop = context.Round(Resource.Drawable.ic_close, "Take the picture away", () => PictureDropped?.Invoke());
+        drop.SetPadding(context.Dp(5), context.Dp(5), context.Dp(5), context.Dp(5));
+        drop.Elevation = context.Dp(2);
+        _attached.AddView(drop, new LayoutParams(context.Dp(30), context.Dp(30)) { LeftMargin = context.Dp(66) });
+        column.AddView(_attached, context.Wide(bottom: 6));
 
         _body = context.Words("", 16);
         _bodyScroll = new CappedScroll(context) { Focusable = false };
@@ -95,10 +129,33 @@ internal sealed class SheetView : FrameLayout
         row.AddView(_send = context.Round(Resource.Drawable.ic_send, "Send", Submit, Resource.Color.on_sky, Resource.Color.sky));
         row.AddView(_close = context.Round(Resource.Drawable.ic_close, "Close", () => Dismissed?.Invoke()));
         column.AddView(row, context.Wide());
+        column.AddView(_shimmer = new Shimmer(context) { ContentDescription = "Looking" }, context.Wide(top: 12, bottom: 4));
         column.AddView(_bodyScroll, context.Wide(top: 8));
 
+        _live = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        _live.SetGravity(GravityFlags.CenterHorizontal);
+        _live.AddView(_orb = new Orb(context) { ContentDescription = "Tap to interrupt" }, new LinearLayout.LayoutParams(context.Dp(210), context.Dp(210)));
+        _orb.Click += (_, _) => OrbClicked?.Invoke();
+        _orb.Yields(0.92f);
+        _live.AddView(_liveState = context.Words("", 14, Resource.Color.text_quiet, bold: true));
+        _liveState.Gravity = GravityFlags.CenterHorizontal;
+        _liveWords = context.Words("", 18);
+        _liveWords.Gravity = GravityFlags.CenterHorizontal;
+        _liveScroll = new CappedScroll(context) { Focusable = false, Share = 0.26 };
+        _liveScroll.AddView(_liveWords, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        _live.AddView(_liveScroll, context.Wide(top: 8));
+        column.AddView(_live, context.Wide());
+
         _chips = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+        Chip("Circle to search", Quick.Circle, Resource.Drawable.ic_circle);
+        Chip("Live", Quick.Live, Resource.Drawable.ic_live);
+        Chip("Photo", Quick.Picture, Resource.Drawable.ic_picture);
+        Chip("Camera", Quick.Camera, Resource.Drawable.ic_camera);
+        // Not first, or the others would be somewhere else each time.
         _newTask = Chip("New task", () => NewTaskClicked?.Invoke());
+        Chip("Explain this screen", Quick.Explain, Resource.Drawable.ic_spark);
+        Chip("Summarize it", Quick.Summarize, Resource.Drawable.ic_spark);
+        Chip("Translate it", Quick.Translate, Resource.Drawable.ic_translate);
         _showMe = Chip("Show me where to tap", () =>
         {
             ShowMeChanged?.Invoke(_showsWhere = !_showsWhere);
@@ -109,20 +166,71 @@ internal sealed class SheetView : FrameLayout
         _chipScroll.AddView(_chips);
         column.AddView(_chipScroll, context.Wide(top: 10));
 
+        _partChips = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+        Chip("What is this?", Quick.WhatIsIt, Resource.Drawable.ic_spark, _partChips);
+        Chip("Google Lens", Quick.LensIt, Resource.Drawable.ic_search, _partChips);
+        Chip("Translate", Quick.TranslateIt, Resource.Drawable.ic_translate, _partChips);
+        Chip("Copy text", Quick.CopyIt, Resource.Drawable.ic_copy, _partChips);
+        _partScroll = new HorizontalScrollView(context) { HorizontalScrollBarEnabled = false };
+        _partScroll.AddView(_partChips);
+        column.AddView(_partScroll, context.Wide(top: 10));
+
+        column.AddView(_search = context.Push("", () => { if (_look is { } look) SearchClicked?.Invoke(look); }), context.Wide(top: 12));
+        _search.Ellipsize = TextUtils.TruncateAt.End;
+        _search.SetSingleLine(true);
+        Picture(_search, Resource.Drawable.ic_search);
+
         _buttons = new LinearLayout(context) { Orientation = Orientation.Horizontal };
         column.AddView(_buttons, context.Wide(top: 14));
 
         _panel = new Morph(context, column, 28, fromBottom: true, full: true);
         AddView(_panel, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.CenterHorizontal));
+        _panel.Pulled = down =>
+        {
+            // A question isn't to be got rid of by accident, so it only gives a little.
+            _panel.Put(Moves.Y, Shows == SheetShows.Question ? 12 * MathF.Log(1 + Math.Max(0, down) / 12) : down > 0 ? down : -14 * MathF.Log(1 - down / 14));
+            _shade.Alpha = Math.Clamp(1 - down / Math.Max(1, _panel.Height), 0.15f, 1);
+        };
+        _panel.LetGo = speed =>
+        {
+            if (Shows != SheetShows.Question && (_panel.TranslationY > _panel.Height * 0.33f && speed > -300 || speed > 1400))
+            {
+                _thrown = speed;
+                Dismissed?.Invoke();
+                _thrown = 0;
+                if (_leaving) return;
+            }
+            _panel.Go(Moves.Y, 0, 420, 0.72f, speed: speed);
+            _shade.Go(Moves.Alpha, 1);
+        };
+        _panel.LayoutChange += (_, _) => Circle.SetPanelTop(_panel.Top + _panel.Room);
         PaintChips();
     }
 
-    private Button Chip(string text, Action clicked)
+    private float _thrown;
+
+    private Button Chip(string text, Quick quick, int icon, LinearLayout? among = null)
+    {
+        var chip = Chip(text, () => QuickClicked?.Invoke(quick), among);
+        Picture(chip, icon);
+        return chip;
+    }
+
+    private void Picture(Button button, int icon)
+    {
+        var picture = Context!.GetDrawable(icon)!.Mutate();
+        picture.SetTint(Context!.Paint(Resource.Color.sky));
+        picture.SetBounds(0, 0, Context!.Dp(19), Context!.Dp(19));
+        button.SetCompoundDrawablesRelative(picture, null, null, null);
+        button.CompoundDrawablePadding = Context!.Dp(7);
+    }
+
+    private Button Chip(string text, Action clicked, LinearLayout? among = null)
     {
         var chip = Context!.Push(text, clicked);
         chip.SetTextSize(Android.Util.ComplexUnitType.Sp, 14);
         chip.SetPadding(Context!.Dp(15), 0, Context!.Dp(15), 0);
-        _chips.AddView(chip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Context!.Dp(44)) { RightMargin = Context!.Dp(8) });
+        (among ?? _chips).AddView(chip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Context!.Dp(44)) { RightMargin = Context!.Dp(8) });
         return chip;
     }
 
@@ -142,27 +250,40 @@ internal sealed class SheetView : FrameLayout
     // ----- what's in it
 
     /// <param name="text">The last answer, the question, or what's needed to get started.</param>
-    public void Show(SheetShows shows, string text, bool busy)
+    /// <param name="look">What there is to look up on the web, if anything.</param>
+    public void Show(SheetShows shows, string text, bool busy, string? look = null)
     {
         var from = Shows;
-        (Shows, _busy) = (shows, busy);
+        var (waited, circled) = (_waiting, _circling);
+        (Shows, _busy, _look) = (shows, busy, look);
+        _circling = Circle.Visibility == ViewStates.Visible;
+        // About what was circled, the panel stays to show that it's looking.
+        _waiting = busy && shows == SheetShows.Circle;
+        _shade.Show(!_circling);
         if (shows == SheetShows.Nothing) return;
         var (composing, listening, asking, setup, answering) = (shows == SheetShows.Compose, shows == SheetShows.Listen, shows == SheetShows.Question, shows == SheetShows.Setup, shows == SheetShows.Answer);
         _shade.ImportantForAccessibility = asking ? ImportantForAccessibility.No : ImportantForAccessibility.Yes;
         // Screen readers say this when it appears.
         _panel.AccessibilityPaneTitle = asking ? "Cloudive asks if this is OK" : listening ? "Cloudive is listening" : answering ? "Cloudive's answer" : "Cloudive";
-        _heading.Show(asking || setup || answering);
-        _heading.Text = asking ? "Is this OK?" : answering ? "Answer" : "Welcome to Cloudive";
+        var (circling, living) = (shows == SheetShows.Circle, shows == SheetShows.Live);
+        var picked = circling && Circle.Part is not null;
+        _heading.Show(asking || setup || answering || _waiting || circling && !picked);
+        _heading.Text = asking ? "Is this OK?" : answering ? "Answer" : _waiting ? "Taking a look…" : circling ? "Circle or tap anything" : "Welcome to Cloudive";
+        ((View)_icon.Parent!).Show(!living);
+        _live.Show(living);
+        _shimmer.Show(_waiting);
+        _attached.Show(composing && _picture.Drawable is not null);
         _heard.Show(listening);
         if (listening && from != shows) SetHeard("");
-        _input.Show(composing);
+        _input.Show(composing || picked && !_waiting);
+        _input.Hint = picked ? "Ask about this" : _picture.Drawable is not null ? "Ask about this picture" : "What should I do?";
         _wave.Show(listening);
         _keyboard.Show(listening);
-        _close.Show(listening || answering);
+        _close.Show(listening || answering || circling);
         _body.SetTextColor(Context!.Paint(composing ? Resource.Color.text_quiet : Resource.Color.text));
-        _bodyScroll.Show(text.Length > 0 && !listening);
+        _bodyScroll.Show(text.Length > 0 && !listening && !living && !_waiting);
         // An answer gets most of the screen. Otherwise there has to be space for the keyboard.
-        _bodyScroll.Share = answering ? 0.62 : 0.34;
+        _bodyScroll.Share = answering ? (_circling ? 0.42 : 0.62) : 0.34;
         if (_text != text || from != shows)
         {
             _text = text;
@@ -171,13 +292,25 @@ internal sealed class SheetView : FrameLayout
             else _body.Text = text;
             // Not if it's only being shown again, because it may be being read.
             _bodyScroll.ScrollTo(0, 0);
+            if (answering) _body.Reveal();
         }
         _chipScroll.Show(composing && !busy);
+        _partScroll.Show(picked && !_waiting);
+        _search.Show(answering && look is not null);
+        _search.Text = $"Search for {look}";
         _newTask.Show(text.Length > 0);
+        _panel.SetLight(listening || living || _waiting);
         _panel.SetEdge(asking ? Resource.Color.sun_deep : listening ? Resource.Color.sky_bright : Resource.Color.line, asking || listening ? 2 : 1);
-        _icon.Show(asking ? Weather.Sunny : Weather.Calm);
+        _icon.Show(asking ? Weather.Sunny : _waiting ? Weather.Windy : Weather.Calm);
 
+        // Building them again would cut short a press.
+        if (from == shows && waited == _waiting && circled == _circling && _buttons.ChildCount > 0)
+        {
+            ShowButtons();
+            return;
+        }
         _buttons.RemoveAllViews();
+        _listen = null;
         if (asking)
         {
             Choice("No", () => Answered?.Invoke(false));
@@ -196,12 +329,48 @@ internal sealed class SheetView : FrameLayout
                 ((Android.Content.ClipboardManager)Context!.GetSystemService(Android.Content.Context.ClipboardService)!).PrimaryClip = ClipData.NewPlainText("Cloudive", AnswerText.Plain(_text));
                 copy.Text = "Copied";
             });
+            _listen = Choice(_reading ? "Quiet" : "Listen", () => ReadAloudChanged?.Invoke(!_reading));
             Choice("Reply", () => ReplyClicked?.Invoke(), primary: true);
         }
-        _buttons.Show(asking || setup || answering);
+        else if (living)
+        {
+            Choice("Type instead", () => VoiceChanged?.Invoke(false));
+            Choice("End", () => Dismissed?.Invoke(), primary: true);
+        }
+        _buttons.Show(asking || setup || answering || living);
         ShowButtons();
-        if (from == shows) return;
-        foreach (var (part, i) in new View[] { _bodyScroll, _chipScroll, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(60 + 50 * i);
+        if (from == shows && waited == _waiting) return;
+        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _live, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
+    }
+
+    /// <summary>What goes along with the next message, or null for nothing.</summary>
+    public void SetPicture(Bitmap? picture)
+    {
+        _picture.SetImageBitmap(picture);
+        if (picture is null) _picture.SetImageDrawable(null);
+        else _attached.Arrive();
+    }
+
+    /// <summary>Whether the answer is being read out loud.</summary>
+    public void SetReading(bool on)
+    {
+        _reading = on;
+        if (_listen is not null) _listen.Text = on ? "Quiet" : "Listen";
+    }
+
+    /// <param name="state">Whose turn it is.</param>
+    /// <param name="words">What was said last.</param>
+    public void SetLive(string state, string words, bool theirs)
+    {
+        _liveState.Text = state;
+        _liveWords.SetTextColor(Context!.Paint(theirs ? Resource.Color.text_quiet : Resource.Color.text));
+        if (_liveWords.Text != words)
+        {
+            _liveWords.Text = words;
+            _liveScroll.ScrollTo(0, 0);
+            if (!theirs) _liveWords.Reveal();
+        }
+        _liveScroll.Show(words.Length > 0);
     }
 
     private Button Choice(string label, Action clicked, bool primary = false)
@@ -213,15 +382,15 @@ internal sealed class SheetView : FrameLayout
 
     private void ShowButtons()
     {
-        var composing = Shows == SheetShows.Compose;
+        var composing = _input.Visibility == ViewStates.Visible;
         var typed = _input.Text?.Trim().Length > 0;
-        _mic.Show(composing && !typed);
+        _mic.Show(Shows == SheetShows.Compose && !typed);
         _stop.Show(composing && _busy && !typed);
         var wasThere = _send.Visibility == ViewStates.Visible;
         _send.Show(composing && typed);
         if (!composing || !typed || wasThere) return;
-        (_send.ScaleX, _send.ScaleY) = (0.4f, 0.4f);
-        _send.Animate()!.ScaleX(1)!.ScaleY(1)!.SetDuration(Motion.In)!.SetInterpolator(Motion.Spring)!.Start();
+        _send.Put(Moves.Scale, 0.4f);
+        _send.Go(Moves.Scale, 1, 480, 0.55f);
     }
 
     private void Submit()
@@ -248,6 +417,7 @@ internal sealed class SheetView : FrameLayout
     {
         _wave.SetLevel(level);
         _icon.SetLevel(Shows == SheetShows.Listen ? level : 0);
+        _orb.SetLevel(level);
     }
 
     // ----- coming and going
@@ -257,20 +427,31 @@ internal sealed class SheetView : FrameLayout
         if (_leaving) RequestApplyInsets();
         _leaving = false;
         _panel.Forget();
-        _shade.Animate()!.Cancel();
-        _panel.Animate()!.Cancel();
-        _shade.Alpha = 0;
-        _shade.Animate()!.Alpha(1)!.SetDuration(260)!.Start();
-        (_panel.TranslationY, _panel.Alpha, _panel.ScaleX, _panel.ScaleY) = (Context!.Dp(150), 0, 0.94f, 0.94f);
-        _panel.Animate()!.TranslationY(0)!.Alpha(1)!.ScaleX(1)!.ScaleY(1)!.SetDuration(Motion.In)!.SetInterpolator(Motion.Spring)!.Start();
+        // The same buttons are in the same place each time.
+        _chipScroll.ScrollTo(0, 0);
+        _partScroll.ScrollTo(0, 0);
+        _shade.Put(Moves.Alpha, 0);
+        _shade.Go(Moves.Alpha, 1, 170, 1);
+        _panel.Put(Moves.Y, Context!.Dp(170));
+        _panel.Put(Moves.Alpha, 0);
+        _panel.Put(Moves.Scale, 0.92f);
+        _panel.Go(Moves.Y, 0, 300, 0.76f);
+        _panel.Go(Moves.Alpha, 1, 500, 1);
+        _panel.Go(Moves.Scale, 1, 300, 0.74f);
+        if (!_circling) _surge.Rise();
+        PerformHapticFeedback(FeedbackConstants.ContextClick);
     }
 
     public void Leave(Action done)
     {
         _leaving = true;
-        _shade.Animate()!.Alpha(0)!.SetDuration(Motion.Out)!.Start();
-        _panel.Animate()!.Cancel();
-        _panel.Animate()!.TranslationY(Context!.Dp(70))!.Alpha(0)!.ScaleX(0.96f)!.ScaleY(0.96f)!.SetDuration(Motion.Out)!.SetInterpolator(Motion.Leave)!.WithEndAction(new Java.Lang.Runnable(done))!.Start();
+        _surge.Fall();
+        Circle.Fade();
+        _shade.Go(Moves.Alpha, 0, 700, 1);
+        _panel.Go(Moves.Scale, 0.95f, 600, 1);
+        _panel.Go(Moves.Alpha, 0, _thrown > 0 ? 350 : 800, 1);
+        // Thrown, it carries on at that speed.
+        _panel.Go(Moves.Y, Math.Max(_panel.TranslationY, 0) + Context!.Dp(_thrown > 0 ? 260 : 90), 420, 1, speed: _thrown > 0 ? _thrown : null, done: done);
     }
 
     /// <summary>Keeps the panel above the on-screen keyboard and the navigation bar.</summary>
@@ -280,9 +461,9 @@ internal sealed class SheetView : FrameLayout
         if (insets is null || _leaving) return insets;
         var kept = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout() | WindowInsets.Type.Ime());
         var wide = Math.Max(0, (Resources!.DisplayMetrics!.WidthPixels - kept.Left - kept.Right - Context!.Dp(520)) / 2);
-        SetPadding(0, kept.Top, 0, 0);
         var place = (LayoutParams)_panel.LayoutParameters!;
-        (place.LeftMargin, place.RightMargin, place.BottomMargin) = (kept.Left + wide, kept.Right + wide, kept.Bottom);
+        // Only the panel makes room for them. The rest has to fit the screen exactly.
+        (place.LeftMargin, place.TopMargin, place.RightMargin, place.BottomMargin) = (kept.Left + wide, kept.Top, kept.Right + wide, kept.Bottom);
         _panel.LayoutParameters = place;
         var moved = kept.Bottom - _under;
         _under = kept.Bottom;
@@ -290,7 +471,7 @@ internal sealed class SheetView : FrameLayout
         if (moved != 0 && IsLaidOut && Motion.On)
         {
             _panel.TranslationY += moved;
-            _panel.Animate()!.TranslationY(0)!.Alpha(1)!.ScaleX(1)!.ScaleY(1)!.SetDuration(300)!.SetInterpolator(Motion.Settle)!.Start();
+            _panel.Go(Moves.Y, 0, 360, 0.9f);
         }
         return WindowInsets.Consumed;
     }

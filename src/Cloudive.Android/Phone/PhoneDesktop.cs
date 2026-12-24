@@ -18,6 +18,8 @@ internal interface ICurtain
     /// <summary>Clears them off the screen, and returns once the phone has drawn it without them.</summary>
     Task LiftAsync();
     void Drop();
+    /// <summary>Whether something of Cloudive's is meant to stay up while it looks, such as in a conversation.</summary>
+    bool Stays { get; }
     /// <summary>Lets touches in this area go through to the app underneath until the result is disposed.</summary>
     Task<IWay> MakeWayAsync(Rectangle area);
 }
@@ -74,7 +76,7 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         // Videos and spinners never settle, so there is a limit.
         while (SystemClock.UptimeMillis() is var now && now - start < 1800 && now - Interlocked.Read(ref _changedAt) < 260) await Task.Delay(40, ct);
 
-        using var screen = await GrabAsync(ct);
+        using var screen = await BehindAsync(ct) ?? await GrabAsync(ct);
         // Turned on its side, or unfolded.
         if (screen.Width != View.Bounds.Width || screen.Height != View.Bounds.Height) View = new ScreenView(new Rectangle(0, 0, screen.Width, screen.Height), maxEdge());
         return Encode(screen, View.Bounds, View.ShotWidth, View.ShotHeight);
@@ -97,6 +99,41 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         using var stream = new MemoryStream();
         result.Compress(Bitmap.CompressFormat.Jpeg!, 88, stream);
         return new Shot(stream.ToArray(), "image/jpeg", width, height);
+    }
+
+    /// <summary>The screen as it is now, to be drawn on. Waits for whatever was over it to have gone.</summary>
+    public async Task<(Bitmap Screen, ScreenMap Map)> FreezeAsync(CancellationToken ct)
+    {
+        var start = SystemClock.UptimeMillis();
+        await Task.Delay(60, ct);
+        while (SystemClock.UptimeMillis() is var now && now - start < 900 && now - Interlocked.Read(ref _changedAt) < 160 || SystemClock.UptimeMillis() - start < 900 && _reader.KeyboardTop() is not null) await Task.Delay(30, ct);
+        // Apps that don't respond can hang this.
+        var bounds = View.Bounds;
+        var mapping = Task.Run(() => _reader.Map(bounds), ct);
+        var screen = await GrabAsync(ct);
+        await Task.WhenAny(mapping, Task.Delay(1000, ct));
+        return (screen, mapping.IsCompletedSuccessfully ? mapping.Result : new ScreenMap([]));
+    }
+
+    /// <summary>Only the app in front, which can be had without anything of Cloudive's having to blink. Null if that isn't possible, or isn't the whole screen.</summary>
+    private async Task<Bitmap?> BehindAsync(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(34) || !curtain.Stays || _reader.WholeWindow(View.Bounds) is not { } window) return null;
+        await _camera.WaitAsync(ct);
+        try
+        {
+            if (_lastShot + ShotGap - SystemClock.UptimeMillis() is > 0 and var wait) await Task.Delay((int)wait, ct);
+            _lastShot = SystemClock.UptimeMillis();
+            var taken = new Taken();
+            service.TakeScreenshotOfWindow(window, service.MainExecutor!, taken);
+            var screen = await taken.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+            if (screen.Width == View.Bounds.Width && screen.Height == View.Bounds.Height) return screen;
+            screen.Dispose();
+            return null;
+        }
+        // The usual way may still work, and says what's wrong if not.
+        catch (Exception e) when (e is TimeoutException or TooSoonException or InvalidOperationException) { return null; }
+        finally { _camera.Release(); }
     }
 
     private async Task<Bitmap> GrabAsync(CancellationToken ct)

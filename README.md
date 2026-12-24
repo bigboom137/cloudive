@@ -38,7 +38,16 @@ To connect it to your PC, open Settings in Cloudive for Windows, find **Your pho
 
 To open it by holding the power button, make it your phone's digital assistant: in Cloudive's settings, under **Power button**, tap **Choose the digital assistant** and pick Cloudive. It takes the place of the one you have now, such as Gemini. If holding the button still does something else, look for the power or side button in your phone's settings. Cloudive has to be turned on in Accessibility settings for this too, and on a locked phone it asks you to unlock first. The accessibility shortcut does nothing while the phone is locked.
 
-Cloudive stays off your screen until you use the shortcut or hold the power button. A panel then comes up to type or talk to it, and a tap beside it, going back or doing the same again closes it. In Cloudive's settings, you can have it open listening instead of ready to type. During a task, a small strip at the top shows what it's doing, with a stop button. Tap the strip to send another message, or drag it up or down to move it. Touch the screen anywhere else to take over. When it finishes, the panel opens with its answer, to read, copy or reply to. The microphone turns itself off after 20 seconds of quiet. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
+Cloudive stays off your screen until you use the shortcut or hold the power button. A panel then comes up to type or talk to it. A tap beside it, pulling it down, going back or doing the same again closes it. In Cloudive's settings, you can have it open listening, in Circle to search or in Live instead of ready to type. During a task, a small strip at the top shows what it's doing, with a stop button. Tap the strip to send another message, or drag it up or down to move it. Touch the screen anywhere else to take over. When it finishes, the panel opens with its answer, to read, copy or reply to. The microphone turns itself off after 20 seconds of quiet. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
+
+The buttons in the panel do more:
+
+- **Circle to search** freezes the screen. Circle, underline or tap something, and drag the corners to adjust. Then ask about it, translate it, copy its text or open it in Google Lens. To start it from anywhere, add its tile to Quick Settings.
+- **Live** is a spoken conversation. Cloudive answers out loud with your phone's own voice, and then listens again. Tap the light to interrupt it. While it talks it can't hear you, and it ends after a minute without a word.
+- **Photo** and **Camera** add a picture to your next message. From other apps, share a picture or some text to **Ask Cloudive**.
+- **Explain this screen**, **Summarize it** and **Translate it** are about whatever is on the screen.
+
+**Listen**, below an answer, reads it out loud. What you circle goes to the AI you chose along with the rest of the screen, and what you open in Google Lens goes to Google.
 
 If you use the Material Island app, version 1.4 or later, Cloudive's status shows in the island around the camera instead of in the strip. Expand it for the stop button and to send a message. Its quick panel also has buttons to ask Cloudive something and to talk to it. There's nothing to set up beyond turning both on in Accessibility settings. The strip comes back where the island doesn't go, such as in landscape.
 

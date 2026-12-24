@@ -36,12 +36,22 @@ internal sealed class Overlay : ICurtain
     private string _status = "", _lastAnswer = "", _question = "";
     private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed, _away;
     private int _lifted;
+    private bool _live, _circled;
+    private string _note = "";
+    private string? _look;
     private long _takenOverAt = -Moment, _backAt = -Moment;
 
     public SkyView Sky { get; }
     public event Action<string>? Submitted;
     public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked;
-    public event Action<bool>? ShowMeChanged, VoiceChanged, ComposingChanged;
+    public event Action<bool>? ShowMeChanged, VoiceChanged, ComposingChanged, ReadAloudChanged;
+    public event Action<Quick>? QuickClicked;
+    public event Action<string>? SearchClicked;
+    /// <summary>Something typed about what's circled.</summary>
+    public event Action<string>? Asked;
+    /// <summary>The panel has closed.</summary>
+    public event Action? Left;
+    public event Action? PictureDropped, OrbClicked;
     /// <summary>Something other than the pill was touched, by the person or by the agent.</summary>
     /// <summary>Says whether it was certainly a finger. If not, it may have been the agent.</summary>
     public event Action<bool>? TouchedOutside;
@@ -50,10 +60,13 @@ internal sealed class Overlay : ICurtain
     {
         (_context, _settings, _island) = (context, settings, island);
         _windows = context.GetSystemService(Context.WindowService).JavaCast<IWindowManager>()!;
-        Sky = new SkyView(context);
+        // When it gets dark partway through a task, these are only replaced after it. Until then they keep the colors they
+        // were made with, rather than some of each.
+        var look = context.CreateConfigurationContext(new Android.Content.Res.Configuration(context.Resources!.Configuration))!;
+        Sky = new SkyView(look);
         _skyPlace = NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchable | WindowManagerFlags.LayoutNoLimits, "Cloudive captions");
 
-        _pill = new PillView(context);
+        _pill = new PillView(look);
         _pill.StopClicked += StopOrHush;
         _pill.ResumeClicked += () => ResumeClicked?.Invoke();
         _pill.View.Touch += (_, e) =>
@@ -67,11 +80,37 @@ internal sealed class Overlay : ICurtain
         // Stops the phone from switching off partway through a task.
         _pillLayer.Place.Flags |= WindowManagerFlags.KeepScreenOn;
 
-        _sheet = new SheetView(context);
+        _sheet = new SheetView(look);
         _sheet.SetShowMe(showMe);
-        _sheet.Submitted += text => { Submitted?.Invoke(text); Close(); };
+        _sheet.Submitted += text =>
+        {
+            if (_circled)
+            {
+                Asked?.Invoke(text);
+                return;
+            }
+            Submitted?.Invoke(text);
+            Close();
+        };
+        _sheet.QuickClicked += quick => QuickClicked?.Invoke(quick);
+        _sheet.SearchClicked += look => { Close(); SearchClicked?.Invoke(look); };
+        _sheet.PictureDropped += () => PictureDropped?.Invoke();
+        _sheet.OrbClicked += () => OrbClicked?.Invoke();
+        _sheet.ReadAloudChanged += on => ReadAloudChanged?.Invoke(on);
+        _sheet.Circle.Picked += _ => { _note = ""; if (_shows == SheetShows.Answer) _shows = SheetShows.Circle; Refresh(); };
+        _sheet.Circle.Touched += CloseKeyboard;
         _sheet.Dismissed += Dismiss;
-        _sheet.ReplyClicked += Compose;
+        _sheet.ReplyClicked += () =>
+        {
+            if (!_circled) Compose();
+            else
+            {
+                // Still about what's circled.
+                (_shows, _note) = (SheetShows.Circle, "");
+                Refresh();
+                OpenKeyboard();
+            }
+        };
         _sheet.StopClicked += () => { Close(); Stop(); };
         _sheet.SettingsClicked += () => { Close(); SettingsClicked?.Invoke(); };
         _sheet.NewTaskClicked += () => { NewTaskClicked?.Invoke(); Refresh(); };
@@ -83,6 +122,7 @@ internal sealed class Overlay : ICurtain
         };
         _sheet.Answered += yes => _answer?.TrySetResult(yes);
         _sheetLayer = new Layer(this, _sheet, NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable, "Cloudive panel"));
+        _sheetLayer.Gone += () => { if (!_circled) _sheet.Circle.Forget(); };
         // While the island takes the pill's place, there's still something that has to notice touches and keep the phone on.
         var watcher = new View(context);
         watcher.Touch += (_, e) =>
@@ -124,6 +164,7 @@ internal sealed class Overlay : ICurtain
         _pillLayer.Drop();
         _sheetLayer.Drop();
         _watchLayer.Drop();
+        _sheet.Circle.Forget();
         _windows.RemoveView(Sky);
     }
 
@@ -156,7 +197,8 @@ internal sealed class Overlay : ICurtain
 
     /// <summary>The accessibility shortcut: opens the panel, or closes it if it's open.</summary>
     /// <returns>Whether it opened, and so whether it should start listening if that's what the person likes.</returns>
-    public bool Summon(bool ready)
+    /// <param name="write">Whether it should open to write in, or something else is about to come up instead.</param>
+    public bool Summon(bool ready, bool write = true)
     {
         SetAway(false);
         // Unlocking the phone to get here has just brought back what was open.
@@ -171,13 +213,103 @@ internal sealed class Overlay : ICurtain
         // to get here, and not to take over, so the agent carries on afterwards.
         _carryOn = _phase == AgentPhase.TakenOver && SystemClock.UptimeMillis() - _takenOverAt < Moment;
         if (!ready) ShowSetup();
-        else Compose();
+        else if (write || Busy) Compose();
         return ready;
+    }
+
+    // ----- circling something
+
+    /// <summary>Whether it's about something on the frozen screen.</summary>
+    public bool Circling => _circled;
+    public CircleView Circle => _sheet.Circle;
+
+    /// <param name="screen">What's on the screen. It's let go of when this closes.</param>
+    /// <param name="map">What was where on it.</param>
+    public void BeginCircle(Bitmap screen, ScreenMap map)
+    {
+        if (_removed || _away || _shows == SheetShows.Question)
+        {
+            screen.Dispose();
+            return;
+        }
+        if (_listening) VoiceChanged?.Invoke(false);
+        (_circled, _shows, _note) = (true, SheetShows.Circle, "");
+        _sheet.Circle.Begin(screen, map);
+        Refresh();
+    }
+
+    /// <summary>Says something in the panel, where captions would be behind it.</summary>
+    public void Note(string text)
+    {
+        if (_shows != SheetShows.Circle) return;
+        _note = text;
+        Refresh();
+    }
+
+    /// <summary>The picture of the screen no longer fits it.</summary>
+    public void OnTurned()
+    {
+        PlacePill();
+        if (_circled) Close();
+    }
+
+    // ----- talking back and forth
+
+    public void SetLive(bool on)
+    {
+        if (_live == on) return;
+        _live = on;
+        if (on)
+        {
+            (_circled, _shows) = (false, SheetShows.Live);
+            _sheet.SetLive("Getting ready", "", theirs: false);
+        }
+        else if (_shows == SheetShows.Live) _shows = SheetShows.Nothing;
+        Refresh();
+    }
+
+    /// <param name="theirs">Whether the words are the person's, rather than the AI's.</param>
+    public void LiveSays(string state, string words, bool theirs)
+    {
+        if (!_live) return;
+        _sheet.SetLive(state, words, theirs);
+        WaitForWords();
+    }
+
+    /// <summary>Opens the conversation again after something was done on the screen.</summary>
+    public void BackToLive()
+    {
+        if (!_live || _shows == SheetShows.Question) return;
+        _shows = SheetShows.Live;
+        Refresh();
+    }
+
+    public void SetReading(bool on) => _sheet.SetReading(on);
+
+    /// <summary>What goes along with the next message.</summary>
+    public void SetPicture(Bitmap? picture)
+    {
+        _sheet.SetPicture(picture);
+        if (Open) Refresh();
+    }
+
+    /// <summary>Opens the panel to write in.</summary>
+    /// <param name="draft">What's already written, if anything.</param>
+    public void Write(string draft = "")
+    {
+        if (_shows == SheetShows.Question) return;
+        if (draft.Length > 0)
+        {
+            _sheet.Input.Text = draft;
+            _sheet.Input.SetSelection(_sheet.Input.Text?.Length ?? 0);
+        }
+        Sky.ClearCaption();
+        Compose();
     }
 
     private void Compose()
     {
-        _shows = SheetShows.Compose;
+        (_shows, _circled) = (SheetShows.Compose, false);
         // Typing and talking at once would send the sound of the keys.
         if (_listening) VoiceChanged?.Invoke(false);
         Refresh();
@@ -195,7 +327,7 @@ internal sealed class Overlay : ICurtain
     {
         // Somebody who's already writing the next message sees it above that.
         if (_shows == SheetShows.Compose) return;
-        if (Open)
+        if (Open && !_circled)
         {
             Sky.Say(_lastAnswer);
             return;
@@ -212,13 +344,16 @@ internal sealed class Overlay : ICurtain
     public void Close()
     {
         if (_shows is SheetShows.Nothing or SheetShows.Question) return;
-        _shows = SheetShows.Nothing;
+        (_shows, _circled) = (SheetShows.Nothing, false);
         Refresh();
     }
 
     private void Dismiss()
     {
+        // Nobody is waiting for that answer any more.
+        if (_circled && Busy) Stop();
         Close();
+        if (_live) VoiceChanged?.Invoke(false);
         if (_listening && !Busy) VoiceChanged?.Invoke(false);
     }
 
@@ -247,13 +382,17 @@ internal sealed class Overlay : ICurtain
         if (_leaving) _goodbye.PostDelayed(() => { _leaving = false; Refresh(); }, 1400);
         if (Busy && was == AgentPhase.Idle) _failed = false;
         if (Busy != (was != AgentPhase.Idle)) WaitForWords();
+        // It's about to do something on the screen, which has to be there for that.
+        if (_phase == AgentPhase.Acting && _shows is SheetShows.Circle or SheetShows.Live) (_shows, _circled) = (SheetShows.Nothing, false);
         Refresh();
     }
 
     public void Fail(string message)
     {
         _failed = true;
-        Sky.Warn(message);
+        if (_live) LiveSays("That didn't work", message, theirs: false);
+        else if (_shows == SheetShows.Circle) Note(message);
+        else Sky.Warn(message);
     }
 
     /// <param name="aside">Whether to leave the panel closed, and show only the pill.</param>
@@ -264,6 +403,12 @@ internal sealed class Overlay : ICurtain
         (_listening, _ready) = (on, ready);
         if (changed) WaitForWords();
         if (!on) _speaking = false;
+        if (_live)
+        {
+            if (on && ready && !Busy && _shows == SheetShows.Live) _sheet.SetLive("Listening", "", theirs: true);
+            Refresh();
+            return;
+        }
         if (on && Busy && _shows == SheetShows.Compose) _shows = SheetShows.Nothing;
         else if (on && !Busy && !aside && _shows is SheetShows.Nothing or SheetShows.Compose && !(_shows == SheetShows.Nothing && Aside)) _shows = SheetShows.Listen;
         else if (!on && _shows == SheetShows.Listen) _shows = SheetShows.Nothing;
@@ -280,7 +425,7 @@ internal sealed class Overlay : ICurtain
 
     public void SetLevel(double level)
     {
-        if (_shows == SheetShows.Listen) _sheet.SetLevel(level);
+        if (_shows is SheetShows.Listen or SheetShows.Live) _sheet.SetLevel(level);
         else _pill.SetLevel(level);
     }
 
@@ -288,19 +433,21 @@ internal sealed class Overlay : ICurtain
     public void Echo(string text, bool finished)
     {
         if (_shows == SheetShows.Listen) _sheet.SetHeard(text);
+        else if (_shows == SheetShows.Live) _sheet.SetLive(finished ? "Thinking" : "Listening", text, theirs: true);
         else Sky.Echo(text, finished);
         WaitForWords();
     }
 
     /// <summary>Keeps what the AI last said, so that it's there when the panel is next opened.</summary>
-    public void Remember(string answer) => _lastAnswer = answer;
+    /// <param name="look">What to look up on the web to find out more, if anything.</param>
+    public void Remember(string answer, string? look = null) => (_lastAnswer, _look) = (answer, look);
 
     public async Task<bool> ConfirmAsync(string question, CancellationToken ct)
     {
         // Anything said while it waits would count as a No, and nothing here shows that the microphone is on.
         if (_listening) VoiceChanged?.Invoke(false);
         if (Locked) SetAway(true);
-        (_shows, _question) = (SheetShows.Question, question);
+        (_shows, _question, _circled) = (SheetShows.Question, question, false);
         Refresh();
         var answer = _answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var _ = ct.Register(() => answer.TrySetCanceled(ct));
@@ -324,7 +471,7 @@ internal sealed class Overlay : ICurtain
         {
             if (_speaking) _quiet.PostDelayed(() => VoiceChanged?.Invoke(false), Patience / 4);
             else VoiceChanged?.Invoke(false);
-        }, Patience);
+        }, _live ? 3 * Patience : Patience);
     }
 
     // ----- showing it
@@ -335,20 +482,22 @@ internal sealed class Overlay : ICurtain
         var open = Open && !_away;
         if (open)
         {
+            if (!_circled) _sheet.Circle.Forget();
             _sheet.Show(_shows, _shows switch
             {
                 SheetShows.Question => _question,
                 SheetShows.Setup => "Choose which AI does the work, and then tell it what to do.",
                 SheetShows.Compose when !Busy => _lastAnswer,
                 SheetShows.Answer => _lastAnswer,
+                SheetShows.Circle => _note,
                 _ => "",
-            }, Busy);
+            }, Busy, _look);
             if (_shows == SheetShows.Listen && !_ready) _sheet.SetHeard("Getting ready…");
             else if (_shows == SheetShows.Listen && !_speaking) _sheet.SetHeard("");
             var typing = _shows == SheetShows.Compose;
             // Back closes it only while it has the focus. A question leaves that with the app it's about.
             _sheetLayer.Flag(WindowManagerFlags.NotFocusable, _shows == SheetShows.Question);
-            _sheetLayer.Flag(WindowManagerFlags.KeepScreenOn, Busy);
+            _sheetLayer.Flag(WindowManagerFlags.KeepScreenOn, Busy || _live);
             if (_sheetLayer.Come()) _sheet.Arrive();
             if (typing) OpenKeyboard();
             else CloseKeyboard();
@@ -363,6 +512,7 @@ internal sealed class Overlay : ICurtain
         {
             CloseKeyboard();
             _sheetLayer.Go(_sheet.Leave);
+            Left?.Invoke();
         }
 
         var going = !open && (Busy || _listening || _leaving);
@@ -387,17 +537,21 @@ internal sealed class Overlay : ICurtain
             {
                 var view = _pill.View;
                 view.Forget();
-                view.Animate()!.Cancel();
-                (view.TranslationY, view.Alpha, view.ScaleX, view.ScaleY) = (-_context.Dp(46), 0, 0.8f, 0.8f);
-                view.Animate()!.TranslationY(0)!.Alpha(1)!.ScaleX(1)!.ScaleY(1)!.SetDuration(Motion.In)!.SetInterpolator(Motion.Spring)!.Start();
+                view.Put(Moves.Y, -_context.Dp(52));
+                view.Put(Moves.Alpha, 0);
+                view.Put(Moves.Scale, 0.6f);
+                view.Go(Moves.Y, 0, 340, 0.68f);
+                view.Go(Moves.Alpha, 1, 500, 1);
+                view.Go(Moves.Scale, 1, 340, 0.66f);
             }
         }
         else if (_pillLayer.There)
         {
             _pillLayer.Go(done =>
             {
-                _pill.View.Animate()!.Cancel();
-                _pill.View.Animate()!.TranslationY(-_context.Dp(40))!.Alpha(0)!.ScaleX(0.85f)!.ScaleY(0.85f)!.SetDuration(Motion.Out)!.SetInterpolator(Motion.Leave)!.WithEndAction(new Java.Lang.Runnable(done))!.Start();
+                _pill.View.Go(Moves.Y, -_context.Dp(40), 700, 1);
+                _pill.View.Go(Moves.Scale, 0.7f, 700, 1);
+                _pill.View.Go(Moves.Alpha, 0, 900, 1, done: done);
             });
         }
 
@@ -434,14 +588,15 @@ internal sealed class Overlay : ICurtain
         // The window has to have become focusable first, which takes a moment.
         _main.PostDelayed(() =>
         {
-            if (_shows != SheetShows.Compose || tries > 8) return;
+            if (_shows is not (SheetShows.Compose or SheetShows.Circle) || tries > 8) return;
             if (!input.HasWindowFocus || Keyboard?.ShowSoftInput(input, ShowFlags.Implicit) != true) OpenKeyboard(tries + 1);
         }, tries == 0 ? 40 : 70);
     }
 
     private void CloseKeyboard()
     {
-        if (!_sheet.Input.HasFocus) return;
+        // What was typed in may be gone from the panel already, and the focus with it.
+        if (!_sheet.Input.HasFocus && _sheet.RootWindowInsets?.IsVisible(WindowInsets.Type.Ime()) != true) return;
         Keyboard?.HideSoftInputFromWindow(_sheet.WindowToken, HideSoftInputFlags.None);
         _sheet.Input.ClearFocus();
     }
@@ -455,6 +610,8 @@ internal sealed class Overlay : ICurtain
         private bool _attached;
 
         public WindowManagerLayoutParams Place => place;
+        /// <summary>It's off the screen, after any way it had of leaving.</summary>
+        public event Action? Gone;
         /// <summary>Whether it's on the screen and staying there.</summary>
         public bool There { get; private set; }
 
@@ -486,10 +643,10 @@ internal sealed class Overlay : ICurtain
             Flag(WindowManagerFlags.NotFocusable, true);
             Update();
             var visit = _visit;
-            void Gone() { if (visit == _visit && !There) Drop(); }
-            leave(() => overlay._main.Post(Gone));
+            void Finish() { if (visit == _visit && !There) Drop(); }
+            leave(() => overlay._main.Post(Finish));
             // Whatever becomes of the animation, it mustn't stay.
-            overlay._main.PostDelayed(Gone, 2 * Motion.Out);
+            overlay._main.PostDelayed(Finish, 2 * Motion.Out);
         }
 
         public void Drop()
@@ -498,7 +655,9 @@ internal sealed class Overlay : ICurtain
             if (!_attached) return;
             _attached = false;
             view.Animate()!.Cancel();
+            view.Halt();
             overlay._windows.RemoveView(view);
+            Gone?.Invoke();
         }
 
         public void Flag(WindowManagerFlags flag, bool on)
@@ -565,6 +724,9 @@ internal sealed class Overlay : ICurtain
     }
 
     private IEnumerable<View> Views => [Sky, _pill.View, _sheet];
+
+    /// <summary>In a conversation the panel stays up, and would blink with every message.</summary>
+    public bool Stays => _live && _shows == SheetShows.Live;
 
     public async Task LiftAsync()
     {
@@ -648,7 +810,7 @@ internal sealed class Overlay : ICurtain
             {
                 case MotionEventActions.Down:
                     (_y, _fromY, overlay._dragging) = (e.RawY, layer.Place.Y, false);
-                    overlay._pill.View.Animate()!.ScaleX(0.96f)!.ScaleY(0.96f)!.SetDuration(120)!.Start();
+                    overlay._pill.View.Go(Moves.Scale, 0.94f, 900, 0.9f);
                     break;
 
                 case MotionEventActions.Move when overlay._dragging || Math.Abs(e.RawY - _y) > ViewConfiguration.Get(overlay._context)!.ScaledTouchSlop * 1.5:
@@ -658,7 +820,7 @@ internal sealed class Overlay : ICurtain
                     break;
 
                 case MotionEventActions.Up or MotionEventActions.Cancel:
-                    overlay._pill.View.Animate()!.ScaleX(1)!.ScaleY(1)!.SetDuration(Motion.In)!.SetInterpolator(Motion.Spring)!.Start();
+                    overlay._pill.View.Go(Moves.Scale, 1, 420, 0.5f);
                     if (overlay._dragging)
                     {
                         overlay._dragging = false;

@@ -1,0 +1,158 @@
+using Android.Content;
+using Android.Graphics;
+using Android.OS;
+using Android.Views;
+
+namespace Cloudive.UI;
+
+/// <summary>What <see cref="Aurora"/> can paint: just its colors, light from the edges, a wave going up the screen, a ball, or a veil.</summary>
+internal enum Light { Field, Edge, Surge, Orb, Veil }
+
+/// <summary>
+/// The light Cloudive shows itself with: sky blue, sea green, violet and a little sunrise, always slowly flowing into one
+/// another. The phone's graphics chip works it out from Android 13 on. Before that it's a plain gradient.
+/// </summary>
+internal sealed class Aurora
+{
+    private const string Source = """
+        uniform float2 size;
+        uniform float time;
+        uniform float energy;
+        uniform float extra;
+        uniform float mode;
+
+        float3 flow(float2 q) {
+            float a = 0.5 + 0.5 * sin(q.x * 3.4 + time * 0.9 + 1.3 * sin(q.y * 2.6 - time * 0.6));
+            float b = 0.5 + 0.5 * sin(q.y * 3.0 - time * 0.7 + 1.5 * sin(q.x * 2.9 + time * 0.5));
+            float d = 0.5 + 0.5 * sin((q.x + q.y) * 2.2 + time * 0.45);
+            float3 c = mix(mix(float3(0.13, 0.57, 0.97), float3(0.30, 0.86, 0.90), a), float3(0.55, 0.45, 0.98), b * 0.75);
+            return mix(c, float3(1.0, 0.64, 0.56), d * d * 0.5);
+        }
+
+        float box(float2 p, float2 reach, float r) {
+            float2 d = abs(p) - reach + r;
+            return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+        }
+
+        half4 main(float2 p) {
+            float2 q = p / max(size.x, 1.0);
+            float3 c = flow(q);
+            float a = 1.0;
+            if (mode > 3.5) {
+                float drift = sin(q.x * 5.0 + time * 0.8 + 2.0 * sin(q.y * 3.0 - time * 0.5));
+                a = extra * (0.10 + 0.07 * drift);
+            } else if (mode > 2.5) {
+                float2 u = (p - size * 0.5) / (min(size.x, size.y) * 0.5);
+                float r = length(u);
+                float turn = atan(u.y, u.x);
+                float sway = 0.018 + 0.04 * energy;
+                float rim = 0.60 + 0.12 * energy + sway * sin(turn * 2.0 + time * 1.3) + sway * 0.7 * sin(turn * 3.0 - time * 1.9);
+                float body = 1.0 - smoothstep(rim - 0.03, rim + 0.01, r);
+                float halo = exp(-max(r - rim, 0.0) * 8.0) * (0.35 + 0.3 * energy) * (1.0 - smoothstep(0.8, 1.0, r));
+                c = flow(u * 0.8 + float2(time * 0.13, -time * 0.1));
+                c += 0.38 * (1.0 - smoothstep(0.0, 0.62, length(u - float2(-0.2, -0.26))));
+                c -= 0.10 * smoothstep(rim - 0.35, rim, r);
+                a = max(body, halo);
+            } else if (mode > 1.5) {
+                float y = 1.0 - p.y / size.y;
+                float x = abs(p.x / size.x - 0.5) * 2.0;
+                float front = extra * 1.55 - 0.16 * x * x + 0.025 * sin(q.x * 9.0 + time * 4.0);
+                a = energy * smoothstep(front - 0.6, front, y) * (1.0 - smoothstep(front, front + 0.05, y));
+            } else if (mode > 0.5) {
+                float d = -box(p - size * 0.5, size * 0.5, extra);
+                float depth = energy * (0.74 + 0.26 * sin(q.x * 6.0 + q.y * 4.0 + time * 1.5));
+                a = 0.92 * pow(clamp(1.0 - d / depth, 0.0, 1.0), 2.3);
+            }
+            return half4(half3(clamp(c, 0.0, 1.0) * a), a);
+        }
+        """;
+
+    private static readonly int[] Plain = [new Color(0x21, 0x92, 0xF7), new Color(0x4D, 0xDB, 0xE6), new Color(0x8C, 0x73, 0xFA), new Color(0xFF, 0xA3, 0x8F), new Color(0x21, 0x92, 0xF7)];
+
+    /// <summary>Whether the phone can paint more than the plain colors.</summary>
+    public static bool Flows => OperatingSystem.IsAndroidVersionAtLeast(33);
+
+    private readonly Light _light;
+    private readonly RuntimeShader? _shader;
+    private readonly Paint _paint = new(PaintFlags.AntiAlias);
+    private readonly Matrix _turn = new();
+    private Shader? _plain;
+    private (float, float) _size;
+
+    public Aurora(Light light)
+    {
+        _light = light;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33)) _paint.SetShader(_shader = new RuntimeShader(Source));
+    }
+
+    /// <summary>What to paint with now.</summary>
+    /// <param name="energy">How lively it is, how strong a wave is, or how far in from the edges it reaches.</param>
+    /// <param name="extra">How far up a wave is, how round the corners are, or how thick a veil is.</param>
+    public Paint At(float width, float height, float energy = 0, float extra = 0)
+    {
+        var time = Motion.On ? SystemClock.UptimeMillis() % 1_000_000 / 1000f : 8;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33) && _shader is { } shader)
+        {
+            shader.SetFloatUniform("size", width, height);
+            shader.SetFloatUniform("time", time);
+            shader.SetFloatUniform("energy", energy);
+            shader.SetFloatUniform("extra", extra);
+            shader.SetFloatUniform("mode", (float)_light);
+            _paint.SetShader(shader);
+            return _paint;
+        }
+        if (_plain is null || _size != (width, height))
+        {
+            _size = (width, height);
+            _paint.SetShader(_plain = new LinearGradient(0, 0, Math.Max(1, width), 0, Plain, null, Shader.TileMode.Repeat!));
+        }
+        _turn.SetTranslate(time * width * 0.12f % Math.Max(1, width), 0);
+        _plain.SetLocalMatrix(_turn);
+        return _paint;
+    }
+}
+
+/// <summary>A ball of light, which swells with a voice.</summary>
+internal sealed class Orb(Context context) : View(context)
+{
+    private readonly Aurora _light = new(Light.Orb);
+    private float _level, _wanted;
+    private long _last;
+
+    /// <param name="level">From 0 to 1.</param>
+    public void SetLevel(double level) => _wanted = (float)level;
+
+    protected override void OnDraw(Canvas canvas)
+    {
+        var now = SystemClock.UptimeMillis();
+        _level = Motion.Mix(_level, _wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 12));
+        _last = now;
+        var paint = _light.At(Width, Height, _level);
+        if (Aurora.Flows) canvas.DrawRect(0, 0, Width, Height, paint);
+        else canvas.DrawCircle(Width / 2f, Height / 2f, Math.Min(Width, Height) * (0.3f + 0.07f * _level), paint);
+        if (Motion.On) this.Again(60);
+    }
+}
+
+/// <summary>Bars of light that stand in for words that are still to come.</summary>
+internal sealed class Shimmer(Context context) : View(context)
+{
+    private static readonly float[] Lines = [0.94f, 1, 0.62f];
+    private readonly Aurora _light = new(Light.Field);
+
+    protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec) =>
+        SetMeasuredDimension(MeasureSpec.GetSize(widthMeasureSpec), Context!.Dp(Lines.Length * 24 - 8));
+
+    protected override void OnDraw(Canvas canvas)
+    {
+        float unit = Context!.Dp(1), time = SystemClock.UptimeMillis() % 100_000 / 1000f;
+        var paint = _light.At(Width, Height);
+        for (var i = 0; i < Lines.Length; i++)
+        {
+            paint.Alpha = (int)(Motion.On ? 95 + 60 * MathF.Sin(time * 3.4f - i * 0.8f) : 110);
+            canvas.DrawRoundRect(0, i * 24 * unit, Width * Lines[i], (i * 24 + 14) * unit, 7 * unit, 7 * unit, paint);
+        }
+        paint.Alpha = 255;
+        if (Motion.On) this.Again(60);
+    }
+}

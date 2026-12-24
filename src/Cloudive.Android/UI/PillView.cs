@@ -54,9 +54,11 @@ internal sealed class PillView
         if (_status.Text != text)
         {
             _status.Text = text;
-            _status.Animate()!.Cancel();
-            _status.Alpha = 0;
-            _status.Animate()!.Alpha(1)!.SetDuration(260)!.Start();
+            // Rolls in from below.
+            _status.Put(Moves.Alpha, 0);
+            _status.Put(Moves.Y, _context.Dp(9));
+            _status.Go(Moves.Alpha, 1, 300, 1);
+            _status.Go(Moves.Y, 0, 420, 0.7f);
         }
         _listening = listening;
         _wave.Show(listening);
@@ -65,6 +67,7 @@ internal sealed class PillView
         _stop.SetImageResource(phase == AgentPhase.Idle ? Resource.Drawable.ic_close : Resource.Drawable.ic_stop);
         _stop.ContentDescription = phase == AgentPhase.Idle ? "Stop listening" : "Stop";
         var theirs = phase is AgentPhase.TakenOver or AgentPhase.YourTurn;
+        View.SetLight(phase is not null && !theirs);
         View.SetEdge(theirs ? Resource.Color.sun_deep : Resource.Color.sky_bright, 1.5);
         _icon.Show(phase switch
         {

@@ -4,6 +4,7 @@ using Android.Content.PM;
 using Android.Views.Accessibility;
 using Cloudive.Native;
 using Rect = Android.Graphics.Rect;
+using Rectangle = System.Drawing.Rectangle;
 
 namespace Cloudive.Phone;
 
@@ -125,6 +126,41 @@ internal sealed class ScreenReader(AccessibilityService service)
         return "";
     }
 
+    /// <summary>The app in front, if it takes up the whole screen by itself.</summary>
+    public int? WholeWindow(Rectangle screen)
+    {
+        var windows = (service.Windows ?? []).Where(w => w.Type is AccessibilityWindowType.Application or AccessibilityWindowType.InputMethod).ToList();
+        if (windows.Count != 1 || windows[0].Type != AccessibilityWindowType.Application) return null;
+        var bounds = new Rect();
+        windows[0].GetBoundsInScreen(bounds);
+        return bounds.Width() == screen.Width && bounds.Height() == screen.Height ? windows[0].Id : null;
+    }
+
+    /// <summary>Everything on the screen that could be picked out. Has to be asked for while nothing covers it, or Android leaves it out.</summary>
+    public ScreenMap Map(Rectangle screen)
+    {
+        var things = new List<ScreenThing>();
+        var bounds = new Rect();
+        var budget = MostNodes;
+        foreach (var window in service.Windows ?? [])
+        {
+            if (window.Type == AccessibilityWindowType.AccessibilityOverlay || window.Root is not { } root) continue;
+            Descend(root);
+        }
+        return new ScreenMap(things);
+
+        void Descend(AccessibilityNodeInfo node)
+        {
+            if (budget-- <= 0 || !node.VisibleToUser) return;
+            node.GetBoundsInScreen(bounds);
+            var box = Rectangle.Intersect(screen, Rectangle.FromLTRB(bounds.Left, bounds.Top, Math.Max(bounds.Left, bounds.Right), Math.Max(bounds.Top, bounds.Bottom)));
+            var text = node.Password ? "" : node.Text?.Trim() ?? "";
+            // The rest only holds other things.
+            if (!box.IsEmpty && (text.Length > 0 || node.Clickable || node.ChildCount == 0 || node.ContentDescription is { Length: > 0 })) things.Add(new ScreenThing(box, text));
+            for (var i = 0; i < node.ChildCount; i++) if (node.GetChild(i) is { } child) Descend(child);
+        }
+    }
+
     private static string Name(AccessibilityNodeInfo? node)
     {
         if (node is null) return "";
@@ -148,4 +184,29 @@ internal sealed class ScreenReader(AccessibilityService service)
             }
         }
     }
+}
+
+/// <param name="Text">What's written in it, if anything.</param>
+internal sealed record ScreenThing(Rectangle Box, string Text);
+
+/// <summary>What was where on the screen when it was frozen.</summary>
+internal sealed class ScreenMap(IReadOnlyList<ScreenThing> things)
+{
+    /// <summary>The smallest thing at a place, and nothing so large that it's really the page.</summary>
+    public Rectangle? BoxAt(Px at, Rectangle screen) => things.Select(t => t.Box)
+        .Where(box => box.Contains(at.X, at.Y) && box is { Width: > 20, Height: > 20 } && Size(box) * 3 < Size(screen))
+        .OrderBy(Size).Select(box => (Rectangle?)box).FirstOrDefault();
+
+    /// <summary>What's written in an area, from the top down.</summary>
+    public string TextIn(Rectangle area) => string.Join("\n", things
+        .Where(t => t.Text.Length > 0 && Mostly(t.Box, area)).OrderBy(t => t.Box.Top / 12).ThenBy(t => t.Box.Left).Select(t => t.Text).Distinct());
+
+    /// <summary>Whether it's more than brushed past, or is a long text that the area is a part of.</summary>
+    private static bool Mostly(Rectangle box, Rectangle area)
+    {
+        var within = Size(Rectangle.Intersect(box, area));
+        return within * 2 >= Size(box) || within * 2 >= Size(area);
+    }
+
+    private static long Size(Rectangle box) => (long)box.Width * box.Height;
 }

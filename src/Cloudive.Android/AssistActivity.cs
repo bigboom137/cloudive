@@ -19,6 +19,9 @@ namespace Cloudive;
 [IntentFilter([Intent.ActionAssist], Categories = [Intent.CategoryDefault])]
 public sealed class AssistActivity : Activity
 {
+    /// <summary>Asks for Circle to search, whatever it usually opens with. The tile in Quick Settings does.</summary>
+    internal const string Circle = "app.cloudive.android.CIRCLE";
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
@@ -30,7 +33,7 @@ public sealed class AssistActivity : Activity
 
     private void Summon()
     {
-        if (CloudiveService.Current is { } service) service.Summon();
+        if (CloudiveService.Current is { } service) service.Summon(circle: Intent?.Action == Circle);
         // It can't do anything until it's turned on, which that screen explains.
         else StartActivity(new Intent(this, typeof(SettingsActivity)).AddFlags(ActivityFlags.NewTask));
         Finish();

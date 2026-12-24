@@ -122,9 +122,15 @@ internal sealed class FakeConversation(params Func<CancellationToken, Task<Model
 {
     private int _next;
     public List<string> UserMessages { get; } = [];
+    public List<Shot?> UserPictures { get; } = [];
     public List<IReadOnlyList<ToolOutcome>> Results { get; } = [];
 
-    public void AddUser(string text, Shot? screenshot) => UserMessages.Add(text);
+    public void AddUser(string text, Shot? screenshot)
+    {
+        UserMessages.Add(text);
+        UserPictures.Add(screenshot);
+    }
+
     public void AddResults(IReadOnlyList<ToolOutcome> outcomes, Shot? current) => Results.Add(outcomes);
     public Task<ModelTurn> NextAsync(CancellationToken ct) => turns[_next++](ct);
 

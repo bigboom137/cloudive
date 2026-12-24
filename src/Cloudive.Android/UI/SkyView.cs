@@ -281,7 +281,7 @@ internal sealed class SkyView : FrameLayout
         }
     }
 
-    /// <summary>Brightest at the edges of the screen, fading to nothing, and round where the screen is. Drawn once; only how see-through and how large it is changes.</summary>
+    /// <summary>Brightest at the edges of the screen, fading to nothing, and round where the screen is.</summary>
     private sealed class Glow : View
     {
         private readonly Paint _paint = new(PaintFlags.AntiAlias);
@@ -289,7 +289,8 @@ internal sealed class SkyView : FrameLayout
         public Glow(Context context) : base(context)
         {
             _paint.SetStyle(Paint.Style.Stroke);
-            SetLayerType(LayerType.Hardware, null);
+            // One that doesn't flow is only drawn once.
+            if (!Aurora.Flows) SetLayerType(LayerType.Hardware, null);
         }
 
         private float Corner()
@@ -298,8 +299,23 @@ internal sealed class SkyView : FrameLayout
             return Math.Max(Context!.Dp(18), insets.GetRoundedCorner(0)?.Radius ?? 0);
         }
 
+        private readonly Aurora _light = new(Light.Edge);
+
         protected override void OnDraw(Canvas canvas)
         {
+            if (Aurora.Flows)
+            {
+                float deep = Context!.Dp(34);
+                var light = _light.At(Width, Height, deep, Corner());
+                // Only where there's something to see. The middle of the screen would cost as much again many times over.
+                var tall = Math.Max(deep, Corner());
+                canvas.DrawRect(0, 0, Width, tall, light);
+                canvas.DrawRect(0, Height - tall, Width, Height, light);
+                canvas.DrawRect(0, tall, deep, Height - tall, light);
+                canvas.DrawRect(Width - deep, tall, Width, Height - tall, light);
+                if (Motion.On && Alpha > 0) this.Again();
+                return;
+            }
             const int Rings = 30;
             float depth = Context!.Dp(30), step = depth / Rings, corner = Corner();
             // A little more than the step, or there would be lines between them.

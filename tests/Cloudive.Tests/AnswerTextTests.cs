@@ -34,6 +34,14 @@ public class AnswerTextTests
     public void Copies_without_marks() => Assert.Equal("Flights\n\nTwo:\n\n1. TAP, $412\n  • one stop\n\nBook at TAP (https://flytap.com)",
         AnswerText.Plain("# Flights\nTwo:\n\n1. **TAP**, $412\n   - one stop\n\nBook at [TAP](https://flytap.com)"));
 
+    [Theory]
+    [InlineData("A teapot.\n\nSearch: blue Dutch teapot", "A teapot.", "blue Dutch teapot")]
+    [InlineData("A teapot.\n**Search:** \"Delft teapot\"\n", "A teapot.", "Delft teapot")]
+    [InlineData("Search: only this", "Search: only this", null)]
+    [InlineData("Tap Search: it's at the top.\nThen type.", "Tap Search: it's at the top.\nThen type.", null)]
+    [InlineData("A teapot.", "A teapot.", null)]
+    public void Splits_off_what_to_search_for(string text, string rest, string? look) => Assert.Equal((rest, look), AnswerText.SplitSearch(text));
+
     [Fact]
     public void Odd_text_does_not_hold_it_up()
     {
