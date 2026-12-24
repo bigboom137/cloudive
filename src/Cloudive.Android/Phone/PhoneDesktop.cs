@@ -36,7 +36,7 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
     // Android turns down screenshots that come sooner than this after the last one.
     private static readonly long ShotGap = OperatingSystem.IsAndroidVersionAtLeast(31) ? 350 : 1050;
     private (string App, long Until) _silent = ("", 0);
-    private static readonly TimeSpan InspectLimit = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan InspectLimit = TimeSpan.FromMilliseconds(2500), PeekLimit = TimeSpan.FromMilliseconds(350);
 
     private readonly ScreenReader _reader = new(service);
     private readonly SemaphoreSlim _camera = new(1, 1);
@@ -112,7 +112,42 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         var mapping = Task.Run(() => _reader.Map(bounds), ct);
         var screen = await GrabAsync(ct);
         await Task.WhenAny(mapping, Task.Delay(1000, ct));
-        return (screen, mapping.IsCompletedSuccessfully ? mapping.Result : new ScreenMap([]));
+        return (screen, mapping.IsCompletedSuccessfully ? mapping.Result : ScreenMap.Empty);
+    }
+
+    /// <summary>The screen as it is this very moment, for something that's about to cover it. Null if that would keep the person waiting.</summary>
+    /// <param name="lift">Whether something of Cloudive's is in the way.</param>
+    public async Task<(Bitmap Screen, Task<ScreenMap> Map)?> PeekAsync(bool lift)
+    {
+        if (_lastShot + ShotGap > SystemClock.UptimeMillis() || !_camera.Wait(0)) return null;
+        var taken = new Taken();
+        var seen = false;
+        try
+        {
+            var limit = Task.Delay(PeekLimit);
+            var bounds = Whole(service, 1).Bounds;
+            // What's covered can't be asked about any more, so this gets the same time.
+            var mapping = Task.Run(() => _reader.Map(bounds));
+            if (lift) await curtain.LiftAsync();
+            try
+            {
+                _lastShot = SystemClock.UptimeMillis();
+                service.TakeScreenshot(Display.DefaultDisplay, service.MainExecutor!, taken);
+                if (await Task.WhenAny(taken.Task, limit) == limit) return null;
+            }
+            finally { if (lift) curtain.Drop(); }
+            var screen = await taken.Task;
+            seen = true;
+            await Task.WhenAny(mapping, limit);
+            return (screen, mapping);
+        }
+        catch (Exception e) when (e is TooSoonException or InvalidOperationException) { return null; }
+        finally
+        {
+            _camera.Release();
+            // It would have the panel in it by now.
+            if (!seen) _ = taken.Task.ContinueWith(late => { if (late.IsCompletedSuccessfully) late.Result.Dispose(); else _ = late.Exception; });
+        }
     }
 
     /// <summary>Only the app in front, which can be had without anything of Cloudive's having to blink. Null if that isn't possible, or isn't the whole screen.</summary>

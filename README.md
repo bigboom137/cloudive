@@ -42,14 +42,14 @@ Cloudive stays off your screen until you use the shortcut or hold the power butt
 
 The buttons in the panel do more:
 
-- **Circle to search** freezes the screen. Circle, underline or tap something, and drag the corners to adjust. Then ask about it, translate it, copy its text or open it in Google Lens. To start it from anywhere, add its tile to Quick Settings.
+- **Circle to search** freezes the screen. Circle, underline or tap something, and drag the corners to adjust. You don't need the button when the panel opens to type or listen: just draw on the screen above it. You'll be drawing on the screen as it was when the panel opened. Then ask about it, translate it, copy its text or open it in Google Lens. To start it from anywhere, add its tile to Quick Settings.
 - **Live** is a spoken conversation. Cloudive answers out loud with your phone's own voice, and then listens again. Tap the light to interrupt it. While it talks it can't hear you, and it ends after a minute without a word.
 - **Photo** and **Camera** add a picture to your next message. From other apps, share a picture or some text to **Ask Cloudive**.
 - **Explain this screen**, **Summarize it** and **Translate it** are about whatever is on the screen.
 
 **Your chats** are in the app, which Cloudive's icon opens once it's set up. Pull an answer up, or tap the arrows in its corner, to open it there and go on with it. Chats are saved on the phone and nowhere else, and each message is deleted after 30 days, or the next time Cloudive runs after that. You can delete them sooner, or turn saving off in Cloudive's settings. When you go on with an old chat, the AI gets what was said in it again. Opening the panel after 30 minutes without a word starts a new chat. You can change how long that is in Cloudive's settings.
 
-**Listen**, below an answer, reads it out loud. What you circle goes to the AI you chose along with the rest of the screen, and what you open in Google Lens goes to Google.
+**Listen**, below an answer, reads it out loud. To let you circle something right away, Cloudive takes a picture of the screen when the panel opens. It stays in the phone's memory, isn't sent unless you circle something, and is gone when the panel closes. What you circle goes to the AI you chose along with the rest of the screen, and what you open in Google Lens goes to Google.
 
 If you use the Material Island app, version 1.4 or later, Cloudive's status shows in the island around the camera instead of in the strip. Expand it for the stop button and to send a message. Its quick panel also has buttons to ask Cloudive something and to talk to it. There's nothing to set up beyond turning both on in Accessibility settings. The strip comes back where the island doesn't go, such as in landscape.
 

@@ -102,7 +102,7 @@ public sealed class SettingsActivity : Activity
         _open.AddView(_floating, this.Wide(top: 10));
         Label(_open, "When it opens");
         _open.AddView(_opens = Choice(["Ready to type", "Listening", "Circle to search", "Live: a spoken conversation"]), this.Wide());
-        _open.AddView(Note("Circle to search and Live are also buttons in the panel. For Circle to search from anywhere, you can add its tile to Quick Settings too."), this.Wide(top: 6));
+        _open.AddView(Note("Circle to search and Live are also buttons in the panel, and you can circle something as soon as it opens to type or listen. For Circle to search from anywhere, you can add its tile to Quick Settings too."), this.Wide(top: 6));
         _open.AddView(this.Push("Try it now", () => CloudiveService.Current?.Summon(), primary: true), this.Wide(top: 14));
         _open.AddView(this.Push("Change the shortcut", OpenAccessibility), this.Wide(top: 8));
 

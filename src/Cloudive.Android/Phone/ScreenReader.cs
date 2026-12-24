@@ -142,12 +142,14 @@ internal sealed class ScreenReader(AccessibilityService service)
         var things = new List<ScreenThing>();
         var bounds = new Rect();
         var budget = MostNodes;
+        var app = "";
         foreach (var window in service.Windows ?? [])
         {
             if (window.Type == AccessibilityWindowType.AccessibilityOverlay || window.Root is not { } root) continue;
+            if (app.Length == 0 && window.Type == AccessibilityWindowType.Application) app = root.PackageName ?? "";
             Descend(root);
         }
-        return new ScreenMap(things);
+        return new ScreenMap(things, app);
 
         void Descend(AccessibilityNodeInfo node)
         {
@@ -190,8 +192,12 @@ internal sealed class ScreenReader(AccessibilityService service)
 internal sealed record ScreenThing(Rectangle Box, string Text);
 
 /// <summary>What was where on the screen when it was frozen.</summary>
-internal sealed class ScreenMap(IReadOnlyList<ScreenThing> things)
+/// <param name="app">The app in front, if there was one.</param>
+internal sealed class ScreenMap(IReadOnlyList<ScreenThing> things, string app = "")
 {
+    public static readonly ScreenMap Empty = new([]);
+    public string App => app;
+
     /// <summary>The smallest thing at a place, and nothing so large that it's really the page.</summary>
     public Rectangle? BoxAt(Px at, Rectangle screen) => things.Select(t => t.Box)
         .Where(box => box.Contains(at.X, at.Y) && box is { Width: > 20, Height: > 20 } && Size(box) * 3 < Size(screen))

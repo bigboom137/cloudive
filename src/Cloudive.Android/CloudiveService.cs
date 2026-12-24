@@ -35,8 +35,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private Watcher? _watcher;
     private Speaker _speaker = null!;
     private Android.Graphics.Bitmap? _picture;
-    private ScreenMap? _map;
-    private bool _live, _wantsLive, _asked, _freezing, _recap, _pictureForChat, _growing;
+    private bool _live, _wantsLive, _asked, _freezing, _summoning, _recap, _pictureForChat, _growing;
     /// <summary>When something was last said, so that an old chat isn't gone on with by accident.</summary>
     private long _usedAt;
     private string _lastAnswer = "";
@@ -104,7 +103,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _island.Touched += () => { _islandTouched = SystemClock.UptimeMillis(); CarryOnIfIsland(); };
         _island.StopClicked += () => _overlay.StopOrHush();
         _island.ResumeClicked += () => _session.Resume();
-        _island.AskClicked += () => { if (!_overlay.Open && !Locked) Summon(); };
+        _island.AskClicked += () => { if (!_overlay.Open && !Locked) Summon(island: true); };
         _island.ListenClicked += () => { if (!_overlay.Open && !_live && !Locked) SetVoice(true, aside: _island.HasRoom); };
         _island.Open();
     }
@@ -203,8 +202,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
                 if (OperatingSystem.IsAndroidVersionAtLeast(31)) PerformGlobalAction(GlobalAction.DismissNotificationShade);
                 await Task.Delay(600);
             }
-            (var screen, _map) = await _desktop.FreezeAsync(CancellationToken.None);
-            if (Current == this) _overlay.BeginCircle(screen, _map);
+            var (screen, map) = await _desktop.FreezeAsync(CancellationToken.None);
+            if (Current == this) _overlay.BeginCircle(screen, map);
             else screen.Dispose();
         }
         catch (InvalidOperationException e) { _overlay.Sky.Warn(e.Message); }
@@ -235,7 +234,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private void CopyCircled()
     {
         if (_overlay.Circle.Part is not { } part) return;
-        var text = _map?.TextIn(part) ?? "";
+        var text = _overlay.Circle.Map?.TextIn(part) ?? "";
         if (text.Length == 0)
         {
             // It's in a picture, so somebody has to read it.
@@ -513,13 +512,30 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
     /// <summary>What the accessibility shortcut and holding the power button do: opens the panel, or closes it.</summary>
     /// <param name="circle">Whether it's for Circle to search, rather than what the person has it open with.</param>
-    internal void Summon(bool circle = false)
+    /// <param name="island">Whether it was asked for on the island, which is still large then.</param>
+    /// <param name="peek">Whether what's on the screen now is what the person wants to see.</param>
+    internal async void Summon(bool circle = false, bool island = false, bool peek = true)
     {
+        if (_summoning) return;
         _island.Connect();
         // After a while, it's about something else.
         if (!_session.Running && !_overlay.Open && Chats.Current.Turns.Count > 0 && _settings.NewChatAfterMinutes is > 0 and var quiet && SystemClock.ElapsedRealtime() - _usedAt > quiet * 60_000L) NewTask();
         var opens = circle ? OpensAs.Circle : _settings.Opens;
-        if (!_overlay.Summon(_settings.Ready, write: opens is OpensAs.Typing or OpensAs.Listening) || _session.Running) return;
+        var writes = opens is OpensAs.Typing or OpensAs.Listening;
+        (Android.Graphics.Bitmap Screen, Task<ScreenMap> Map)? behind = null;
+        if (writes && peek && _settings.Ready && !_session.Running && !_overlay.Open && !Locked)
+        {
+            // So that it can be circled without the panel having to make way first.
+            _summoning = true;
+            try { behind = await _desktop.PeekAsync(lift: island || !_overlay.Clear); }
+            finally { _summoning = false; }
+        }
+        if (Current != this || !_overlay.Summon(_settings.Ready, writes) || _session.Running)
+        {
+            behind?.Screen.Dispose();
+            return;
+        }
+        if (behind is var (screen, map)) _overlay.KeepBehind(screen, map);
         if (opens == OpensAs.Listening) SetVoice(true);
         else if (opens == OpensAs.Circle) StartCircle(fromShade: circle);
         else if (opens == OpensAs.Live) SetLive(true);
@@ -545,7 +561,10 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
     public override void OnAccessibilityEvent(AccessibilityEvent? e)
     {
-        if (e?.PackageName != PackageName) _desktop?.OnChange();
+        if (e?.PackageName is not { } app || app == PackageName) return;
+        _desktop?.OnChange();
+        // The keyboard comes to the front with the panel.
+        if (e.EventType == EventTypes.WindowStateChanged && Android.Provider.Settings.Secure.GetString(ContentResolver, Android.Provider.Settings.Secure.DefaultInputMethod)?.StartsWith(app + "/") != true) _overlay?.OnFront(app);
     }
 
     public override void OnInterrupt() { }

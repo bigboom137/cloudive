@@ -57,6 +57,8 @@ internal sealed class SheetView : FrameLayout
     public event Action? PictureDropped, OrbClicked;
     /// <summary>The answer was pulled up, to read it in the app.</summary>
     public event Action? Raised;
+    /// <summary>A finger started to draw beside the panel. By the end of this, the screen has to be there to draw on, or it comes to nothing.</summary>
+    public event Action? Drawing;
 
     public SheetShows Shows { get; private set; }
     public EditText Input => _input;
@@ -68,6 +70,11 @@ internal sealed class SheetView : FrameLayout
         // Darker towards the bottom, where the panel is.
         _shade.Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, [Color.Argb(40, 6, 18, 32), Color.Argb(150, 6, 18, 32)]);
         _shade.Click += (_, _) => { if (Shows != SheetShows.Question) Dismissed?.Invoke(); };
+        _shade.Touch += (_, e) =>
+        {
+            e.Handled = false;
+            if (e.Event is { ActionMasked: MotionEventActions.Down } down && CanDraw) _from = MotionEvent.Obtain(down);
+        };
         var fill = new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
         AddView(_shade, fill);
         AddView(Circle = new CircleView(context) { Visibility = ViewStates.Gone }, new LayoutParams(fill));
@@ -286,7 +293,7 @@ internal sealed class SheetView : FrameLayout
         _heard.Show(listening);
         if (listening && from != shows) SetHeard("");
         _input.Show(composing || picked && !_waiting);
-        _input.Hint = picked ? "Ask about this" : _picture.Drawable is not null ? "Ask about this picture" : "What should I do?";
+        _input.Hint = picked ? "Ask about this" : _picture.Drawable is not null ? "Ask about this picture" : CanDraw ? "Ask, or circle anything" : "What should I do?";
         _wave.Show(listening);
         _keyboard.Show(listening);
         _close.Show(listening || answering || circling);
@@ -429,6 +436,44 @@ internal sealed class SheetView : FrameLayout
         _wave.SetLevel(level);
         _icon.SetLevel(Shows == SheetShows.Listen ? level : 0);
         _orb.SetLevel(level);
+    }
+
+    // ----- drawing beside it
+
+    private MotionEvent? _from;
+    private bool _drawing;
+
+    /// <summary>Whether what's beside the panel can be circled right away. While the agent works, the screen is its own.</summary>
+    private bool CanDraw => Shows is SheetShows.Compose or SheetShows.Listen && !_busy;
+
+    /// <summary>A tap beside the panel closes it, but going on from there draws. The rest of that touch belongs to the screen that's drawn on, which only appears now.</summary>
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        if (e is null) return false;
+        if (e.ActionMasked == MotionEventActions.Down) (_from, _drawing) = (null, false);
+        if (_drawing)
+        {
+            Circle.OnTouchEvent(e);
+            return true;
+        }
+        if (_from is { } from)
+        {
+            if (e.ActionMasked != MotionEventActions.Move) _from = null;
+            else if (Math.Max(Math.Abs(e.GetX() - from.GetX()), Math.Abs(e.GetY() - from.GetY())) > Context!.Dp(CircleView.Drawn))
+            {
+                (_from, _drawing) = (null, true);
+                // Or it would count as a tap in the end.
+                var over = MotionEvent.Obtain(e)!;
+                over.Action = MotionEventActions.Cancel;
+                base.DispatchTouchEvent(over);
+                over.Recycle();
+                if (CanDraw) Drawing?.Invoke();
+                Circle.OnTouchEvent(from);
+                Circle.OnTouchEvent(e);
+                return true;
+            }
+        }
+        return base.DispatchTouchEvent(e);
     }
 
     // ----- growing into the app

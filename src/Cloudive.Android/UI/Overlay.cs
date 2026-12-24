@@ -40,6 +40,8 @@ internal sealed class Overlay : ICurtain
     private string _note = "";
     private string? _look;
     private long _takenOverAt = -Moment, _backAt = -Moment;
+    private (Bitmap Screen, Task<ScreenMap> Map)? _behind;
+    private int _typing;
 
     public SkyView Sky { get; }
     public event Action<string>? Submitted;
@@ -100,6 +102,17 @@ internal sealed class Overlay : ICurtain
         _sheet.ReadAloudChanged += on => ReadAloudChanged?.Invoke(on);
         _sheet.Circle.Picked += _ => { _note = ""; if (_shows == SheetShows.Answer) _shows = SheetShows.Circle; Refresh(); };
         _sheet.Circle.Touched += CloseKeyboard;
+        _sheet.Drawing += () =>
+        {
+            if (_behind is not var (screen, map))
+            {
+                // It has to be looked at first, so this one only gets it ready to be drawn on.
+                QuickClicked?.Invoke(Quick.Circle);
+                return;
+            }
+            _behind = null;
+            BeginCircle(screen, map.IsCompletedSuccessfully ? map.Result : ScreenMap.Empty, dimmed: 0.5f);
+        };
         _sheet.Dismissed += Dismiss;
         _sheet.ReplyClicked += () =>
         {
@@ -166,6 +179,7 @@ internal sealed class Overlay : ICurtain
         _sheetLayer.Drop();
         _watchLayer.Drop();
         _sheet.Circle.Forget();
+        ForgetBehind();
         _windows.RemoveView(Sky);
     }
 
@@ -239,18 +253,46 @@ internal sealed class Overlay : ICurtain
     public bool Circling => _circled;
     public CircleView Circle => _sheet.Circle;
 
+    /// <summary>Whether there's nothing of Cloudive's on the screen, not even on its way out.</summary>
+    public bool Clear => !_sheetLayer.Seen && !_pillLayer.Seen && Sky.Visibility != ViewStates.Visible;
+
+    /// <summary>Keeps what's behind the panel for as long as that's open to write in, so that it can be drawn on at once.</summary>
+    public void KeepBehind(Bitmap screen, Task<ScreenMap> map)
+    {
+        ForgetBehind();
+        _behind = (screen, map);
+        // The panel may be gone again, or be about something else.
+        if (!WantsBehind) ForgetBehind();
+    }
+
+    private bool WantsBehind => !_removed && !_away && !Busy && _shows is SheetShows.Compose or SheetShows.Listen;
+
+    private void ForgetBehind()
+    {
+        _behind?.Screen.Dispose();
+        _behind = null;
+    }
+
+    /// <summary>An app has come to the front. Going home leaves the panel open, and then it's no longer what was there.</summary>
+    public void OnFront(string app)
+    {
+        if (_behind is { Map: { IsCompletedSuccessfully: true, Result.App: { Length: > 0 } was } } && was != app) ForgetBehind();
+    }
+
     /// <param name="screen">What's on the screen. It's let go of when this closes.</param>
     /// <param name="map">What was where on it.</param>
-    public void BeginCircle(Bitmap screen, ScreenMap map)
+    /// <param name="dimmed">How much darker the panel had already made it.</param>
+    public void BeginCircle(Bitmap screen, ScreenMap map, float dimmed = 0)
     {
         if (_removed || _away || _shows == SheetShows.Question)
         {
             screen.Dispose();
             return;
         }
-        if (_listening) VoiceChanged?.Invoke(false);
         (_circled, _shows, _note) = (true, SheetShows.Circle, "");
-        _sheet.Circle.Begin(screen, map);
+        _sheet.Circle.Begin(screen, map, dimmed);
+        // Not before, because the panel closes along with the microphone while it's only there for that.
+        if (_listening) VoiceChanged?.Invoke(false);
         Refresh();
     }
 
@@ -266,6 +308,7 @@ internal sealed class Overlay : ICurtain
     public void OnTurned()
     {
         PlacePill();
+        ForgetBehind();
         if (_circled) Close();
     }
 
@@ -495,6 +538,7 @@ internal sealed class Overlay : ICurtain
     private void Refresh()
     {
         if (_removed) return;
+        if (!WantsBehind) ForgetBehind();
         var open = Open && !_away;
         if (open)
         {
@@ -599,18 +643,20 @@ internal sealed class Overlay : ICurtain
 
     private void OpenKeyboard(int tries = 0)
     {
-        var input = _sheet.Input;
+        var (input, typing) = (_sheet.Input, _typing);
         input.RequestFocus();
         // The window has to have become focusable first, which takes a moment.
         _main.PostDelayed(() =>
         {
-            if (_shows is not (SheetShows.Compose or SheetShows.Circle) || tries > 8) return;
+            // It may have been closed again by then, such as to draw.
+            if (_shows is not (SheetShows.Compose or SheetShows.Circle) || tries > 8 || typing != _typing) return;
             if (!input.HasWindowFocus || Keyboard?.ShowSoftInput(input, ShowFlags.Implicit) != true) OpenKeyboard(tries + 1);
         }, tries == 0 ? 40 : 70);
     }
 
     private void CloseKeyboard()
     {
+        _typing++;
         // What was typed in may be gone from the panel already, and the focus with it.
         if (!_sheet.Input.HasFocus && _sheet.RootWindowInsets?.IsVisible(WindowInsets.Type.Ime()) != true) return;
         Keyboard?.HideSoftInputFromWindow(_sheet.WindowToken, HideSoftInputFlags.None);
@@ -630,6 +676,8 @@ internal sealed class Overlay : ICurtain
         public event Action? Gone;
         /// <summary>Whether it's on the screen and staying there.</summary>
         public bool There { get; private set; }
+        /// <summary>Whether it's on the screen, if only until it has left.</summary>
+        public bool Seen => _attached;
 
         /// <summary>Puts it on the screen, and says whether it wasn't there yet.</summary>
         public bool Come()

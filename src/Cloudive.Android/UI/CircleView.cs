@@ -37,6 +37,8 @@ internal sealed class CircleView : View
     private ScreenMap? _map;
 
     public Bitmap? Screen => _screen;
+    /// <summary>What was where on it.</summary>
+    public ScreenMap? Map => _map;
     public Rectangle? Part => _part is { } p ? Rectangle.FromLTRB((int)p.Left, (int)p.Top, (int)MathF.Ceiling(p.Right), (int)MathF.Ceiling(p.Bottom)) : null;
 
     public CircleView(Context context) : base(context) => ContentDescription = "The screen, to circle something on";
@@ -49,12 +51,13 @@ internal sealed class CircleView : View
     }
 
     /// <param name="screen">What's on the screen now, so that it looks as if nothing has changed.</param>
-    public void Begin(Bitmap screen, ScreenMap map)
+    /// <param name="dimmed">How much darker the screen already is, from 0 to 1.</param>
+    public void Begin(Bitmap screen, ScreenMap map, float dimmed = 0)
     {
         Forget();
         _map = map;
         (_screen, _wantsThere, _came) = (screen, 1, SystemClock.UptimeMillis());
-        (_there, _last) = (Motion.On ? 0 : 1, 0);
+        (_there, _last) = (Motion.On ? dimmed : 1, 0);
         Visibility = ViewStates.Visible;
         Invalidate();
     }
@@ -63,7 +66,7 @@ internal sealed class CircleView : View
     public void Forget()
     {
         _screen?.Dispose();
-        (_screen, _part, _doing, _lift, _wantsLift, _picked, _inked, _wantsThere) = (null, null, Doing.Nothing, 0, 0, 0, 0, 0);
+        (_screen, _map, _part, _doing, _lift, _wantsLift, _picked, _inked, _wantsThere) = (null, null, null, Doing.Nothing, 0, 0, 0, 0, 0);
         _points.Clear();
         _stroke.Rewind();
         Visibility = ViewStates.Gone;
@@ -169,10 +172,13 @@ internal sealed class CircleView : View
         _points.Add(new PointF(x, y));
     }
 
+    /// <summary>How far a finger has to go for it to be drawing, in dp. Anything less is a tap.</summary>
+    public const int Drawn = 24;
+
     private void Finish()
     {
         float left = _points.Min(p => p.X), right = _points.Max(p => p.X), top = _points.Min(p => p.Y), bottom = _points.Max(p => p.Y), unit = Context!.Dp(1);
-        if (right - left > 24 * unit || bottom - top > 24 * unit)
+        if (right - left > Drawn * unit || bottom - top > Drawn * unit)
         {
             _picked = 0;
             // A line under or through some words is about the words.

@@ -31,9 +31,10 @@ public sealed class AssistActivity : Activity
         else Summon();
     }
 
-    private void Summon()
+    /// <param name="unlocked">Whether the lock screen has only just gone.</param>
+    private void Summon(bool unlocked = false)
     {
-        if (CloudiveService.Current is { } service) service.Summon(circle: Intent?.Action == Circle);
+        if (CloudiveService.Current is { } service) service.Summon(circle: Intent?.Action == Circle, peek: !unlocked);
         // It can't do anything until it's turned on, which that screen explains.
         else StartActivity(new Intent(this, typeof(SettingsActivity)).AddFlags(ActivityFlags.NewTask));
         Finish();
@@ -41,7 +42,7 @@ public sealed class AssistActivity : Activity
 
     private sealed class Unlocking(AssistActivity assist) : KeyguardManager.KeyguardDismissCallback
     {
-        public override void OnDismissSucceeded() => assist.Summon();
+        public override void OnDismissSucceeded() => assist.Summon(unlocked: true);
         public override void OnDismissCancelled() => assist.Finish();
         public override void OnDismissError() => assist.Finish();
     }
