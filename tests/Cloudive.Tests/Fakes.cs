@@ -60,6 +60,7 @@ internal sealed class FakeDesktop : IDesktop
     public List<ComputerAction> Performed { get; } = [];
     public ActionTarget Target { get; set; } = new("notepad", "");
     public Func<ComputerAction, CancellationToken, Task>? OnPerform { get; set; }
+    public Func<Task>? OnSettle { get; set; }
     public int Releases { get; private set; }
 
     public ScreenView View { get; } = new(new Rectangle(0, 0, 200, 100), 1920);
@@ -68,7 +69,11 @@ internal sealed class FakeDesktop : IDesktop
     private static Shot Picture => new([1, 2, 3], "image/jpeg", 200, 100);
     public Task<Shot> CaptureAsync(CancellationToken ct) => Task.FromResult(Picture);
     public Task<Shot> CaptureCloseUpAsync(Px a, Px b, CancellationToken ct) => Task.FromResult(Picture);
-    public Task<Shot> CaptureSettledAsync(CancellationToken ct) => Task.FromResult(Picture);
+    public async Task<Shot> CaptureSettledAsync(CancellationToken ct)
+    {
+        if (OnSettle is not null) await OnSettle();
+        return Picture;
+    }
     public Task<ActionTarget> InspectAsync(ComputerAction action) => Task.FromResult(Target);
     public void ReleaseAll() => Releases++;
 

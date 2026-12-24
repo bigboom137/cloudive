@@ -11,6 +11,7 @@ public sealed record AgentStatus(AgentPhase Phase, string Text);
 /// <summary>What the loop needs from the user interface. Calls arrive on background threads.</summary>
 public interface IAgentUi
 {
+    /// <summary>Mustn't wait for another thread.</summary>
     void Status(AgentStatus status);
     void Say(string text);
     void Fail(string message);
@@ -46,6 +47,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     private IConversation? _conversation;
     private bool _running;
     private AgentPhase _phase = AgentPhase.Idle;
+    private string _doing = "";
     private CancellationTokenSource _stop = new();
     private CancellationTokenSource _redirect = new();
     private CancellationTokenSource _hands = new();
@@ -112,8 +114,8 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
             if (activity == UserActivity.Move && DateTime.UtcNow < _graceUntil) return;
             _takenOver = true;
             CloseGate();
+            ui.Status(new AgentStatus(AgentPhase.TakenOver, "You're in control"));
         }
-        ui.Status(new AgentStatus(AgentPhase.TakenOver, "You're in control"));
         if (options.ResumeAfter is { } quiet) _ = ResumeWhenQuietAsync(quiet);
     }
 
@@ -121,6 +123,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     {
         lock (_sync)
         {
+            if (_takenOver) ui.Status(new AgentStatus(_phase, _doing));
             _takenOver = false;
             _graceUntil = DateTime.UtcNow.AddSeconds(1);
             OpenGateIfClear();
@@ -171,8 +174,12 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
 
     private void SetPhase(AgentPhase phase, string text)
     {
-        lock (_sync) _phase = phase;
-        ui.Status(new AgentStatus(phase, text));
+        lock (_sync)
+        {
+            (_phase, _doing) = (phase, text);
+            // It may still be finishing something, but until it's told to carry on, the person has control.
+            if (!_takenOver || phase is not (AgentPhase.Thinking or AgentPhase.Acting)) ui.Status(new AgentStatus(phase, text));
+        }
     }
 
     /// <summary>Waits while the person has control. Returns whether it had to.</summary>

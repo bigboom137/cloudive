@@ -30,9 +30,14 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private AgentSession _session = null!;
     private Overlay _overlay = null!;
     private PhoneListener _voice = null!;
+    private IslandLink _island = null!;
     private Summoner? _summoner;
     private string _lastAnswer = "";
     private bool _rebuild;
+    /// <summary>When a finger last came down on the island, and when one last got in the way of the agent's own touch.</summary>
+    private long _islandTouched = -Together, _interrupted = -Together;
+    /// <summary>How far apart two reports of the same touch can be.</summary>
+    private const long Together = 400;
     private (UiMode, int, float) _style;
 
     protected override void OnServiceConnected()
@@ -41,12 +46,17 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         // Android can connect it again without having let go of it.
         if (Current is not null) TearDown();
         _settings = PhoneSettings.Current;
+        _island = new IslandLink(this);
         BuildOverlay();
         _desktop = new PhoneDesktop(this, new Curtain(this), () => _settings.Provider.MaxImageEdge);
         _session = new AgentSession(_desktop, this, _options, () =>
             _settings.Provider.NewConversation(PhoneSettings.GetKey(_settings.Provider), _settings.CustomInstructions, _settings.Speed));
         _desktop.ActingAt += at => _main.Post(() => _overlay.Sky.Flash(at));
-        _desktop.Interrupted += () => _session.OnUserActivity(UserActivity.Click);
+        _desktop.Interrupted += () =>
+        {
+            _session.OnUserActivity(UserActivity.Click);
+            _main.Post(() => { _interrupted = SystemClock.UptimeMillis(); CarryOnIfIsland(); });
+        };
 
         _voice = new PhoneListener(this);
         _voice.Heard += text => { _overlay.Echo(text, finished: true); Submit(text); };
@@ -61,11 +71,37 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         ApplySettings();
         AccessibilityButtonController.RegisterAccessibilityButtonCallback(_summoner = new Summoner(this));
         Current = this;
+
+        _island.Touched += () => { _islandTouched = SystemClock.UptimeMillis(); CarryOnIfIsland(); };
+        _island.StopClicked += () => _overlay.StopOrHush();
+        _island.ResumeClicked += () => _session.Resume();
+        _island.AskClicked += () => { if (!_overlay.Open) Summon(); };
+        _island.ListenClicked += () => { if (!_overlay.Open) SetVoice(true, aside: _island.HasRoom); };
+        _island.Open();
+    }
+
+    private bool IslandTouched => SystemClock.UptimeMillis() - _islandTouched < Together;
+
+    /// <summary>A finger on the island is there to look or to press something. It drops the agent's touch, but isn't taking over.</summary>
+    private void CarryOnIfIsland()
+    {
+        if (!IslandTouched || SystemClock.UptimeMillis() - _interrupted >= Together) return;
+        _interrupted = -Together;
+        // Once what it was doing has come to an end.
+        _main.PostDelayed(() => { if (Current is not null && !_overlay.Open) _session.Resume(); }, 300);
+    }
+
+    private void TouchedOutside(bool finger)
+    {
+        if (!finger && _desktop.Touching) return;
+        if (!_island.HasRoom) _session.OnUserActivity(UserActivity.Click);
+        // It may have been the island that was touched, which takes a moment to say so.
+        else _main.PostDelayed(() => { if (Current is not null && !IslandTouched) _session.OnUserActivity(UserActivity.Click); }, 90);
     }
 
     private void BuildOverlay()
     {
-        _overlay = new Overlay(this, _settings, _options.ShowMe);
+        _overlay = new Overlay(this, _settings, _island, _options.ShowMe);
         _overlay.Submitted += text => { _overlay.Sky.ClearCaption(); Submit(text); };
         _overlay.StopClicked += () => _session.Stop();
         _overlay.ResumeClicked += () => _session.Resume();
@@ -73,8 +109,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.NewTaskClicked += NewTask;
         _overlay.ShowMeChanged += on => _options.ShowMe = on;
         _overlay.ComposingChanged += on => _session?.SetComposing(on);
-        _overlay.VoiceChanged += SetVoice;
-        _overlay.TouchedOutside += () => { if (!_desktop.Touching) _session.OnUserActivity(UserActivity.Click); };
+        _overlay.VoiceChanged += on => SetVoice(on);
+        _overlay.TouchedOutside += TouchedOutside;
     }
 
     private void Submit(string text)
@@ -85,6 +121,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
             return;
         }
         _overlay.Close();
+        _island.Connect();
         _ = _session.SubmitAsync(text);
     }
 
@@ -97,7 +134,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.Sky.ClearCaption();
     }
 
-    private void SetVoice(bool on)
+    /// <param name="aside">Whether to listen without opening the panel.</param>
+    private void SetVoice(bool on, bool aside = false)
     {
         if (!on)
         {
@@ -112,7 +150,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         }
         else
         {
-            _overlay.SetVoice(true, ready: false);
+            _overlay.SetVoice(true, ready: false, aside);
             _voice.Start();
         }
     }
@@ -126,6 +164,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>What the accessibility shortcut does: opens the panel, or closes it.</summary>
     internal void Summon()
     {
+        _island.Connect();
         if (_overlay.Summon(_settings.Ready) && _settings.OpensListening && !_session.Running) SetVoice(true);
     }
 
@@ -195,6 +234,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _session.Reset();
         _voice.Stop();
         _overlay.Remove();
+        _island.Dispose();
         if (_summoner is not null) AccessibilityButtonController.UnregisterAccessibilityButtonCallback(_summoner);
     }
 
@@ -224,7 +264,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         public Task LiftAsync() => service._overlay.LiftAsync();
         public void Drop() => service._overlay.Drop();
-        public Task<IDisposable> MakeWayAsync(System.Drawing.Rectangle area) => service._overlay.MakeWayAsync(area);
+        public Task<IWay> MakeWayAsync(System.Drawing.Rectangle area) => service._overlay.MakeWayAsync(area);
     }
 
     /// <summary>Android's accessibility shortcut: both volume keys, a swipe with two fingers, or a button, whichever the person ticked. Android counts Cloudive as turned on while one of them is.</summary>

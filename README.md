@@ -38,6 +38,8 @@ To connect it to your PC, open Settings in Cloudive for Windows, find **Your pho
 
 Cloudive stays off your screen until you use the shortcut. A panel then comes up to type or talk to it, and a tap beside it, going back or the shortcut again closes it. In Cloudive's settings, you can have it open listening instead of ready to type. During a task, a small strip at the top shows what it's doing, with a stop button. Tap the strip to send another message, or drag it up or down to move it. Touch the screen anywhere else to take over. The microphone turns itself off after 20 seconds of quiet. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
 
+If you use the Material Island app, version 1.4 or later, Cloudive's status shows in the island around the camera instead of in the strip. Expand it for the stop button and to send a message. Its quick panel also has buttons to ask Cloudive something and to talk to it. There's nothing to set up beyond turning both on in Accessibility settings. The strip comes back where the island doesn't go, such as in landscape.
+
 ## Use it
 
 - **Type or talk.** Once the microphone is on, it keeps listening until you turn it off or hide the bar. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.

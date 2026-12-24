@@ -101,6 +101,36 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task Taking_over_while_it_looks_at_the_result_still_shows()
+    {
+        var (looking, look, answer) = (new TaskCompletionSource(), new TaskCompletionSource(), new TaskCompletionSource());
+        _desktop.OnSettle = () =>
+        {
+            looking.TrySetResult();
+            return look.Task;
+        };
+        var model = new FakeConversation(Calls(Click()), async ct =>
+        {
+            await answer.Task.WaitAsync(ct);
+            return await Says("ok")(ct);
+        });
+        var session = Session(model);
+        var run = session.SubmitAsync("x");
+        await looking.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        session.OnUserActivity(UserActivity.Click);
+        look.SetResult();
+        await Task.Delay(100);
+        Assert.Equal(AgentPhase.TakenOver, _ui.Statuses.Last().Phase);
+
+        session.Resume();
+        Assert.Equal(AgentPhase.Thinking, _ui.Statuses.Last().Phase);
+        answer.SetResult();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(AgentPhase.Idle, _ui.Statuses.Last().Phase);
+    }
+
+    [Fact]
     public async Task Carries_on_by_itself_after_a_quiet_spell_when_asked_to()
     {
         _options.ResumeAfter = TimeSpan.FromMilliseconds(300);

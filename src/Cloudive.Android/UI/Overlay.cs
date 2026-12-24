@@ -25,9 +25,10 @@ internal sealed class Overlay : ICurtain
     private readonly IWindowManager _windows;
     private readonly PhoneSettings _settings;
     private readonly Handler _main = new(Looper.MainLooper!), _quiet = new(Looper.MainLooper!), _goodbye = new(Looper.MainLooper!);
+    private readonly IslandLink _island;
     private readonly PillView _pill;
     private readonly SheetView _sheet;
-    private readonly Layer _pillLayer, _sheetLayer;
+    private readonly Layer _pillLayer, _sheetLayer, _watchLayer;
     private readonly WindowManagerLayoutParams _skyPlace;
     private AgentPhase _phase = AgentPhase.Idle;
     private SheetShows _shows;
@@ -42,22 +43,23 @@ internal sealed class Overlay : ICurtain
     public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked;
     public event Action<bool>? ShowMeChanged, VoiceChanged, ComposingChanged;
     /// <summary>Something other than the pill was touched, by the person or by the agent.</summary>
-    public event Action? TouchedOutside;
+    /// <summary>Says whether it was certainly a finger. If not, it may have been the agent.</summary>
+    public event Action<bool>? TouchedOutside;
 
-    public Overlay(Context context, PhoneSettings settings, bool showMe)
+    public Overlay(Context context, PhoneSettings settings, IslandLink island, bool showMe)
     {
-        (_context, _settings) = (context, settings);
+        (_context, _settings, _island) = (context, settings, island);
         _windows = context.GetSystemService(Context.WindowService).JavaCast<IWindowManager>()!;
         Sky = new SkyView(context);
         _skyPlace = NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchable | WindowManagerFlags.LayoutNoLimits, "Cloudive captions");
 
         _pill = new PillView(context);
-        _pill.StopClicked += () => { if (Busy) Stop(); else VoiceChanged?.Invoke(false); };
+        _pill.StopClicked += StopOrHush;
         _pill.ResumeClicked += () => ResumeClicked?.Invoke();
         _pill.View.Touch += (_, e) =>
         {
             e.Handled = false;
-            if (e.Event?.Action == MotionEventActions.Outside && _pillLayer!.There) TouchedOutside?.Invoke();
+            if (e.Event?.Action == MotionEventActions.Outside && _pillLayer!.There) TouchedOutside?.Invoke(IsFinger(e.Event));
         };
         _pill.Grip.SetOnTouchListener(new Dragger(this));
         _pill.Grip.Click += (_, _) => { if (_shows == SheetShows.Nothing && !_leaving) Compose(); };
@@ -80,7 +82,16 @@ internal sealed class Overlay : ICurtain
         };
         _sheet.Answered += yes => _answer?.TrySetResult(yes);
         _sheetLayer = new Layer(this, _sheet, NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable, "Cloudive panel"));
+        // While the island takes the pill's place, there's still something that has to notice touches and keep the phone on.
+        var watcher = new View(context);
+        watcher.Touch += (_, e) =>
+        {
+            e.Handled = false;
+            if (e.Event?.Action == MotionEventActions.Outside && _watchLayer!.There) TouchedOutside?.Invoke(IsFinger(e.Event));
+        };
+        _watchLayer = new Layer(this, watcher, NewPlace(1, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchModal | WindowManagerFlags.WatchOutsideTouch | WindowManagerFlags.KeepScreenOn, "Cloudive watcher"));
         _windows.AddView(Sky, _skyPlace);
+        _island.RoomChanged += Refresh;
     }
 
     private static WindowManagerLayoutParams NewPlace(int size, WindowManagerFlags flags, string title)
@@ -103,17 +114,25 @@ internal sealed class Overlay : ICurtain
     {
         // The session still reports that it has ended, after the windows are gone.
         _removed = true;
+        _island.RoomChanged -= Refresh;
+        _island.Show(IslandPhase.Nothing);
         _quiet.RemoveCallbacksAndMessages(null);
         _goodbye.RemoveCallbacksAndMessages(null);
         _answer?.TrySetCanceled();
         _pillLayer.Drop();
         _sheetLayer.Drop();
+        _watchLayer.Drop();
         _windows.RemoveView(Sky);
     }
 
     // ----- what's going on
 
     private bool Busy => _phase != AgentPhase.Idle;
+    /// <summary>Touches made by an app don't come from a device.</summary>
+    private static bool IsFinger(MotionEvent touch) => touch.DeviceId >= 0;
+
+    /// <summary>Whether what's going on is shown at the top of the screen, by the pill or by the island.</summary>
+    private bool Aside => _pillLayer.There || _watchLayer.There;
     /// <summary>Whether the panel is up, and mustn't be replaced by one in other colors.</summary>
     public bool Open => _shows != SheetShows.Nothing;
 
@@ -164,6 +183,13 @@ internal sealed class Overlay : ICurtain
         if (_listening && !Busy) VoiceChanged?.Invoke(false);
     }
 
+    /// <summary>The button on the pill, and the one on the island.</summary>
+    public void StopOrHush()
+    {
+        if (Busy) Stop();
+        else VoiceChanged?.Invoke(false);
+    }
+
     private void Stop()
     {
         // Nothing to celebrate.
@@ -199,7 +225,7 @@ internal sealed class Overlay : ICurtain
         if (changed) WaitForWords();
         if (!on) _speaking = false;
         if (on && Busy && _shows == SheetShows.Compose) _shows = SheetShows.Nothing;
-        else if (on && !Busy && !aside && _shows is SheetShows.Nothing or SheetShows.Compose && !(_shows == SheetShows.Nothing && _pillLayer.There)) _shows = SheetShows.Listen;
+        else if (on && !Busy && !aside && _shows is SheetShows.Nothing or SheetShows.Compose && !(_shows == SheetShows.Nothing && Aside)) _shows = SheetShows.Listen;
         else if (!on && _shows == SheetShows.Listen) _shows = SheetShows.Nothing;
         Refresh();
     }
@@ -290,9 +316,22 @@ internal sealed class Overlay : ICurtain
             _sheetLayer.Go(_sheet.Leave);
         }
 
-        if (!Open && (Busy || _listening || _leaving))
+        var going = !Open && (Busy || _listening || _leaving);
+        var text = Busy ? _status : _leaving ? "Done" : _ready ? "Listening" : "Getting ready";
+        // The island is told even while it has no room, because it may have some again before this is over.
+        _island.Show(!going ? IslandPhase.Nothing : _phase switch
         {
-            var text = Busy ? _status : _leaving ? "Done" : _ready ? "Listening" : "Getting ready";
+            AgentPhase.Idle => _leaving ? IslandPhase.Done : IslandPhase.Listening,
+            AgentPhase.Thinking => IslandPhase.Thinking,
+            AgentPhase.TakenOver => IslandPhase.Paused,
+            AgentPhase.YourTurn => IslandPhase.YourTurn,
+            _ => IslandPhase.Acting,
+        }, going ? text : "", going && _speaking);
+        if (going && _island.HasRoom) _watchLayer.Come();
+        else _watchLayer.Drop();
+
+        if (going && !_island.HasRoom)
+        {
             _pill.Show(_leaving && !Busy ? null : _phase, text, _listening, _speaking);
             if (!_dragging) PlacePill();
             if (_pillLayer.Come())
@@ -455,7 +494,8 @@ internal sealed class Overlay : ICurtain
     }
 
     /// <summary>Waits for a change to be drawn and to reach the screen, however busy the phone is.</summary>
-    private async Task DrawnAsync()
+    /// <param name="also">Something else that has to be done by then.</param>
+    private async Task DrawnAsync(Task? also = null)
     {
         for (var i = 0; i < 2; i++)
         {
@@ -464,6 +504,7 @@ internal sealed class Overlay : ICurtain
             // There are no frames while the screen is off.
             await Task.WhenAny(frame.Task, Task.Delay(250));
         }
+        if (also is not null) await also;
         await Task.Delay(45);
     }
 
@@ -484,15 +525,17 @@ internal sealed class Overlay : ICurtain
             // Not with Alpha, which the views are using to come and go.
             foreach (var view in Views) view.TransitionAlpha = 0;
         });
-        await DrawnAsync();
+        await DrawnAsync(_island.LiftAsync(true));
     }
 
     public void Drop() => _main.Post(() =>
     {
-        if (_lifted > 0 && --_lifted == 0) foreach (var view in Views) view.TransitionAlpha = 1;
+        if (_lifted == 0 || --_lifted > 0) return;
+        foreach (var view in Views) view.TransitionAlpha = 1;
+        _ = _island.LiftAsync(false);
     });
 
-    public async Task<IDisposable> MakeWayAsync(Rectangle area)
+    public async Task<IWay> MakeWayAsync(Rectangle area)
     {
         var slack = _context.Dp(12);
         var inTheWay = false;
@@ -501,8 +544,11 @@ internal sealed class Overlay : ICurtain
             inTheWay = new[] { _pillLayer, _sheetLayer }.Any(layer => layer.Covers() is { IsEmpty: false } covers && Rectangle.Inflate(covers, slack, slack).IntersectsWith(area));
             if (inTheWay) LetThrough(true);
         });
-        if (inTheWay) await DrawnAsync();
-        return new Way(this);
+        var island = _island.MakeWayAsync(area);
+        if (inTheWay) await DrawnAsync(island);
+        // It does the same, and says whether it had to.
+        else if (await island) await Task.Delay(45);
+        return new Way(this, await island);
     }
 
     private void LetThrough(bool on)
@@ -516,9 +562,26 @@ internal sealed class Overlay : ICurtain
         }
     }
 
-    private sealed class Way(Overlay overlay) : IDisposable
+    /// <param name="pastIsland">Whether the island was there.</param>
+    private sealed class Way(Overlay overlay, bool pastIsland) : IWay
     {
-        public void Dispose() => overlay._main.Post(() => overlay.LetThrough(false));
+        private int _caught = overlay._island.Caught;
+
+        public async Task<bool> CaughtAsync(int touches)
+        {
+            if (!pastIsland) return false;
+            // It takes a moment to say so.
+            await Task.Delay(60);
+            var before = _caught;
+            _caught = overlay._island.Caught;
+            return _caught - before >= touches;
+        }
+
+        public void Dispose()
+        {
+            overlay._main.Post(() => overlay.LetThrough(false));
+            _ = overlay._island.MakeWayAsync(null);
+        }
     }
 
     /// <summary>Tells a tap on the pill from dragging it up or down.</summary>

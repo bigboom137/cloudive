@@ -19,7 +19,13 @@ internal interface ICurtain
     Task LiftAsync();
     void Drop();
     /// <summary>Lets touches in this area go through to the app underneath until the result is disposed.</summary>
-    Task<IDisposable> MakeWayAsync(Rectangle area);
+    Task<IWay> MakeWayAsync(Rectangle area);
+}
+
+internal interface IWay : IDisposable
+{
+    /// <summary>Whether that many touches, all there were since the last time this was asked, got caught on the way after all.</summary>
+    Task<bool> CaughtAsync(int touches);
 }
 
 /// <summary>The phone as the agent sees it: takes screenshots, touches and types through Android's accessibility service.</summary>
@@ -264,10 +270,16 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         ct.ThrowIfCancellationRequested();
         ActingAt?.Invoke(touches[0].From);
 
-        var strokes = touches.Select(t => new Stroke(PathOf(t.From, t.To), t.Start, t.Length, hold)).ToArray();
-        await SendAsync(strokes);
-        // Not cancelled in between, because that would leave a finger down.
-        if (hold) await SendAsync([strokes[0].ContinueStroke(PathOf(touches[0].To, touches[0].To), 0, 110, false)!]);
+        for (var tries = 0; ; tries++)
+        {
+            var strokes = touches.Select(t => new Stroke(PathOf(t.From, t.To), t.Start, t.Length, hold)).ToArray();
+            await SendAsync(strokes);
+            // Not cancelled in between, because that would leave a finger down.
+            if (hold) await SendAsync([strokes[0].ContinueStroke(PathOf(touches[0].To, touches[0].To), 0, 110, false)!]);
+            if (tries == 2 || !await way.CaughtAsync(touches.Count)) break;
+            // The app never got any of it, so it's no different from the first time.
+            ct.ThrowIfCancellationRequested();
+        }
         _last = touches[^1].To;
     }
 
