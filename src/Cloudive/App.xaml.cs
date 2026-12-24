@@ -21,6 +21,7 @@ public partial class App : Application, IAgentUi
     private EdgeGlow _glow = null!;
     private IDesktop _desktop = null!;
     private SettingsWindow? _settingsWindow;
+    private AnswerWindow? _answerWindow;
     private ForegroundTracker _foreground = null!;
     private UserInputMonitor _monitor = null!;
     private VoiceListener _voice = null!;
@@ -81,6 +82,7 @@ public partial class App : Application, IAgentUi
         _bar.NewTaskClicked += NewTask;
         _bar.HideClicked += Hide;
         _bar.QuitClicked += Shutdown;
+        _bar.AnswerWanted += text => ShowAnswer(text, focus: true);
         _bar.ShowMeChanged += on => _options.ShowMe = on;
         _bar.ComposingChanged += _session.SetComposing;
         _bar.VoiceChanged += ToggleVoice;
@@ -159,6 +161,8 @@ public partial class App : Application, IAgentUi
             return;
         }
         _bar.CloseCard();
+        // It would be in the way of what's to be done next.
+        _answerWindow?.Close();
         // The app being worked on needs the keyboard back before the first screenshot.
         _foreground.Restore();
         _ = _session.SubmitAsync(text);
@@ -189,7 +193,20 @@ public partial class App : Application, IAgentUi
         _session.Reset();
         _bar.Remember("");
         _bar.CloseCard();
+        _answerWindow?.Close();
         _captions.Clear();
+    }
+
+    /// <param name="focus">Whether the person asked for it. Otherwise it leaves the keyboard to whatever they're using.</param>
+    private void ShowAnswer(string text, bool focus = false)
+    {
+        if (_answerWindow is null)
+        {
+            _answerWindow = new AnswerWindow(_settings);
+            _answerWindow.Closed += (_, _) => _answerWindow = null;
+            _answerWindow.ReplyClicked += _bar.Write;
+        }
+        _answerWindow.Present(text, focus);
     }
 
     private async void ToggleVoice(bool on)
@@ -264,6 +281,18 @@ public partial class App : Application, IAgentUi
         if (status.Phase == AgentPhase.Idle) _bar.SetHearing(false);
     });
     void IAgentUi.Say(string text) => Dispatcher.InvokeAsync(() => { _bar.Remember(text); _captions.Say(text); });
+    void IAgentUi.Answer(string text) => Dispatcher.InvokeAsync(() =>
+    {
+        _bar.Remember(text);
+        // The person can get another message in just before this.
+        if (_session.Running)
+        {
+            _captions.Say(text);
+            return;
+        }
+        _captions.Clear();
+        ShowAnswer(text);
+    });
     void IAgentUi.Fail(string message) => Dispatcher.InvokeAsync(() => _captions.Warn(message));
     Task<bool> IAgentUi.ConfirmAsync(string question, CancellationToken ct) => Dispatcher.InvokeAsync(() => _bar.ConfirmAsync(question, ct)).Task.Unwrap();
     void IAgentUi.Point(Px screenPosition, string label) => Dispatcher.InvokeAsync(() => _pointer.Pin(screenPosition, label));

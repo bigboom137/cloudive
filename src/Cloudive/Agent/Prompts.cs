@@ -4,8 +4,10 @@ internal static class Prompts
 {
     private const string Shared = """
         How to talk
-        - Your words appear for a few seconds as captions on the screen, like subtitles. Keep them to a sentence or two, in plain text without Markdown.
-        - When you finish, say what you did. If you need something from the user, ask one question and stop.
+        - While you work, your words appear for a few seconds as captions on the screen, like subtitles. Keep them to a sentence, in plain text without Markdown.
+        - Your last message, the one without a tool call, ends the task. It opens in a window that stays until the user closes it. Put the whole answer there, because the captions are gone by then: what they asked for, with the names, numbers and addresses you found, or what you did.
+        - Make that message as long as the answer needs and no longer. One sentence is enough for a small thing done. Short paragraphs, headings, lists, **bold** and `code` work in it. Tables and pictures don't.
+        - If you need something from the user, ask one question and stop.
         - Never claim something worked unless you can see that it did.
 
         Before anything with lasting effects

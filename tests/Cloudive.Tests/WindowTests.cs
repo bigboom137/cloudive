@@ -122,12 +122,7 @@ public class WindowTests
         Assert.Equal((0.0, 0.0), (bar.InnerRing.Opacity, bar.OuterRing.Opacity));
 
         bar = new BarWindow(settings);
-        bar.Remember(string.Join(" ", Enumerable.Repeat("A long answer that goes on for quite a while.", 60)));
-        bar.ShowAnswer();
-        Save(bar, "type-answer");
-        AssertCardFits(bar, bar.CloseButton);
-        bar.CloseCard();
-        Assert.Equal(0, bar.Card.Height);
+        WriteAnswers(settings);
 
         Save(new SettingsWindow(settings), "settings");
         // Tall enough to show everything without scrolling, with a provider that needs a key.
@@ -156,6 +151,7 @@ public class WindowTests
         Save(open, "settings-night");
         open.Height = 760;
         Save(open, "settings-night-top");
+        WriteAnswers(settings, "-night");
         var captions = new CaptionWindow(settings, () => Rect.Empty);
         const string Words = "I found three flights. The cheapest is $412 on TAP, leaving at 10:40 with one stop in Porto.";
         SaveScene(circleByNight, Caption(captions, Words, "caption"), "scene-night");
@@ -174,6 +170,7 @@ public class WindowTests
         {
             SwitchModes();
             ShowCaptions();
+            ShowAnswers();
         }
         FilmWeather();
     }
@@ -189,6 +186,72 @@ public class WindowTests
         Assert.Equal(words.DesiredSize.Width, window.Words.ActualWidth, 1.5);
         Assert.Equal(words.DesiredSize.Height, window.Words.ActualHeight, 1.5);
         return picture;
+    }
+
+    private const string LongAnswer = """
+        I found three flights to Lisbon on March 14. **TAP is the cheapest**, and the only one that lands before dark.
+
+        ## Flights
+        1. **TAP 204**: $412, leaves 10:40, one stop in Porto
+        2. **United 64**: $538, leaves 17:15, nonstop
+           - Checked bag included
+        3. **Iberia 6250**: $561, leaves 18:05, one stop in Madrid
+
+        ## What to know
+        - Prices are for one adult with *hand luggage only*.
+        - The booking page is at [TAP](https://www.flytap.com/en-us/).
+
+        ```
+        LIS  Humberto Delgado Airport
+        ```
+        """;
+
+    private static void WriteAnswers(AppSettings settings, string suffix = "")
+    {
+        var window = new AnswerWindow(settings);
+        window.SetAnswer("Your alarm is set for 7:00 tomorrow.");
+        window.Height = window.MinHeight;
+        Save(window, "answer-short" + suffix);
+        window.SetAnswer(LongAnswer);
+        window.Height = 640;
+        Save(window, "answer" + suffix);
+        var text = new System.Windows.Documents.TextRange(window.Answer.Document.ContentStart, window.Answer.Document.ContentEnd).Text;
+        Assert.Contains("TAP is the cheapest, and", text);
+        Assert.Contains("TAP (https://www.flytap.com/en-us/).", text);
+        Assert.DoesNotContain("*", text);
+        Assert.DoesNotContain("#", text);
+        // The buttons stay in the window, however long it is.
+        window.SetAnswer(string.Join("\n\n", Enumerable.Repeat(LongAnswer, 10)));
+        window.Height = 480;
+        Save(window, "answer-scrolls" + suffix);
+        var content = (FrameworkElement)window.Content;
+        var button = window.CloseButton.TransformToAncestor(content).TransformBounds(new Rect(window.CloseButton.RenderSize));
+        Assert.True(new Rect(0, 0, window.Width, window.Height).Contains(button));
+        Assert.True(window.Answer.ExtentHeight > window.Answer.ViewportHeight + 1000);
+    }
+
+    /// <summary>It opens as tall as it needs to be, in view, without taking the keyboard, and isn't kept in front.</summary>
+    private static void ShowAnswers()
+    {
+        var area = SystemParameters.WorkArea;
+        double Open(string text)
+        {
+            var window = new AnswerWindow(new AppSettings());
+            window.Present(text, focus: false);
+            Wait(100);
+            Assert.True(window.IsVisible && !window.IsActive && !window.Topmost);
+            Assert.InRange(window.ActualHeight, window.MinHeight, area.Height * 0.76);
+            Assert.InRange(window.Left, area.Left, area.Right - window.ActualWidth);
+            Assert.InRange(window.Top, area.Top, area.Bottom - window.ActualHeight);
+            var tall = window.ActualHeight;
+            // It can be read again while it's still open.
+            window.Present("Another answer.", focus: false);
+            Assert.Equal(tall, window.ActualHeight, 1.0);
+            window.Close();
+            return tall;
+        }
+        Assert.True(Open("Done.") < Open(LongAnswer));
+        Open(string.Join("\n\n", Enumerable.Repeat(LongAnswer, 10)));
     }
 
     private static void CutCaptions()

@@ -13,7 +13,10 @@ public interface IAgentUi
 {
     /// <summary>Mustn't wait for another thread.</summary>
     void Status(AgentStatus status);
+    /// <summary>Something to know while it works.</summary>
     void Say(string text);
+    /// <summary>The last thing it says in a task, which should stay until it's been read.</summary>
+    void Answer(string text);
     void Fail(string message);
     Task<bool> ConfirmAsync(string question, CancellationToken ct);
     void Point(Px screenPosition, string label);
@@ -199,6 +202,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     private async Task RunAsync()
     {
         var stop = _stop.Token;
+        var answer = "";
         try
         {
             desktop.SelectScreen();
@@ -220,17 +224,15 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                     continue;
                 }
 
+                // With another message already waiting, this isn't the end of it.
+                if (turn.Calls.Count == 0 && _inbox.IsEmpty)
+                {
+                    answer = turn.Text;
+                    break;
+                }
                 if (turn.Text.Length > 0) ui.Say(turn.Text);
                 if (turn.Calls.Count == 0)
                 {
-                    lock (_sync)
-                    {
-                        if (_inbox.IsEmpty)
-                        {
-                            _running = false;
-                            break;
-                        }
-                    }
                     seen = false;
                     continue;
                 }
@@ -240,7 +242,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
 
                 if (step + 1 >= options.MaxSteps)
                 {
-                    ui.Say($"I've taken {options.MaxSteps} steps, so I've paused. Say continue if you want me to keep going.");
+                    answer = $"I've taken {options.MaxSteps} steps, so I've paused. Say continue if you want me to keep going.";
                     break;
                 }
             }
@@ -270,6 +272,8 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                     _stop = new CancellationTokenSource();
                 }
             }
+            if (answer.Length > 0 && restart) ui.Say(answer);
+            else if (answer.Length > 0) ui.Answer(answer);
             if (restart) _ = Task.Run(RunAsync);
             else SetPhase(AgentPhase.Idle, "Ready");
         }

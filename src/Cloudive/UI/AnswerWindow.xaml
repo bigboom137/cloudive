@@ -1,0 +1,43 @@
+<Window x:Class="Cloudive.UI.AnswerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:Cloudive.UI"
+        Title="Cloudive's answer" Width="640" Height="480" MinWidth="380" MinHeight="240"
+        WindowStartupLocation="Manual" ShowActivated="False" Background="{DynamicResource Surface}" UseLayoutRounding="True"
+        Icon="pack://application:,,,/Cloudive;component/Assets/cloudive.ico">
+    <DockPanel>
+        <!-- A strip of sky, which the title bar takes its color from the top of. -->
+        <Grid DockPanel.Dock="Top" Height="64" ClipToBounds="True" Background="{DynamicResource SkyBand}">
+            <Canvas IsHitTestVisible="False" HorizontalAlignment="Right" Width="260">
+                <Path Stroke="{DynamicResource Stars}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M-60,20 h0.1 M-20,44 h0.1 M40,12 h0.1 M96,30 h0.1 M150,10 h0.1 M236,18 h0.1" />
+                <Path Fill="{DynamicResource FarCloud}" Opacity="0.4" Data="{StaticResource CloudOutline}" Canvas.Left="10" Canvas.Top="-6">
+                    <Path.LayoutTransform><ScaleTransform ScaleX="1.6" ScaleY="1.3" /></Path.LayoutTransform>
+                </Path>
+                <Path Fill="{DynamicResource Surface}" Data="{StaticResource CloudOutline}" Canvas.Left="96" Canvas.Top="4">
+                    <Path.LayoutTransform><ScaleTransform ScaleX="2.6" ScaleY="1.9" /></Path.LayoutTransform>
+                </Path>
+            </Canvas>
+            <TextBlock Style="{StaticResource Body}" FontSize="22" LineHeight="28" FontWeight="SemiBold" Foreground="White" Text="Answer" VerticalAlignment="Center" Margin="26,0,0,4" />
+        </Grid>
+
+        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,14">
+            <DockPanel LastChildFill="False">
+                <Button x:Name="CloseButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Close" MinWidth="88" Margin="8,0,0,0" IsCancel="True" Click="OnClose" />
+                <Button x:Name="ReplyButton" DockPanel.Dock="Right" Content="Reply" MinWidth="88" Margin="8,0,0,0" Click="OnReply" />
+                <Button x:Name="CopyButton" DockPanel.Dock="Left" Content="Copy" MinWidth="88" Click="OnCopy" />
+            </DockPanel>
+        </Border>
+
+        <!-- A text box, so that any part of it can be selected and copied. -->
+        <RichTextBox x:Name="Answer" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" FontFamily="{StaticResource UiFont}"
+                     SelectionBrush="{DynamicResource SkyBright}" Padding="20,16,14,16" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                     AutomationProperties.Name="Answer" AutomationProperties.LiveSetting="Polite">
+            <RichTextBox.Template>
+                <ControlTemplate TargetType="RichTextBox">
+                    <ScrollViewer x:Name="PART_ContentHost" Focusable="False" />
+                </ControlTemplate>
+            </RichTextBox.Template>
+        </RichTextBox>
+    </DockPanel>
+</Window>

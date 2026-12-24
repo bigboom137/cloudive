@@ -38,7 +38,7 @@ To connect it to your PC, open Settings in Cloudive for Windows, find **Your pho
 
 To open it by holding the power button, make it your phone's digital assistant: in Cloudive's settings, under **Power button**, tap **Choose the digital assistant** and pick Cloudive. It takes the place of the one you have now, such as Gemini. If holding the button still does something else, look for the power or side button in your phone's settings. Cloudive has to be turned on in Accessibility settings for this too, and on a locked phone it asks you to unlock first.
 
-Cloudive stays off your screen until you use the shortcut or hold the power button. A panel then comes up to type or talk to it, and a tap beside it, going back or doing the same again closes it. In Cloudive's settings, you can have it open listening instead of ready to type. During a task, a small strip at the top shows what it's doing, with a stop button. Tap the strip to send another message, or drag it up or down to move it. Touch the screen anywhere else to take over. The microphone turns itself off after 20 seconds of quiet. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
+Cloudive stays off your screen until you use the shortcut or hold the power button. A panel then comes up to type or talk to it, and a tap beside it, going back or doing the same again closes it. In Cloudive's settings, you can have it open listening instead of ready to type. During a task, a small strip at the top shows what it's doing, with a stop button. Tap the strip to send another message, or drag it up or down to move it. Touch the screen anywhere else to take over. When it finishes, the panel opens with its answer, to read, copy or reply to. The microphone turns itself off after 20 seconds of quiet. Speech is recognized by the phone's own service, which may send it to the company that provides it, usually Google.
 
 If you use the Material Island app, version 1.4 or later, Cloudive's status shows in the island around the camera instead of in the strip. Expand it for the stop button and to send a message. Its quick panel also has buttons to ask Cloudive something and to talk to it. There's nothing to set up beyond turning both on in Accessibility settings. The strip comes back where the island doesn't go, such as in landscape.
 
@@ -46,7 +46,8 @@ If you use the Material Island app, version 1.4 or later, Cloudive's status show
 
 - **Type or talk.** Once the microphone is on, it keeps listening until you turn it off or hide the bar. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.
 - **It stays small.** Listening, it's a circle at the top of the screen, with a ring that moves with your voice. It widens to show what it's doing. For typing, it's a short bar. Point at the circle for more buttons.
-- **Read what it says** in captions at the bottom of the screen, which clicks go straight through. Your own spoken words show there too, so you can see what it heard. To read an answer again, open the **…** menu and choose **Read the last answer**.
+- **Read what it says** in captions at the bottom of the screen while it works. Clicks go straight through them. Your own spoken words show there too, so you can see what it heard.
+- **Get the whole answer** in a window of its own when it finishes. It stays until you close it or start something else, and doesn't take the keyboard from what you're doing. You can copy it, or choose **Reply** to go on. To read it again later, open the **…** menu and choose **Read the last answer**.
 - **Move it** by dragging, or pick a position and size in Settings. The captions change size with it.
 - **Change course** at any time by sending another message.
 - **See what it's doing.** The icon is wind while the AI thinks, a racing cloud while it acts, and the sun when it's your turn. While the AI has the mouse, the pointer turns blue and the edge of the screen glows. It's a daytime sky or a night one, to match Windows, or whichever you pick in Settings.
@@ -76,7 +77,7 @@ It takes a screenshot, asks the model for the next few actions, carries them out
 | `src/Cloudive/Providers` | One adapter each for Claude, OpenAI and OpenAI-compatible APIs |
 | `src/Cloudive/Native` | Screen capture, mouse and keyboard |
 | `src/Cloudive/Voice` | Speech recognition |
-| `src/Cloudive/UI` | The bar, the captions, the pointer and Settings |
+| `src/Cloudive/UI` | The bar, the captions, the answer, the pointer and Settings |
 | `src/Cloudive/Link` | Letting your phone use this PC's Claude Code |
 | `src/Cloudive.Android` | The Android app. It shares `Agent` and `Providers` with the Windows one, and has its own screen, touch, voice and UI |
 

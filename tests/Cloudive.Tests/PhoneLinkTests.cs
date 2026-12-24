@@ -64,7 +64,8 @@ public sealed class PhoneLinkTests(ITestOutputHelper output) : IDisposable
         using var conversation = Conversation(link);
         await RunAsync(desktop, conversation);
         Assert.Empty(_ui.Failures);
-        Assert.Equal(["Tapping it.", "Done."], _ui.Said);
+        Assert.Equal(["Tapping it."], _ui.Said);
+        Assert.Equal(["Done."], _ui.Answers);
         Assert.Equal(new Px(20, 30), Assert.Single(desktop.Performed).At);
         Assert.False((bool)result!["isError"]!);
         Assert.Equal("image", result["content"]![1]!["type"]!.ToString());
@@ -175,7 +176,7 @@ public sealed class PhoneLinkTests(ITestOutputHelper output) : IDisposable
         _ = session.SubmitAsync("second");
         await run.WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Empty(_ui.Failures);
-        Assert.Equal("New plan.", Assert.Single(_ui.Said));
+        Assert.Equal("New plan.", Assert.Single(_ui.Answers));
         Assert.Equal(["user", "control_request", "user"], claude.Input.Select(i => i["type"]!.ToString()));
     }
 
@@ -197,7 +198,7 @@ public sealed class PhoneLinkTests(ITestOutputHelper output) : IDisposable
         using var second = Pc(fine.Start);
         second.Start();
         await RunAsync(new FakeDesktop(), conversation, "again");
-        Assert.Equal("Back.", Assert.Single(_ui.Said));
+        Assert.Equal("Back.", Assert.Single(_ui.Answers));
     }
 
     [Theory]

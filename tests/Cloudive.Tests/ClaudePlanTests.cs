@@ -92,7 +92,8 @@ public class ClaudePlanTests(ITestOutputHelper output)
         await new AgentSession(desktop, _ui, new AgentOptions(), () => conversation).SubmitAsync("go").WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Empty(_ui.Failures);
-        Assert.Equal(["Clicking it.", "Done."], _ui.Said);
+        Assert.Equal(["Clicking it."], _ui.Said);
+        Assert.Equal(["Done."], _ui.Answers);
         Assert.Equal(new Px(20, 30), Assert.Single(desktop.Performed).At);
         Assert.False((bool)result!["isError"]!);
         Assert.Equal("image", result["content"]![1]!["type"]!.ToString());
@@ -188,7 +189,7 @@ public class ClaudePlanTests(ITestOutputHelper output)
         await run.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Empty(_ui.Failures);
-        Assert.Equal("New plan.", Assert.Single(_ui.Said));
+        Assert.Equal("New plan.", Assert.Single(_ui.Answers));
         Assert.Equal(["user", "control_request", "user"], claude.Input.Select(i => i["type"]!.ToString()));
     }
 
@@ -213,7 +214,7 @@ public class ClaudePlanTests(ITestOutputHelper output)
         Assert.Contains("boom", Assert.Single(_ui.Failures));
         Assert.True(first.Disposed);
         await session.SubmitAsync("again").WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal("Back.", Assert.Single(_ui.Said));
+        Assert.Equal("Back.", Assert.Single(_ui.Answers));
     }
 
     /// <summary>
@@ -232,20 +233,21 @@ public class ClaudePlanTests(ITestOutputHelper output)
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         await session.SubmitAsync("Put Ada in the first name field, tick the newsletter box, then save the form.").WaitAsync(TimeSpan.FromMinutes(3));
-        output.WriteLine($"Task: {clock.Elapsed.TotalSeconds:F1}s. Said: {string.Join(" / ", _ui.Said)} Failures: {string.Join(" / ", _ui.Failures)}");
+        output.WriteLine($"Task: {clock.Elapsed.TotalSeconds:F1}s. Said: {string.Join(" / ", _ui.Said)} Answer: {string.Join(" / ", _ui.Answers)} Failures: {string.Join(" / ", _ui.Failures)}");
         Assert.Empty(_ui.Failures);
         Assert.Equal(("Ada", true, true), (desktop.Name, desktop.Ticked, desktop.Saved));
 
         // Interrupt a real reply, then check that it still knows what happened earlier.
         clock.Restart();
         _ui.Said.Clear();
+        _ui.Answers.Clear();
         var run = session.SubmitAsync("Describe everything on the screen in detail.");
         await Task.Delay(1500);
         _ = session.SubmitAsync("Never mind that. Without using any tools, which first name did you type earlier? One word.");
         await run.WaitAsync(TimeSpan.FromMinutes(2));
-        output.WriteLine($"Redirect: {clock.Elapsed.TotalSeconds:F1}s. Said: {string.Join(" / ", _ui.Said)} Failures: {string.Join(" / ", _ui.Failures)}");
+        output.WriteLine($"Redirect: {clock.Elapsed.TotalSeconds:F1}s. Said: {string.Join(" / ", _ui.Said)} Answer: {string.Join(" / ", _ui.Answers)} Failures: {string.Join(" / ", _ui.Failures)}");
         Assert.Empty(_ui.Failures);
-        Assert.Contains("Ada", _ui.Said[^1]);
+        Assert.Contains("Ada", Assert.Single(_ui.Answers));
     }
 
     /// <summary>A pretend screen with a small form on it, which reacts to clicks and typing.</summary>

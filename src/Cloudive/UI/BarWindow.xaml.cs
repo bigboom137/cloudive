@@ -13,11 +13,11 @@ public enum BarPlace { TopMiddle, TopLeft, TopRight, BottomMiddle, BottomLeft, B
 
 /// <summary>
 /// What there is to see of Cloudive while it waits or works. Listening, it's a circle that widens when it has something
-/// to show. For typing, it's a short bar. What the AI says goes in <see cref="CaptionWindow"/> instead.
+/// to show. For typing, it's a short bar. What the AI says goes in <see cref="CaptionWindow"/> and <see cref="AnswerWindow"/> instead.
 /// </summary>
 public partial class BarWindow : Window
 {
-    private enum CardShows { Nothing, Question, Setup, Answer }
+    private enum CardShows { Nothing, Question, Setup }
 
     // All of these are at the usual size.
     private const double FullWidth = 436, FullHeight = 400, Edge = 20;
@@ -38,6 +38,8 @@ public partial class BarWindow : Window
     private nint? _handle;
 
     public event Action<string>? Submitted;
+    /// <summary>The person wants to read the last answer again.</summary>
+    public event Action<string>? AnswerWanted;
     public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked, HideClicked, QuitClicked, Reshaped;
     public event Action<bool>? ShowMeChanged, VoiceChanged, ComposingChanged;
 
@@ -188,7 +190,6 @@ public partial class BarWindow : Window
         // First, so that it leaves in the shape it's in.
         _leaving = true;
         _hovered = false;
-        if (_card == CardShows.Answer) _card = CardShows.Nothing;
         Talk(false);
         Motion.To(ShellShift, TranslateTransform.YProperty, Hangs ? -30 : 30, 170, Motion.In);
         ScaleTo(0.7, 170, Motion.In);
@@ -289,7 +290,6 @@ public partial class BarWindow : Window
 
         ConfirmButtons.Visibility = If(_card == CardShows.Question);
         SetupButton.Visibility = If(_card == CardShows.Setup);
-        CloseButton.Visibility = If(_card == CardShows.Answer);
 
         var needsPerson = _phase is AgentPhase.TakenOver or AgentPhase.Confirming or AgentPhase.YourTurn;
         Body.SetResourceReference(Border.BorderBrushProperty, needsPerson ? "SunDeep" : _listening || IsActive || Working(_phase) ? "SkyBright" : "Line");
@@ -340,10 +340,8 @@ public partial class BarWindow : Window
         if (_card != CardShows.Question) OpenCard(CardShows.Nothing);
     }
 
-    /// <summary>Keeps what the AI last said, so that it can still be read once its caption has gone.</summary>
+    /// <summary>Keeps what the AI last said, so that it can still be read once it has gone from the screen.</summary>
     public void Remember(string answer) => _lastAnswer = answer;
-
-    internal void ShowAnswer() => OpenCard(CardShows.Answer, _lastAnswer);
 
     public async Task<bool> ConfirmAsync(string question, CancellationToken ct)
     {
@@ -460,7 +458,7 @@ public partial class BarWindow : Window
             return item;
         }
         Add("New task", NewTaskClicked);
-        if (_lastAnswer.Length > 0) Add("Read the last answer", ShowAnswer);
+        if (_lastAnswer.Length > 0) Add("Read the last answer", () => AnswerWanted?.Invoke(_lastAnswer));
         Add(_showMe ? "Turn off Show me mode" : "Show me where to click instead", () => ShowMeChanged?.Invoke(_showMe = !_showMe));
         menu.Items.Add(new Separator());
         Add("Settings", SettingsClicked);
@@ -488,11 +486,13 @@ public partial class BarWindow : Window
     private void OnDecline(object sender, RoutedEventArgs e) => _answer?.TrySetResult(false);
     private void OnResume(object sender, RoutedEventArgs e) => ResumeClicked?.Invoke();
     private void OnSettings(object sender, RoutedEventArgs e) => SettingsClicked?.Invoke();
-    private void OnCloseCard(object sender, RoutedEventArgs e) => CloseCard();
     private void OnSend(object sender, RoutedEventArgs e) => Submit();
     private void OnStop(object sender, RoutedEventArgs e) => StopClicked?.Invoke();
 
-    private void OnType(object sender, RoutedEventArgs e)
+    private void OnType(object sender, RoutedEventArgs e) => Write();
+
+    /// <summary>Brings it up ready to type in, even if it was listening.</summary>
+    public void Write()
     {
         Talk(false);
         Summon();

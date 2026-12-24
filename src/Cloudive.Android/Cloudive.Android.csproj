@@ -42,7 +42,7 @@
 
   <!-- The agent and the providers are the same files the Windows app is built from. -->
   <ItemGroup>
-    <Compile Include="..\Cloudive\Agent\AgentSession.cs;..\Cloudive\Agent\ComputerAction.cs;..\Cloudive\Agent\Desktop.cs;..\Cloudive\Agent\Prompts.cs;..\Cloudive\Agent\RiskGuard.cs" LinkBase="Agent" />
+    <Compile Include="..\Cloudive\Agent\AgentSession.cs;..\Cloudive\Agent\AnswerText.cs;..\Cloudive\Agent\ComputerAction.cs;..\Cloudive\Agent\Desktop.cs;..\Cloudive\Agent\Prompts.cs;..\Cloudive\Agent\RiskGuard.cs" LinkBase="Agent" />
     <Compile Include="..\Cloudive\Native\Types.cs;..\Cloudive\Native\ScreenView.cs;..\Cloudive\Native\KeyNames.cs" LinkBase="Native" />
     <Compile Include="..\Cloudive\Voice\Spoken.cs" LinkBase="Voice" />
     <Compile Include="..\Cloudive\Link\LinkProtocol.cs" LinkBase="Link" />

@@ -88,7 +88,7 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Only opens for something that has to be answered, or read in full. Everything else is a caption. -->
+            <!-- Only opens for something that has to be answered. -->
             <Border x:Name="Card" Height="0" ClipToBounds="True">
                 <!-- The outer panel lets the body be its full height even while the card is still opening. -->
                 <StackPanel>
@@ -102,7 +102,6 @@
                             <Button Content="No, don't" Margin="8,0,0,0" Click="OnDecline" />
                         </StackPanel>
                         <Button x:Name="SetupButton" Style="{StaticResource Primary}" Content="Open settings" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnSettings" />
-                        <Button x:Name="CloseButton" Content="Close" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnCloseCard" />
                     </StackPanel>
                 </StackPanel>
                 </StackPanel>

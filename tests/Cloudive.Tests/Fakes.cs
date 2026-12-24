@@ -87,6 +87,7 @@ internal sealed class FakeDesktop : IDesktop
 internal sealed class FakeUi : IAgentUi
 {
     public List<string> Said { get; } = [];
+    public List<string> Answers { get; } = [];
     public List<string> Failures { get; } = [];
     public List<string> Questions { get; } = [];
     public List<(Px At, string Label)> Pointed { get; } = [];
@@ -95,6 +96,7 @@ internal sealed class FakeUi : IAgentUi
 
     public void Status(AgentStatus status) => Statuses.Enqueue(status);
     public void Say(string text) => Said.Add(text);
+    public void Answer(string text) => Answers.Add(text);
     public void Fail(string message) => Failures.Add(message);
     public void Point(Px at, string label) => Pointed.Add((at, label));
     public void ClearPointer() { }

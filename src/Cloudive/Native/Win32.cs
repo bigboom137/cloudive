@@ -73,7 +73,7 @@ internal static partial class Win32
     public const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     public const uint GA_ROOT = 2;
-    public const uint SWP_NOSIZE = 0x0001, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
 
     public delegate nint HookProc(int code, nint wParam, nint lParam);
     public delegate void WinEventProc(nint hook, uint evt, nint hwnd, int idObject, int idChild, uint thread, uint time);

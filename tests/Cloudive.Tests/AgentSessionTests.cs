@@ -1,5 +1,6 @@
 using Cloudive.Agent;
 using Cloudive.Native;
+using Cloudive.Providers;
 using static Cloudive.Tests.FakeConversation;
 
 namespace Cloudive.Tests;
@@ -22,7 +23,7 @@ public class AgentSessionTests
         await Session(model).SubmitAsync("say hi").WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal([ActionKind.Click, ActionKind.Type], _desktop.Performed.Select(a => a.Kind));
-        Assert.Equal("Done.", Assert.Single(_ui.Said));
+        Assert.Equal("Done.", Assert.Single(_ui.Answers));
         Assert.All(model.Results[0], r => Assert.False(r.IsError));
         Assert.Equal(AgentPhase.Idle, _ui.Statuses.Last().Phase);
     }
@@ -162,7 +163,7 @@ public class AgentSessionTests
         await run.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(["first", "second"], model.UserMessages);
-        Assert.Equal("Changed.", Assert.Single(_ui.Said));
+        Assert.Equal("Changed.", Assert.Single(_ui.Answers));
     }
 
     [Fact]
@@ -195,7 +196,7 @@ public class AgentSessionTests
         Assert.False(session.Running);
 
         await session.SubmitAsync("again").WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal("Back.", Assert.Single(_ui.Said));
+        Assert.Equal("Back.", Assert.Single(_ui.Answers));
     }
 
     [Fact]
@@ -243,7 +244,7 @@ public class AgentSessionTests
         Assert.False(run.IsCompleted);
         session.OnUserActivity(UserActivity.Click);
         await run.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal("Nice.", Assert.Single(_ui.Said));
+        Assert.Equal("Nice.", Assert.Single(_ui.Answers));
     }
 
     [Fact]
@@ -253,6 +254,33 @@ public class AgentSessionTests
         var model = new FakeConversation(Enumerable.Repeat(Calls(Click()), 10).ToArray());
         await Session(model).SubmitAsync("loop").WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(3, _desktop.Performed.Count);
-        Assert.Contains("3 steps", Assert.Single(_ui.Said));
+        Assert.Contains("3 steps", Assert.Single(_ui.Answers));
+    }
+
+    [Fact]
+    public async Task Only_the_last_message_is_the_answer()
+    {
+        var model = new FakeConversation(_ => Task.FromResult(new ModelTurn("Opening it.", [new ToolCall("a", "computer", [Click()])])), Says("## Done\nIt's open."));
+        await Session(model).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Opening it.", Assert.Single(_ui.Said));
+        Assert.Equal("## Done\nIt's open.", Assert.Single(_ui.Answers));
+    }
+
+    [Fact]
+    public async Task A_reply_that_another_message_overtakes_is_not_the_answer()
+    {
+        AgentSession session = null!;
+        var model = new FakeConversation(ct => { session.SubmitAsync("and then this"); return Says("First.")(default); }, Says("Second."));
+        session = Session(model);
+        await session.SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("First.", Assert.Single(_ui.Said));
+        Assert.Equal("Second.", Assert.Single(_ui.Answers));
+    }
+
+    [Fact]
+    public async Task Nothing_said_at_the_end_opens_nothing()
+    {
+        await Session(new FakeConversation(Calls(Click()), Says(""))).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(_ui.Answers);
     }
 }

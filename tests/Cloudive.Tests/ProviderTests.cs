@@ -33,7 +33,8 @@ public class ProviderTests
         await RunAsync(new AnthropicConversation(server.Url, "k", "claude-opus-5-5", "sys", Speed.Fast));
 
         Assert.Empty(_ui.Failures);
-        Assert.Equal(["Opening it.", "All done."], _ui.Said);
+        Assert.Equal(["Opening it."], _ui.Said);
+        Assert.Equal(["All done."], _ui.Answers);
         Assert.Equal(new Px(20, 30), _desktop.Performed[0].At);
         Assert.Equal("ctrl", _desktop.Performed[0].Modifiers);
 
@@ -83,7 +84,7 @@ public class ProviderTests
         server.Reply(Claude("""{"type":"text","text":"ok"}""", "end_turn"));
         await RunAsync(new AnthropicConversation(server.Url, "k", "claude-opus-5-5", "sys", Speed.Fast));
 
-        Assert.Equal("ok", Assert.Single(_ui.Said));
+        Assert.Equal("ok", Assert.Single(_ui.Answers));
         Assert.Null(server.Requests[1].Body!["fallbacks"]);
     }
 
@@ -117,7 +118,7 @@ public class ProviderTests
         await RunAsync(new ResponsesConversation(Settings(server, Protocol.OpenAiResponses), "k", "sys", Speed.Balanced));
 
         Assert.Empty(_ui.Failures);
-        Assert.Equal("Saved.", Assert.Single(_ui.Said));
+        Assert.Equal("Saved.", Assert.Single(_ui.Answers));
         Assert.Equal([ActionKind.Click, ActionKind.Key], _desktop.Performed.Select(a => a.Kind));
         Assert.Equal("Bearer k", server.Requests[0].Headers["Authorization"]);
 

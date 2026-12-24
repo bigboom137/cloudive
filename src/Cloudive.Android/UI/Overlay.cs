@@ -71,6 +71,7 @@ internal sealed class Overlay : ICurtain
         _sheet.SetShowMe(showMe);
         _sheet.Submitted += text => { Submitted?.Invoke(text); Close(); };
         _sheet.Dismissed += Dismiss;
+        _sheet.ReplyClicked += Compose;
         _sheet.StopClicked += () => { Close(); Stop(); };
         _sheet.SettingsClicked += () => { Close(); SettingsClicked?.Invoke(); };
         _sheet.NewTaskClicked += () => { NewTaskClicked?.Invoke(); Refresh(); };
@@ -170,6 +171,24 @@ internal sealed class Overlay : ICurtain
         Refresh();
     }
 
+    /// <summary>Opens the panel to read the last answer in, unless there's something else in it.</summary>
+    public void ShowAnswer()
+    {
+        // Somebody who's already writing the next message sees it above that.
+        if (_shows == SheetShows.Compose) return;
+        if (Open || _context.GetSystemService(Context.KeyguardService) is Android.App.KeyguardManager { IsKeyguardLocked: true })
+        {
+            // It would otherwise stay on the lock screen, for anyone to read.
+            Sky.Say(_lastAnswer);
+            return;
+        }
+        Sky.ClearCaption();
+        _shows = SheetShows.Answer;
+        // Nothing in it shows that the microphone is on.
+        if (_listening) VoiceChanged?.Invoke(false);
+        Refresh();
+    }
+
     public void Close()
     {
         if (_shows is SheetShows.Nothing or SheetShows.Question) return;
@@ -203,7 +222,8 @@ internal sealed class Overlay : ICurtain
         (_phase, _status) = (status.Phase, status.Text);
         if (_phase == AgentPhase.TakenOver && was != _phase) _takenOverAt = SystemClock.UptimeMillis();
         _goodbye.RemoveCallbacksAndMessages(null);
-        _leaving = was != AgentPhase.Idle && !Busy && !_failed && !_listening;
+        // The answer says well enough that it's done.
+        _leaving = was != AgentPhase.Idle && !Busy && !_failed && !_listening && _shows != SheetShows.Answer;
         if (_leaving) _goodbye.PostDelayed(() => { _leaving = false; Refresh(); }, 1400);
         if (Busy && was == AgentPhase.Idle) _failed = false;
         if (Busy != (was != AgentPhase.Idle)) WaitForWords();
@@ -298,6 +318,7 @@ internal sealed class Overlay : ICurtain
                 SheetShows.Question => _question,
                 SheetShows.Setup => "Choose which AI does the work, and then tell it what to do.",
                 SheetShows.Compose when !Busy => _lastAnswer,
+                SheetShows.Answer => _lastAnswer,
                 _ => "",
             }, Busy);
             if (_shows == SheetShows.Listen && !_ready) _sheet.SetHeard("Getting ready…");

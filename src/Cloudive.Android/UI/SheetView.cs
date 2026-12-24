@@ -6,13 +6,14 @@ using Android.Views;
 using Android.Views.InputMethods;
 using Android.Widget;
 using Android.Window;
+using Cloudive.Agent;
 
 namespace Cloudive.UI;
 
-internal enum SheetShows { Nothing, Compose, Listen, Question, Setup }
+internal enum SheetShows { Nothing, Compose, Listen, Question, Setup, Answer }
 
 /// <summary>
-/// The panel that comes up from the bottom of the screen: to type or talk to Cloudive, and for it to ask something. It
+/// The panel that comes up from the bottom of the screen: to type or talk to Cloudive, and for it to ask something or give its answer. It
 /// covers the whole screen, so that a tap beside the panel closes it. When it's there is up to <see cref="Overlay"/>.
 /// </summary>
 internal sealed class SheetView : FrameLayout
@@ -30,10 +31,11 @@ internal sealed class SheetView : FrameLayout
     private readonly Button _newTask, _showMe;
     private int _under;
     private bool _busy, _showsWhere, _leaving;
+    private string _text = "";
     private Backer? _backer;
 
     public event Action<string>? Submitted;
-    public event Action? Dismissed, StopClicked, SettingsClicked, NewTaskClicked;
+    public event Action? Dismissed, StopClicked, SettingsClicked, NewTaskClicked, ReplyClicked;
     public event Action<bool>? ShowMeChanged, VoiceChanged, Answered;
 
     public SheetShows Shows { get; private set; }
@@ -51,7 +53,7 @@ internal sealed class SheetView : FrameLayout
         column.SetPadding(context.Dp(14), context.Dp(12), context.Dp(14), context.Dp(14));
 
         _body = context.Words("", 16);
-        _bodyScroll = new CappedScroll(context, 0.34) { Focusable = false };
+        _bodyScroll = new CappedScroll(context) { Focusable = false };
         _bodyScroll.AddView(_body);
 
         var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
@@ -145,22 +147,31 @@ internal sealed class SheetView : FrameLayout
         var from = Shows;
         (Shows, _busy) = (shows, busy);
         if (shows == SheetShows.Nothing) return;
-        var (composing, listening, asking, setup) = (shows == SheetShows.Compose, shows == SheetShows.Listen, shows == SheetShows.Question, shows == SheetShows.Setup);
+        var (composing, listening, asking, setup, answering) = (shows == SheetShows.Compose, shows == SheetShows.Listen, shows == SheetShows.Question, shows == SheetShows.Setup, shows == SheetShows.Answer);
         _shade.ImportantForAccessibility = asking ? ImportantForAccessibility.No : ImportantForAccessibility.Yes;
         // Screen readers say this when it appears.
-        _panel.AccessibilityPaneTitle = asking ? "Cloudive asks if this is OK" : listening ? "Cloudive is listening" : "Cloudive";
-        _heading.Show(asking || setup);
-        _heading.Text = asking ? "Is this OK?" : "Welcome to Cloudive";
+        _panel.AccessibilityPaneTitle = asking ? "Cloudive asks if this is OK" : listening ? "Cloudive is listening" : answering ? "Cloudive's answer" : "Cloudive";
+        _heading.Show(asking || setup || answering);
+        _heading.Text = asking ? "Is this OK?" : answering ? "Answer" : "Welcome to Cloudive";
         _heard.Show(listening);
         if (listening && from != shows) SetHeard("");
         _input.Show(composing);
         _wave.Show(listening);
         _keyboard.Show(listening);
-        _close.Show(listening);
-        _body.Text = text;
+        _close.Show(listening || answering);
         _body.SetTextColor(Context!.Paint(composing ? Resource.Color.text_quiet : Resource.Color.text));
         _bodyScroll.Show(text.Length > 0 && !listening);
-        _bodyScroll.ScrollTo(0, 0);
+        // An answer gets most of the screen. Otherwise there has to be space for the keyboard.
+        _bodyScroll.Share = answering ? 0.62 : 0.34;
+        if (_text != text || from != shows)
+        {
+            _text = text;
+            // Only answers are written with marks. A question is about what's on the screen, which has to be shown as it is.
+            if (composing || answering) _body.TextFormatted = Context!.Written(text);
+            else _body.Text = text;
+            // Not if it's only being shown again, because it may be being read.
+            _bodyScroll.ScrollTo(0, 0);
+        }
         _chipScroll.Show(composing && !busy);
         _newTask.Show(text.Length > 0);
         _panel.SetEdge(asking ? Resource.Color.sun_deep : listening ? Resource.Color.sky_bright : Resource.Color.line, asking || listening ? 2 : 1);
@@ -177,14 +188,28 @@ internal sealed class SheetView : FrameLayout
             Choice("Not now", () => Dismissed?.Invoke());
             Choice("Choose an AI", () => SettingsClicked?.Invoke(), primary: true);
         }
-        _buttons.Show(asking || setup);
+        else if (answering)
+        {
+            Button copy = null!;
+            copy = Choice("Copy", () =>
+            {
+                ((Android.Content.ClipboardManager)Context!.GetSystemService(Android.Content.Context.ClipboardService)!).PrimaryClip = ClipData.NewPlainText("Cloudive", AnswerText.Plain(_text));
+                copy.Text = "Copied";
+            });
+            Choice("Reply", () => ReplyClicked?.Invoke(), primary: true);
+        }
+        _buttons.Show(asking || setup || answering);
         ShowButtons();
         if (from == shows) return;
         foreach (var (part, i) in new View[] { _bodyScroll, _chipScroll, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(60 + 50 * i);
     }
 
-    private void Choice(string label, Action clicked, bool primary = false) =>
-        _buttons.AddView(Context!.Push(label, clicked, primary), new LinearLayout.LayoutParams(0, Context!.Dp(50), 1) { LeftMargin = _buttons.ChildCount > 0 ? Context!.Dp(10) : 0 });
+    private Button Choice(string label, Action clicked, bool primary = false)
+    {
+        var button = Context!.Push(label, clicked, primary);
+        _buttons.AddView(button, new LinearLayout.LayoutParams(0, Context!.Dp(50), 1) { LeftMargin = _buttons.ChildCount > 0 ? Context!.Dp(10) : 0 });
+        return button;
+    }
 
     private void ShowButtons()
     {
@@ -300,10 +325,26 @@ internal sealed class SheetView : FrameLayout
         }
     }
 
-    /// <summary>Scrolls once it's taller than a share of the screen.</summary>
-    private sealed class CappedScroll(Context context, double share) : ScrollView(context)
+    /// <summary>Scrolls once it's taller than a share of the screen, or than there's space for.</summary>
+    private sealed class CappedScroll(Context context) : ScrollView(context)
     {
-        protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec) =>
-            base.OnMeasure(widthMeasureSpec, MeasureSpec.MakeMeasureSpec((int)(Context!.Resources!.DisplayMetrics!.HeightPixels * share), MeasureSpecMode.AtMost));
+        private double _share;
+        public double Share
+        {
+            set
+            {
+                if (_share == value) return;
+                _share = value;
+                RequestLayout();
+            }
+        }
+
+        protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
+        {
+            // Turned sideways, what's above and below it takes up much of the screen.
+            var screen = Context!.Resources!.DisplayMetrics!.HeightPixels;
+            var most = Math.Max(Context!.Dp(72), Math.Min(screen * _share, screen - Context!.Dp(215)));
+            base.OnMeasure(widthMeasureSpec, MeasureSpec.MakeMeasureSpec((int)most, MeasureSpecMode.AtMost));
+        }
     }
 }

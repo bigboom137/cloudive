@@ -244,6 +244,13 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.Sky.SetGlow(status.Phase is AgentPhase.Thinking or AgentPhase.Acting && !_options.ShowMe);
     });
     void IAgentUi.Say(string text) => _main.Post(() => { Remember(text); _overlay.Sky.Say(text); });
+    void IAgentUi.Answer(string text) => _main.Post(() =>
+    {
+        Remember(text);
+        // The person can get another message in just before this.
+        if (_session.Running) _overlay.Sky.Say(text);
+        else _overlay.ShowAnswer();
+    });
     void IAgentUi.Fail(string message)
     {
         Android.Util.Log.Warn("Cloudive", message);
