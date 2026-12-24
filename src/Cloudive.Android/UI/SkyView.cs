@@ -19,7 +19,7 @@ internal sealed class SkyView : FrameLayout
     private readonly TextView _caption, _label;
     private readonly Handler _clock = new(Looper.MainLooper!), _breath = new(Looper.MainLooper!), _rest = new(Looper.MainLooper!);
     private ValueAnimator? _reading;
-    private bool _glowing;
+    private bool _glowing, _hushed;
 
     public SkyView(Context context) : base(context)
     {
@@ -108,8 +108,22 @@ internal sealed class SkyView : FrameLayout
 
     // ----- captions
 
+    /// <summary>Takes away whatever there is to read, and keeps it away.</summary>
+    public void Hush(bool on)
+    {
+        _hushed = on;
+        if (!on) return;
+        _clock.RemoveCallbacksAndMessages(null);
+        _reading?.Cancel();
+        _caption.Animate()!.Cancel();
+        _caption.Alpha = 0;
+        _caption.Visibility = ViewStates.Gone;
+        _label.Show(false);
+    }
+
     private void Caption(string text, int color, long stays, bool written)
     {
+        if (_hushed) return;
         Wake();
         _clock.RemoveCallbacksAndMessages(null);
         _reading?.Cancel();
@@ -177,7 +191,7 @@ internal sealed class SkyView : FrameLayout
         Place(at);
         _spot.Beckon();
         _label.Text = label;
-        _label.Show(label.Length > 0);
+        _label.Show(label.Length > 0 && !_hushed);
         _label.Measure(MeasureSpec.MakeMeasureSpec(Context!.Dp(260), MeasureSpecMode.AtMost), MeasureSpec.MakeMeasureSpec(0, MeasureSpecMode.Unspecified));
         var margin = Context!.Dp(10);
         var beyond = Context!.Dp(46);

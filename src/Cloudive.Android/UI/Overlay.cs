@@ -34,9 +34,9 @@ internal sealed class Overlay : ICurtain
     private SheetShows _shows;
     private TaskCompletionSource<bool>? _answer;
     private string _status = "", _lastAnswer = "", _question = "";
-    private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed;
+    private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed, _away;
     private int _lifted;
-    private long _takenOverAt = -Moment;
+    private long _takenOverAt = -Moment, _backAt = -Moment;
 
     public SkyView Sky { get; }
     public event Action<string>? Submitted;
@@ -62,7 +62,7 @@ internal sealed class Overlay : ICurtain
             if (e.Event?.Action == MotionEventActions.Outside && _pillLayer!.There) TouchedOutside?.Invoke(IsFinger(e.Event));
         };
         _pill.Grip.SetOnTouchListener(new Dragger(this));
-        _pill.Grip.Click += (_, _) => { if (_shows == SheetShows.Nothing && !_leaving) Compose(); };
+        _pill.Grip.Click += (_, _) => { if (_shows == SheetShows.Nothing && !_leaving && !_away) Compose(); };
         _pillLayer = new Layer(this, _pill.View, NewPlace(ViewGroup.LayoutParams.WrapContent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchModal | WindowManagerFlags.WatchOutsideTouch | WindowManagerFlags.LayoutNoLimits, "Cloudive"));
         // Stops the phone from switching off partway through a task.
         _pillLayer.Place.Flags |= WindowManagerFlags.KeepScreenOn;
@@ -93,6 +93,7 @@ internal sealed class Overlay : ICurtain
         _watchLayer = new Layer(this, watcher, NewPlace(1, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchModal | WindowManagerFlags.WatchOutsideTouch | WindowManagerFlags.KeepScreenOn, "Cloudive watcher"));
         _windows.AddView(Sky, _skyPlace);
         _island.RoomChanged += Refresh;
+        SetAway(Locked);
     }
 
     private static WindowManagerLayoutParams NewPlace(int size, WindowManagerFlags flags, string title)
@@ -137,11 +138,29 @@ internal sealed class Overlay : ICurtain
     /// <summary>Whether the panel is up, and mustn't be replaced by one in other colors.</summary>
     public bool Open => _shows != SheetShows.Nothing;
 
+    private bool Locked => _context.GetSystemService(Context.KeyguardService) is Android.App.KeyguardManager { IsKeyguardLocked: true };
+
+    /// <summary>
+    /// Whether the phone is locked, or its screen is off. Overlays show on the lock screen too, where anybody could read
+    /// the answer, or say Yes to a question. So whatever was open waits until the person is back.
+    /// </summary>
+    public void SetAway(bool away)
+    {
+        if (_away == away) return;
+        _away = away;
+        Sky.Hush(away);
+        if (!away && Open) _backAt = SystemClock.UptimeMillis();
+        if (away && _listening) VoiceChanged?.Invoke(false);
+        Refresh();
+    }
+
     /// <summary>The accessibility shortcut: opens the panel, or closes it if it's open.</summary>
     /// <returns>Whether it opened, and so whether it should start listening if that's what the person likes.</returns>
     public bool Summon(bool ready)
     {
-        if (_shows == SheetShows.Question) return false;
+        SetAway(false);
+        // Unlocking the phone to get here has just brought back what was open.
+        if (_shows == SheetShows.Question || Open && SystemClock.UptimeMillis() - _backAt < Moment) return false;
         if (Open)
         {
             Dismiss();
@@ -176,12 +195,13 @@ internal sealed class Overlay : ICurtain
     {
         // Somebody who's already writing the next message sees it above that.
         if (_shows == SheetShows.Compose) return;
-        if (Open || _context.GetSystemService(Context.KeyguardService) is Android.App.KeyguardManager { IsKeyguardLocked: true })
+        if (Open)
         {
-            // It would otherwise stay on the lock screen, for anyone to read.
             Sky.Say(_lastAnswer);
             return;
         }
+        // In case it was locked without the screen going off.
+        if (Locked) SetAway(true);
         Sky.ClearCaption();
         _shows = SheetShows.Answer;
         // Nothing in it shows that the microphone is on.
@@ -279,6 +299,7 @@ internal sealed class Overlay : ICurtain
     {
         // Anything said while it waits would count as a No, and nothing here shows that the microphone is on.
         if (_listening) VoiceChanged?.Invoke(false);
+        if (Locked) SetAway(true);
         (_shows, _question) = (SheetShows.Question, question);
         Refresh();
         var answer = _answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -311,7 +332,8 @@ internal sealed class Overlay : ICurtain
     private void Refresh()
     {
         if (_removed) return;
-        if (Open)
+        var open = Open && !_away;
+        if (open)
         {
             _sheet.Show(_shows, _shows switch
             {
@@ -331,13 +353,19 @@ internal sealed class Overlay : ICurtain
             if (typing) OpenKeyboard();
             else CloseKeyboard();
         }
+        else if (_away)
+        {
+            CloseKeyboard();
+            // At once, because it could still be seen leaving when the screen comes back on.
+            _sheetLayer.Drop();
+        }
         else if (_sheetLayer.There)
         {
             CloseKeyboard();
             _sheetLayer.Go(_sheet.Leave);
         }
 
-        var going = !Open && (Busy || _listening || _leaving);
+        var going = !open && (Busy || _listening || _leaving);
         var text = Busy ? _status : _leaving ? "Done" : _ready ? "Listening" : "Getting ready";
         // The island is told even while it has no room, because it may have some again before this is over.
         _island.Show(!going ? IslandPhase.Nothing : _phase switch
@@ -376,7 +404,7 @@ internal sealed class Overlay : ICurtain
         // The agent holds still while it's being written to.
         var composing = _shows == SheetShows.Compose && Busy;
         if (composing != _composing) ComposingChanged?.Invoke(_composing = composing);
-        if (!_carryOn || Open) return;
+        if (!_carryOn || open) return;
         _carryOn = false;
         if (_phase == AgentPhase.TakenOver) ResumeClicked?.Invoke();
     }

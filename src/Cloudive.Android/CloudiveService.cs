@@ -32,6 +32,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private PhoneListener _voice = null!;
     private IslandLink _island = null!;
     private Summoner? _summoner;
+    private Watcher? _watcher;
     private string _lastAnswer = "";
     private bool _rebuild;
     /// <summary>When a finger last came down on the island, and when one last got in the way of the agent's own touch.</summary>
@@ -70,13 +71,17 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _style = StyleOf(Resources!.Configuration!);
         ApplySettings();
         AccessibilityButtonController.RegisterAccessibilityButtonCallback(_summoner = new Summoner(this));
+        var screen = new IntentFilter(Intent.ActionScreenOff);
+        screen.AddAction(Intent.ActionScreenOn);
+        screen.AddAction(Intent.ActionUserPresent);
+        RegisterReceiver(_watcher = new Watcher(this), screen);
         Current = this;
 
         _island.Touched += () => { _islandTouched = SystemClock.UptimeMillis(); CarryOnIfIsland(); };
         _island.StopClicked += () => _overlay.StopOrHush();
         _island.ResumeClicked += () => _session.Resume();
-        _island.AskClicked += () => { if (!_overlay.Open) Summon(); };
-        _island.ListenClicked += () => { if (!_overlay.Open) SetVoice(true, aside: _island.HasRoom); };
+        _island.AskClicked += () => { if (!_overlay.Open && !Locked) Summon(); };
+        _island.ListenClicked += () => { if (!_overlay.Open && !Locked) SetVoice(true, aside: _island.HasRoom); };
         _island.Open();
     }
 
@@ -161,6 +166,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>Called by the settings screen once the microphone may be used.</summary>
     internal void StartListening() => SetVoice(true);
 
+    private bool Locked => GetSystemService(KeyguardService) is KeyguardManager { IsKeyguardLocked: true };
+
     /// <summary>What the accessibility shortcut and holding the power button do: opens the panel, or closes it.</summary>
     internal void Summon()
     {
@@ -235,6 +242,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _voice.Stop();
         _overlay.Remove();
         _island.Dispose();
+        if (_watcher is not null) UnregisterReceiver(_watcher);
+        _watcher = null;
         if (_summoner is not null) AccessibilityButtonController.UnregisterAccessibilityButtonCallback(_summoner);
     }
 
@@ -277,6 +286,19 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>Android's accessibility shortcut: both volume keys, a swipe with two fingers, or a button, whichever the person ticked. Android counts Cloudive as turned on while one of them is.</summary>
     private sealed class Summoner(CloudiveService service) : AccessibilityButtonController.AccessibilityButtonCallback
     {
-        public override void OnClicked(AccessibilityButtonController? controller) => service.Summon();
+        public override void OnClicked(AccessibilityButtonController? controller)
+        {
+            // On a locked phone, that could be anybody. Only holding the power button can ask for it to be unlocked first.
+            if (!service.Locked) service.Summon();
+        }
+    }
+
+    /// <summary>Notices the phone being locked and unlocked. Waking the screen is enough on a phone that doesn't lock, or hasn't yet.</summary>
+    private sealed class Watcher(CloudiveService service) : BroadcastReceiver
+    {
+        public override void OnReceive(Context? context, Intent? intent)
+        {
+            if (Current == service) service._overlay.SetAway(intent?.Action == Intent.ActionScreenOff || service.Locked);
+        }
     }
 }
