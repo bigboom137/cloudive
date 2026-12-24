@@ -10,4 +10,11 @@
     <item name="android:windowLightStatusBar">@bool/day</item>
     <item name="android:windowLightNavigationBar">@bool/day</item>
   </style>
+  <!-- For what only passes through. -->
+  <style name="Cloudive.Unseen">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:windowAnimationStyle">@null</item>
+    <item name="android:backgroundDimEnabled">false</item>
+  </style>
 </resources>

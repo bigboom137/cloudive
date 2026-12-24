@@ -161,7 +161,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>Called by the settings screen once the microphone may be used.</summary>
     internal void StartListening() => SetVoice(true);
 
-    /// <summary>What the accessibility shortcut does: opens the panel, or closes it.</summary>
+    /// <summary>What the accessibility shortcut and holding the power button do: opens the panel, or closes it.</summary>
     internal void Summon()
     {
         _island.Connect();

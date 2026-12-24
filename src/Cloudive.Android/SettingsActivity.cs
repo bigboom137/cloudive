@@ -1,4 +1,5 @@
 using Android.App;
+using Android.App.Roles;
 using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
@@ -28,9 +29,9 @@ public sealed class SettingsActivity : Activity
     private readonly Dictionary<string, string> _keys = [];
     private readonly Dictionary<string, ProviderSettings> _entered = [];
     private readonly CancellationTokenSource _closed = new();
-    private LinearLayout _setup = null!, _open = null!, _floating = null!, _connection = null!, _keyPart = null!, _pcPart = null!, _pairing = null!;
-    private TextView _state = null!, _keyNote = null!, _modelNote = null!, _pcNote = null!;
-    private Button _getKey = null!, _loadModels = null!, _pair = null!, _unpair = null!, _save = null!;
+    private LinearLayout _setup = null!, _open = null!, _assist = null!, _floating = null!, _connection = null!, _keyPart = null!, _pcPart = null!, _pairing = null!;
+    private TextView _state = null!, _assistNote = null!, _keyNote = null!, _modelNote = null!, _pcNote = null!;
+    private Button _setAssist = null!, _getKey = null!, _loadModels = null!, _pair = null!, _unpair = null!, _save = null!;
     private Spinner _provider = null!, _coordinates = null!, _speed = null!, _resume = null!, _opens = null!;
     private EditText _key = null!, _model = null!, _address = null!, _askBefore = null!, _instructions = null!, _pcAddress = null!, _pcCode = null!;
     private ProviderSettings _shown = null!;
@@ -73,9 +74,14 @@ public sealed class SettingsActivity : Activity
         _setup.AddView(this.Push("App info", OpenAppInfo), this.Wide(top: 8));
 
         _open = Card(page, "Open it from anywhere");
-        _open.AddView(this.Words("Cloudive stays off your screen until you use the shortcut you ticked in Accessibility settings:"), this.Wide());
+        _open.AddView(this.Words("Cloudive stays off your screen until you use the shortcut you ticked in Accessibility settings, or hold the power button:"), this.Wide());
         Way("Volume keys", "Press and hold both.");
         Way("Accessibility gesture", "Swipe up from the bottom of the screen with two fingers.");
+        _assist = Way("Power button", "");
+        _assistNote = (TextView)_assist.GetChildAt(1)!;
+        _assist.AddView(_setAssist = this.Push("Choose the digital assistant", OpenAssistants), this.Wide(top: 8));
+        // The usual color is the one behind it.
+        _setAssist.Background = this.Pressable(this.Rounded(Resource.Color.surface, 22), 22);
         _floating = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 16, Resource.Color.sun_deep, 1.5) };
         _floating.SetPadding(this.Dp(14), this.Dp(10), this.Dp(14), this.Dp(12));
         _floating.AddView(this.Words("Want the floating button gone?", 15, bold: true));
@@ -236,6 +242,11 @@ public sealed class SettingsActivity : Activity
         _setup.Show(!on);
         _open.Show(on);
         _floating.Show(FloatingButton());
+        var assistant = GetSystemService(RoleService) is RoleManager roles && roles.IsRoleAvailable(RoleManager.RoleAssistant) && roles.IsRoleHeld(RoleManager.RoleAssistant);
+        _assistNote.Text = assistant
+            ? "Hold it down. If that does something else, look for the power or side button in your phone's settings, and have holding it open the digital assistant."
+            : "Hold it down, once you've made Cloudive your phone's digital assistant app. It takes the place of the one you have now, such as Gemini.";
+        _setAssist.Show(!assistant);
         if (on && !was) _open.Arrive(80, 30);
     }
 
@@ -300,13 +311,14 @@ public sealed class SettingsActivity : Activity
     }
 
     /// <summary>One of the ways to open Cloudive.</summary>
-    private void Way(string name, string how)
+    private LinearLayout Way(string name, string how)
     {
         var way = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 16) };
         way.SetPadding(this.Dp(14), this.Dp(10), this.Dp(14), this.Dp(11));
         way.AddView(this.Words(name, 15, bold: true));
         way.AddView(Note(how));
         _open.AddView(way, this.Wide(top: 8));
+        return way;
     }
 
     private void Label(LinearLayout card, string text) => card.AddView(this.Words(text, 14, bold: true), this.Wide(top: 16, bottom: 6));
@@ -527,6 +539,9 @@ public sealed class SettingsActivity : Activity
         which.PutString(Key, service);
         Open(new Intent(Android.Provider.Settings.ActionAccessibilitySettings).PutExtra(Key, service).PutExtra(":settings:show_fragment_args", which));
     }
+
+    /// <summary>Android doesn't let an app ask to be the assistant, only point to where it's chosen.</summary>
+    private void OpenAssistants() => Open(new Intent(Android.Provider.Settings.ActionVoiceInputSettings));
 
     private void OpenAppInfo() => Open(new Intent(Android.Provider.Settings.ActionApplicationDetailsSettings, Android.Net.Uri.FromParts("package", PackageName, null)));
 

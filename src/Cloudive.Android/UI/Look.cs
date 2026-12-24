@@ -23,7 +23,7 @@ internal static class Look
         return shape;
     }
 
-    private static RippleDrawable Pressable(this Context context, GradientDrawable shape, double radius) =>
+    public static RippleDrawable Pressable(this Context context, GradientDrawable shape, double radius) =>
         new(ColorStateList.ValueOf(context.Paint(Resource.Color.pressed)), shape, context.Rounded(Resource.Color.surface, radius));
 
     public static TextView Words(this Context context, string text, float size = 15, int color = 0, bool bold = false)
