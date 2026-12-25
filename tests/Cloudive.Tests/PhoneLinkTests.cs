@@ -17,9 +17,9 @@ public sealed class PhoneLinkTests(ITestOutputHelper output) : IDisposable
     private readonly PhoneLinkSettings _settings = new() { Port = 0 };
     private readonly List<PhoneLink> _links = [];
 
-    private PhoneLink Pc(Func<IEnumerable<string>, IReadOnlyDictionary<string, string>, ILineProcess>? claude = null, PhoneLinkSettings? settings = null)
+    private PhoneLink Pc(Func<IEnumerable<string>, IReadOnlyDictionary<string, string>, ILineProcess>? claude = null, TimeSpan? patience = null)
     {
-        var link = new PhoneLink(settings ?? _settings, () => { }) { ListenOn = IPAddress.Loopback, StartClaude = claude, CheckClaude = _ => Task.FromResult("Signed in.") };
+        var link = new PhoneLink(_settings, () => { }) { Patience = patience ?? TimeSpan.FromMinutes(1), ListenOn = IPAddress.Loopback, StartClaude = claude, CheckClaude = _ => Task.FromResult("Signed in.") };
         _links.Add(link);
         return link;
     }
@@ -201,8 +201,150 @@ public sealed class PhoneLinkTests(ITestOutputHelper output) : IDisposable
         Assert.Equal("Back.", Assert.Single(_ui.Answers));
     }
 
+    private static ClaudePlanTests.FakeClaudeCode Answering(string answer) => new() { OnInput = (c, _) => { c.Say(answer); c.End(); return Task.CompletedTask; } };
+    private static string Text(ClaudePlanTests.FakeClaudeCode claude) => claude.Input[0]["message"]!["content"]!.AsArray().Last()!["text"]!.ToString();
+
+    [Fact]
+    public async Task Goes_on_by_itself_after_the_pc_was_gone_for_a_while()
+    {
+        var (before, after) = (Answering("It's Tuesday."), Answering("And tomorrow is Wednesday."));
+        var first = Pc(before.Start);
+        using var conversation = Conversation(await PairAsync(first));
+        await RunAsync(new FakeDesktop(), conversation, "What day is it?");
+        Assert.Equal("What day is it?", Text(before));
+        first.Dispose();
+        using var second = Pc(after.Start);
+        second.Start();
+        await RunAsync(new FakeDesktop(), conversation, "And tomorrow?");
+        Assert.Empty(_ui.Failures);
+        Assert.Equal(["It's Tuesday.", "And tomorrow is Wednesday."], _ui.Answers);
+        // The Claude there now wasn't there before.
+        Assert.Contains("Me: What day is it?\n\nYou: It's Tuesday.", Text(after));
+        Assert.EndsWith("(And now:)\n\nAnd tomorrow?", Text(after));
+        Assert.Equal(2, Text(after).Split("tomorrow").Length);
+    }
+
+    [Fact]
+    public async Task A_chat_left_open_does_not_keep_claude_running()
+    {
+        var claudes = new Queue<ClaudePlanTests.FakeClaudeCode>([Answering("One."), Answering("Two.")]);
+        var first = claudes.Peek();
+        using var pc = Pc((a, e) => claudes.Dequeue().Start(a, e), patience: TimeSpan.FromSeconds(1));
+        using var conversation = Conversation(await PairAsync(pc));
+        await RunAsync(new FakeDesktop(), conversation);
+        await WaitAsync(() => first.Disposed);
+        await RunAsync(new FakeDesktop(), conversation);
+        Assert.Empty(_ui.Failures);
+        Assert.Equal(["One.", "Two."], _ui.Answers);
+    }
+
+    [Fact]
+    public async Task One_phone_cannot_keep_starting_more_of_claude_code()
+    {
+        using var pc = Pc();
+        var link = await PairAsync(pc);
+        var connections = new List<PcLink.Connection>();
+        for (var i = 0; i < 6; i++) connections.Add(await link.OpenAsync(default));
+        // The oldest makes way for the latest.
+        await Assert.ThrowsAnyAsync<IOException>(async () => { if (await connections[0].Link.ReceiveAsync(1000, default).WaitAsync(TimeSpan.FromSeconds(10)) is null) throw new IOException(); });
+        foreach (var connection in connections.Skip(1))
+        {
+            await connection.Link.SendAsync(new JsonObject { ["do"] = "check" });
+            Assert.Equal("Signed in.", (string?)(await connection.Link.ReceiveAsync(1000, default).WaitAsync(TimeSpan.FromSeconds(10)))!["account"]);
+        }
+        connections.ForEach(c => c.Dispose());
+    }
+
+    [Fact]
+    public async Task A_crowd_of_strangers_is_kept_small_and_does_not_last()
+    {
+        using var pc = Pc();
+        var link = await PairAsync(pc);
+        var strangers = Enumerable.Range(0, 30).Select(_ => new TcpClient()).ToList();
+        foreach (var stranger in strangers) await stranger.ConnectAsync(IPAddress.Loopback, _settings.Port);
+        var gone = 0;
+        foreach (var stranger in strangers) _ = Task.Run(async () =>
+        {
+            try { await stranger.GetStream().ReadAsync(new byte[1]); }
+            catch (IOException) { }
+            Interlocked.Increment(ref gone);
+        });
+        await WaitAsync(() => Volatile.Read(ref gone) == 18);
+        strangers.ForEach(s => s.Dispose());
+        await WaitAsync(() => { try { return link.CheckAsync(default).Wait(5000); } catch (AggregateException) { return false; } });
+    }
+
+    [Fact]
+    public async Task Does_not_wait_for_something_else_at_an_old_address()
+    {
+        using var pc = Pc();
+        var link = await PairAsync(pc);
+        // Takes the connection, and then says nothing.
+        var other = new TcpListener(IPAddress.Parse("127.0.0.2"), _settings.Port);
+        other.Start();
+        try
+        {
+            await (link with { Addresses = ["127.0.0.2", "127.0.0.1"] }).CheckAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
+            using var caller = await other.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            var rest = new MemoryStream();
+            try { await caller.GetStream().CopyToAsync(rest).WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (IOException) { }
+        }
+        finally { other.Stop(); }
+    }
+
+    [Fact]
+    public async Task Learns_where_the_pc_is_now_without_forgetting_what_was_typed()
+    {
+        using var pc = Pc();
+        var link = await PairAsync(pc);
+        using var connection = await link.OpenAsync(default);
+        link = link with { Addresses = ["pc.example.net", "10.0.0.5"] };
+        foreach (var address in new[] { "10.0.0.6", "10.0.0.7" })
+        {
+            connection.About["addresses"] = new JsonArray(address);
+            link = link.Moved(connection);
+            Assert.Equal(["pc.example.net", address], link.Addresses);
+            Assert.Same(link, link.Moved(connection));
+        }
+    }
+
+    [Fact]
+    public async Task Starting_over_during_a_turn_is_not_a_failure()
+    {
+        using var busy = new SemaphoreSlim(0);
+        using var pc = Pc((a, e) => new ClaudePlanTests.FakeClaudeCode { OnInput = (_, m) => { if (m["type"]!.ToString() == "user") busy.Release(); return Task.CompletedTask; } }.Start(a, e));
+        var link = await PairAsync(pc);
+        for (var i = 0; i < 10; i++)
+        {
+            var session = new AgentSession(new FakeDesktop(), _ui, new AgentOptions(), () => Conversation(link));
+            var run = session.SubmitAsync("go");
+            Assert.True(await busy.WaitAsync(TimeSpan.FromSeconds(10)));
+            session.Reset();
+            await run.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        Assert.Empty(_ui.Failures);
+    }
+
     [Theory]
-    [InlineData("--dangerously-skip-permissions", "sys", "computer")]
+    [InlineData("arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123", true)]
+    [InlineData("claude-opus-4-1@20250805", true)]
+    [InlineData("claude opus", false)]
+    [InlineData("--dangerously-skip-permissions", false)]
+    [InlineData("sonnet\n", false)]
+    public async Task Says_when_the_model_cannot_be_right(string model, bool fine)
+    {
+        var claude = Answering("Hi.");
+        var started = false;
+        using var pc = Pc((a, e) => { started = true; return claude.Start(a, e); });
+        using var conversation = new PcConversation(await PairAsync(pc), model, "sys", Speed.Fast);
+        await RunAsync(new FakeDesktop(), conversation);
+        Assert.Equal(fine, started);
+        if (fine) Assert.Empty(_ui.Failures);
+        else Assert.Contains("name of a Claude model", Assert.Single(_ui.Failures));
+    }
+
+    [Theory]
     [InlineData("sonnet", "--add-dir=C:/", "computer")]
     [InlineData("sonnet", "sys", "Bash,computer")]
     public async Task A_phone_cannot_add_options_to_claude_code(string model, string system, string tool)

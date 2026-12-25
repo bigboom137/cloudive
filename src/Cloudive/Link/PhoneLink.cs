@@ -35,6 +35,8 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
 {
     public static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(5);
     private const int Guesses = 5, MostStrangers = 12;
+    /// <summary>Of one phone at a time. It has a chat, sometimes the lock screen or a check from its settings, and now and then one it lost.</summary>
+    private const int MostVisits = 5;
 
     private sealed class Invitation(string code)
     {
@@ -55,6 +57,11 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
     internal Func<IEnumerable<string>, IReadOnlyDictionary<string, string>, ILineProcess>? StartClaude { get; init; }
     internal Func<CancellationToken, Task<string>> CheckClaude { get; init; } = ClaudeCode.CheckAsync;
     internal IPAddress ListenOn { get; init; } = IPAddress.Any;
+    /// <summary>
+    /// How long a phone can say nothing before Claude Code is closed. A chat left open would keep it running for good. The phone
+    /// starts it again by itself, or says that it lost contact if it has version 0.12 or earlier.
+    /// </summary>
+    internal TimeSpan Patience { get; init; } = TimeSpan.FromHours(2);
 
     /// <summary>A phone was paired or removed. Can come from any thread.</summary>
     public event Action? Changed;
@@ -210,7 +217,9 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
             await link.SendAsync(About());
 
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(closed);
-            lock (_sync) _visits.Add((phone, stop));
+            // Sending can't be cancelled, so a phone that has been removed but doesn't read could otherwise hold on.
+            using var cut = stop.Token.Register(client.Dispose);
+            Arrive(phone, stop);
             try
             {
                 // In case it was removed in the meantime.
@@ -222,6 +231,16 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
         catch (Exception e) when (e is IOException or OperationCanceledException or SocketException or AuthenticationException or ObjectDisposedException
             or FormatException or InvalidOperationException or ArgumentException or NullReferenceException or System.ComponentModel.Win32Exception) { }
         finally { if (stranger) Interlocked.Decrement(ref _strangers); }
+    }
+
+    private void Arrive(PairedPhone phone, CancellationTokenSource stop)
+    {
+        lock (_sync)
+        {
+            _visits.Add((phone, stop));
+            // Each can have a Claude Code of its own, so the oldest makes way.
+            foreach (var old in _visits.Where(v => v.Phone == phone).SkipLast(MostVisits)) _ = old.Stop.CancelAsync();
+        }
     }
 
     private JsonObject About() => new()
@@ -266,13 +285,17 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
     private async Task VisitAsync(LinkStream link, CancellationToken stop)
     {
         ClaudePlanConversation? conversation = null;
+        string? refused = null;
         var asked = new Dictionary<string, string>();
         var (turn, running) = (0, Task.CompletedTask);
         CancellationTokenSource? turnStop = null;
+        using var quiet = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        quiet.CancelAfter(Patience);
         try
         {
-            while (await link.ReceiveAsync(LinkProtocol.LargestMessage, stop) is { } message)
+            while (await link.ReceiveAsync(LinkProtocol.LargestMessage, quiet.Token) is { } message)
             {
+                quiet.CancelAfter(Patience);
                 switch ((string?)message["do"])
                 {
                     case "check":
@@ -280,7 +303,13 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
                         break;
 
                     case "start" when conversation is null:
-                        conversation = NewConversation(message, asked);
+                        // It ends up on Claude Code's command line, where it mustn't be able to pass for an option.
+                        if (ModelName().IsMatch((string)message["model"]!)) conversation = NewConversation(message, asked);
+                        else refused = "That can't be the name of a Claude model. Check it in Cloudive's settings on your phone.";
+                        break;
+
+                    case "next" when refused is not null:
+                        await link.SendAsync(new JsonObject { ["turn"] = (int)message["turn"]!, ["error"] = refused });
                         break;
 
                     case "next" when conversation is not null:
@@ -291,9 +320,8 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
                         turnStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
                         turn = (int)message["turn"]!;
                         Add(conversation, message);
-                        // Windows would otherwise go to sleep in the middle of a task, since nobody is using the PC.
-                        Win32.SetThreadExecutionState(Win32.ES_SYSTEM_REQUIRED);
                         running = NextAsync(link, conversation, asked, turn, turnStop.Token);
+                        _ = StayAwakeAsync(running);
                         break;
 
                     case "stop" when (int?)message["turn"] == turn:
@@ -311,6 +339,13 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
         }
     }
 
+    /// <summary>Windows would otherwise go to sleep in the middle of a task, since nobody is using the PC. Some turns take longer than that.</summary>
+    private static async Task StayAwakeAsync(Task turn)
+    {
+        do Win32.SetThreadExecutionState(Win32.ES_SYSTEM_REQUIRED);
+        while (await Task.WhenAny(turn, Task.Delay(TimeSpan.FromSeconds(30))) != turn);
+    }
+
     private async Task<JsonObject> CheckAsync(CancellationToken stop)
     {
         try
@@ -323,14 +358,15 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
         catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return new JsonObject { ["error"] = "Claude Code took too long to answer." }; }
     }
 
-    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$")] private static partial Regex ModelName();
-    [GeneratedRegex("^[a-z_]{1,40}$")] private static partial Regex ToolName();
+    // With what cloud providers have in theirs, such as the slashes in Amazon's.
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,199}\z")] private static partial Regex ModelName();
+    [GeneratedRegex(@"^[a-z_]{1,40}\z")] private static partial Regex ToolName();
 
     private ClaudePlanConversation NewConversation(JsonObject start, Dictionary<string, string> asked)
     {
-        // These end up on Claude Code's command line, where they mustn't be able to pass for options of their own.
+        // This ends up on the command line too, and so do the names of the tools.
         var (model, system) = ((string)start["model"]!, (string)start["system"]!);
-        if (!ModelName().IsMatch(model) || system.Length == 0 || system[0] == '-') throw new ArgumentException("That can't start a conversation.");
+        if (system.Length == 0 || system[0] == '-') throw new ArgumentException("That can't start a conversation.");
         var tools = start["tools"]!.AsArray().Select(t => ((string)t!["name"]!, (string)t["description"]!, (JsonObject)t["parameters"]!.DeepClone())).ToList();
         if (tools.Count > 20 || !tools.All(t => ToolName().IsMatch(t.Item1))) throw new ArgumentException("Those aren't tools.");
         return new ClaudePlanConversation(model, system, Enum.Parse<Speed>((string)start["speed"]!), StartClaude)

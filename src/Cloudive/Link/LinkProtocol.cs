@@ -58,6 +58,11 @@ internal static class LinkProtocol
         socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 20);
         socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 5);
         socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 5);
+        if (!OperatingSystem.IsAndroid()) return;
+        // All of that only counts while nothing is being sent. Otherwise Android would go on trying to deliver a message
+        // to a PC that went to sleep for a quarter of an hour. This is TCP_USER_TIMEOUT, in milliseconds. Windows gives up soon enough by itself.
+        try { socket.SetRawSocketOption(6, 18, BitConverter.GetBytes(45_000)); }
+        catch (SocketException) { }
     }
 
     public static JsonObject? Write(Shot? shot) => shot is null ? null : new JsonObject

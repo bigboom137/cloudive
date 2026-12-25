@@ -104,11 +104,11 @@ public sealed record PcLink(string Name, IReadOnlyList<string> Addresses, int Po
         limit.CancelAfter(Patience);
         try
         {
-            var connection = await FirstAsync(limit);
+            var connection = await FirstAsync(limit.Token);
             try
             {
                 await connection.Link.SendAsync(new JsonObject { ["token"] = Token });
-                connection.About = await connection.Link.ReceiveAsync(LinkProtocol.SmallMessage, ct) ?? throw new IOException("It hung up.");
+                connection.About = await connection.Link.ReceiveAsync(LinkProtocol.SmallMessage, limit.Token) ?? throw new IOException("It hung up.");
                 if (connection.About["error"] is not null) throw new ProviderException("Your PC doesn't know this phone any more. Connect to it again in Settings.");
                 return connection;
             }
@@ -121,10 +121,11 @@ public sealed record PcLink(string Name, IReadOnlyList<string> Addresses, int Po
         catch (Exception e) when (!ct.IsCancellationRequested && IsTrouble(e)) { throw new ProviderException(Unreachable, e); }
     }
 
-    private async Task<Connection> FirstAsync(CancellationTokenSource limit)
+    private async Task<Connection> FirstAsync(CancellationToken limit)
     {
+        var won = CancellationTokenSource.CreateLinkedTokenSource(limit);
         // All at once, because one that's gone can take a long time to say so.
-        var attempts = Addresses.Select(a => ConnectAsync(a, Port, Fingerprint, limit.Token)).ToList();
+        var attempts = Addresses.Select(a => ConnectAsync(a, Port, Fingerprint, won.Token)).ToList();
         Exception? problem = null;
         while (attempts.Count > 0)
         {
@@ -134,6 +135,8 @@ public sealed record PcLink(string Name, IReadOnlyList<string> Addresses, int Po
             {
                 var connection = await done;
                 foreach (var late in attempts) _ = late.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); else _ = t.Exception; }, TaskScheduler.Default);
+                // Something at an old address of the PC can take a connection and then say nothing, for good.
+                _ = won.CancelAsync();
                 return connection;
             }
             catch (Exception e) when (IsTrouble(e)) { problem = e; }
@@ -192,7 +195,8 @@ public sealed record PcLink(string Name, IReadOnlyList<string> Addresses, int Po
     {
         try
         {
-            var addresses = connection.About["addresses"]!.AsArray().Select(a => (string)a!).Append(Addresses[0]).Distinct().Take(12).ToList();
+            // What was typed stays first and is kept, because the PC doesn't know it if it's a name, or a way in from elsewhere.
+            var addresses = connection.About["addresses"]!.AsArray().Select(a => (string)a!).Prepend(Addresses[0]).Distinct().Take(12).ToList();
             return addresses.Order().SequenceEqual(Addresses.Order()) ? this : this with { Addresses = addresses };
         }
         catch (Exception e) when (e is InvalidOperationException or FormatException or NullReferenceException) { return this; }
