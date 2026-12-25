@@ -27,7 +27,6 @@
     <!-- The phone's end of the link to this PC, to test the two together. -->
     <Compile Include="..\..\src\Cloudive.Android\Link\*.cs" LinkBase="Phone" />
     <Compile Include="..\..\src\Cloudive.Android\Phone\ChatLog.cs" LinkBase="Phone" />
-    <Compile Include="..\..\src\Cloudive.Android\Phone\TalkingOver.cs" LinkBase="Phone" />
     <Compile Include="..\..\src\Cloudive.Android\Phone\PhoneTools.cs" LinkBase="Phone" />
   </ItemGroup>
 

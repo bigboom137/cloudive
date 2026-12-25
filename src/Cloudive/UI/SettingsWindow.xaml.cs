@@ -1,4 +1,5 @@
-using System.Diagnostics;
+using System.IO;
+using System.Security;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -26,22 +27,30 @@ public partial class SettingsWindow : Window
     }
 
     private readonly AppSettings _settings;
+    /// <summary>Tests swap this, so that nothing is written.</summary>
+    internal Func<AppSettings, bool> Store { get; init; } = settings => settings.Save();
     private Draft? _shown;
     private readonly int _place;
     private readonly PhoneLink? _phones;
+    private readonly Startup _startup;
+    /// <summary>What's being asked of a provider for the one shown. Switching to another ends it, and so does asking again.</summary>
+    private CancellationTokenSource _lookup = new();
     private readonly System.Windows.Threading.DispatcherTimer _codeEnds = new() { Interval = PhoneLink.CodeLasts };
 
-    internal SettingsWindow(AppSettings settings, PhoneLink? phones = null)
+    internal SettingsWindow(AppSettings settings, PhoneLink? phones = null, Startup? startup = null)
     {
-        (_settings, _phones) = (settings, phones);
+        (_settings, _phones, _startup) = (settings, phones, startup ?? Startup.OfWindows);
         InitializeComponent();
+        Tabs.SelectedItem = AiTab;
         // The key field shouldn't end up in a screenshot if a task is running.
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
             Win32.SetWindowDisplayAffinity(handle, Win32.WDA_EXCLUDEFROMCAPTURE);
             ColorTitleBar();
+            KeepOnScreen(handle);
         };
+        Closed += (_, _) => _lookup.Cancel();
 
         Skin.Changed += ColorTitleBar;
         Closed += (_, _) => Skin.Changed -= ColorTitleBar;
@@ -49,12 +58,14 @@ public partial class SettingsWindow : Window
         Loaded += (_, _) =>
         {
             var rise = new System.Windows.Media.TranslateTransform(0, 18);
-            Sections.RenderTransform = rise;
-            Sections.Opacity = 0;
-            Motion.To(Sections, OpacityProperty, 1, 260);
+            Tabs.RenderTransform = rise;
+            Tabs.Opacity = 0;
+            Motion.To(Tabs, OpacityProperty, 1, 260);
             Motion.To(rise, System.Windows.Media.TranslateTransform.YProperty, 0, 340);
             foreach (var (cloud, distance, time) in new[] { (FarCloud, 34, 9000), (MiddleCloud, -26, 12000), (NearCloud, 16, 15000) })
                 Motion.Loop(cloud, System.Windows.Media.TranslateTransform.XProperty, 0, distance, time);
+            // The arrow keys then go through the tabs right away.
+            AiTab.Focus();
         };
 
         VersionText.Text = $"Cloudive {typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3)}";
@@ -68,7 +79,11 @@ public partial class SettingsWindow : Window
         AppearanceBox.SelectedIndex = (int)settings.Appearance;
         if (settings.BarX is not null) PlaceBox.Items.Add(new ComboBoxItem { Content = "Where I dragged it" });
         PlaceBox.SelectedIndex = _place = settings.BarX is not null ? PlaceBox.Items.Count - 1 : (int)settings.BarPlace;
-        SizeBox.SelectedItem = SizeBox.Items.Cast<ComboBoxItem>().MinBy(item => Math.Abs(Percent(item) - settings.BarSize));
+        SizeBox.SelectedItem = SizeBox.Items.Cast<ComboBoxItem>().MinBy(item => Math.Abs(Number(item) - settings.BarSize));
+        HistoryBox.SelectedItem = HistoryBox.Items.Cast<ComboBoxItem>().MinBy(item => Math.Abs(Number(item) - settings.KeepHistoryDays));
+        AloudBox.SelectedIndex = (int)settings.ReadAloud;
+        UpdatesBox.IsChecked = settings.CheckForUpdates;
+        StartupBox.IsChecked = _startup.On;
 
         var drafts = settings.Providers.Select(p => new Draft(p)).ToList();
         Providers.ItemsSource = drafts;
@@ -150,9 +165,22 @@ public partial class SettingsWindow : Window
         PhoneNote.Text = text;
         PhoneNote.SetResourceReference(TextBlock.ForegroundProperty, isError ? "Coral" : "TextQuiet");
         PhoneNote.Visibility = Visibility.Visible;
+        PhoneNote.Announce(text);
     }
 
-    private static int Percent(object item) => int.Parse((string)((ComboBoxItem)item).Tag);
+    /// <summary>Makes it fit on a small screen, or one where everything is enlarged, so that Save is always in reach.</summary>
+    private void KeepOnScreen(nint handle)
+    {
+        var screen = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var area = new Rect(screen.X / dpi, screen.Y / dpi, screen.Width / dpi, screen.Height / dpi);
+        if (Height <= area.Height && Width <= area.Width) return;
+        (MinWidth, MinHeight) = (Math.Min(MinWidth, area.Width), Math.Min(MinHeight, area.Height));
+        (Width, Height) = (Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        Win32.SetWindowPos(handle, 0, (int)(screen.X + (screen.Width - Width * dpi) / 2), (int)(screen.Y + (screen.Height - Height * dpi) / 2), 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+    }
+
+    private static int Number(object item) => int.Parse((string)((ComboBoxItem)item).Tag);
 
     private void ColorTitleBar() =>
         Win32.SetTitleBarColor(new WindowInteropHelper(this).Handle, ((System.Windows.Media.SolidColorBrush)FindResource("SkyTop")).Color);
@@ -169,6 +197,7 @@ public partial class SettingsWindow : Window
     private void OnProvider(object sender, SelectionChangedEventArgs e)
     {
         Stash();
+        _lookup.Cancel();
         var draft = _shown = (Draft)Providers.SelectedItem;
         var provider = draft.Provider;
         Key.Password = draft.Key;
@@ -207,14 +236,14 @@ public partial class SettingsWindow : Window
     /// <summary>Fills the list with the models Ollama has on this PC.</summary>
     private async Task ScanOllamaAsync(Draft draft)
     {
+        var lookup = LookUp();
         LoadButton.IsEnabled = false;
         Note("Looking for models on this PC…");
         try
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var found = await ModelCatalog.ScanOllamaAsync(Probe(draft), draft.Key, limit.Token);
+            var found = await ModelCatalog.ScanOllamaAsync(Probe(draft), draft.Key, lookup.Token);
+            if (_lookup != lookup) return;
             draft.Models = found.Usable;
-            if (_shown != draft) return;
             var typed = Model.Text.Trim();
             Model.ItemsSource = draft.Models;
             // A model that isn't there can't be what they want, and the built-in suggestion often isn't.
@@ -224,12 +253,19 @@ public partial class SettingsWindow : Window
         }
         catch (Exception error)
         {
-            if (_shown == draft) Note(error is ProviderException ? $"{error.Message} Open Ollama, then choose Look again." : "Ollama took too long to answer. Choose Look again to retry.", isError: true);
+            if (_lookup == lookup) Note(error is ProviderException ? $"{error.Message} Open Ollama, then choose Look again." : "Ollama took too long to answer. Choose Look again to retry.", isError: true);
         }
         finally
         {
-            if (_shown == draft) LoadButton.IsEnabled = true;
+            if (_lookup == lookup) LoadButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>Starts asking a provider something, for up to half a minute, and drops whatever was being asked before.</summary>
+    private CancellationTokenSource LookUp()
+    {
+        _lookup.Cancel();
+        return _lookup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     }
 
     internal static string Describe(OllamaModels found)
@@ -252,15 +288,17 @@ public partial class SettingsWindow : Window
 
     private async Task CheckPlanAsync()
     {
+        var lookup = LookUp();
         PlanNote.Text = "Checking…";
         PlanNote.SetResourceReference(TextBlock.ForegroundProperty, "Text");
         try
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            PlanNote.Text = await ClaudeCode.CheckAsync(limit.Token);
+            var answer = await ClaudeCode.CheckAsync(lookup.Token);
+            if (_lookup == lookup) PlanNote.Text = answer;
         }
         catch (Exception error)
         {
+            if (_lookup != lookup) return;
             PlanNote.Text = error is ProviderException ? error.Message : "Couldn't check whether Claude Code is signed in.";
             PlanNote.SetResourceReference(TextBlock.ForegroundProperty, "Coral");
         }
@@ -270,11 +308,12 @@ public partial class SettingsWindow : Window
     {
         ModelNote.Text = text;
         ModelNote.SetResourceReference(TextBlock.ForegroundProperty, isError ? "Coral" : "TextQuiet");
+        if (IsLoaded) ModelNote.Announce(text);
     }
 
     private void OnGetKey(object sender, RoutedEventArgs e)
     {
-        if (_shown?.Provider.KeyPage is { } page) Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+        if (_shown?.Provider.KeyPage is { } page && !Browser.Open(new Uri(page))) Note($"Couldn't open your browser. The page is {page}", isError: true);
     }
 
     private async void OnLoadModels(object sender, RoutedEventArgs e)
@@ -292,13 +331,14 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        var lookup = LookUp();
         LoadButton.IsEnabled = false;
         Note("Checking…");
         try
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            draft.Models = await ModelCatalog.ListAsync(Probe(draft), draft.Key, limit.Token);
-            if (_shown != draft) return;
+            var models = await ModelCatalog.ListAsync(Probe(draft), draft.Key, lookup.Token);
+            if (_lookup != lookup) return;
+            draft.Models = models;
             var typed = Model.Text;
             Model.ItemsSource = draft.Models;
             Model.Text = typed;
@@ -308,58 +348,107 @@ public partial class SettingsWindow : Window
         }
         catch (Exception error)
         {
-            if (_shown == draft) Note(error is ProviderException ? error.Message : "That didn't work. Check the key and web address.", isError: true);
+            if (_lookup == lookup) Note(error is ProviderException ? error.Message : error is OperationCanceledException ? $"{draft.Name} took too long to answer. Try again." : "That didn't work. Check the key and web address.", isError: true);
         }
         finally
         {
-            LoadButton.IsEnabled = true;
+            if (_lookup == lookup) LoadButton.IsEnabled = true;
         }
     }
 
-    private void OnSave(object sender, RoutedEventArgs e)
+    /// <summary>Says what's wrong, and goes to where it can be put right.</summary>
+    private void Tell(string problem, TabItem? tab = null, UIElement? field = null)
     {
+        Problem.Text = problem;
+        Problem.Announce(problem);
+        if (tab is null) return;
+        Tabs.SelectedItem = tab;
+        // What's on a tab can't get the keyboard before it's laid out.
+        UpdateLayout();
+        field?.Focus();
+    }
+
+    private void OnSave(object sender, RoutedEventArgs e) => Save();
+
+    internal void Save()
+    {
+        Problem.Text = "";
         Stash();
         var chosen = _shown!;
-        if (chosen.Provider.NeedsKey && chosen.Key.Length == 0) { Problem.Text = "Enter an API key."; return; }
-        if (chosen.Model.Length == 0) { Problem.Text = "Choose a model."; return; }
+        if (chosen.Provider.NeedsKey && chosen.Key.Length == 0) { Tell("Enter an API key.", AiTab, Key); return; }
+        if (chosen.Model.Length == 0) { Tell("Choose a model.", AiTab, Model); return; }
         var plan = chosen.Provider.Protocol == Protocol.ClaudeCode;
-        if (plan && ClaudeCode.Find() is null) { Problem.Text = "Install Claude Code and sign in first."; return; }
+        if (plan && ClaudeCode.Find() is null) { Tell("Install Claude Code and sign in first.", AiTab, Providers); return; }
         Uri? uri = null;
-        if (!plan && (!Uri.TryCreate(chosen.BaseUrl, UriKind.Absolute, out uri) || uri.Scheme is not ("http" or "https"))) { Problem.Text = "Enter a full web address, starting with https://."; return; }
-        if (uri is { Scheme: "http", IsLoopback: false } && chosen.Key.Length > 0) { Problem.Text = "Use https://, or your key could be read by others on the network."; return; }
-        if (!HotKey.TryParse(Shortcut.Text, out var talkModifiers, out var talkKey)) { Problem.Text = "The shortcut to talk won't work. Try something like Ctrl+Space."; return; }
-        if (!HotKey.TryParse(TypeShortcut.Text, out var typeModifiers, out var typeKey)) { Problem.Text = "The shortcut to type won't work. Try something like Ctrl+Shift+Space."; return; }
-        if ((talkModifiers, talkKey) == (typeModifiers, typeKey)) { Problem.Text = "Talking and typing need different shortcuts."; return; }
+        if (!plan && (!Uri.TryCreate(chosen.BaseUrl, UriKind.Absolute, out uri) || uri.Scheme is not ("http" or "https"))) { Tell("Enter a full web address, starting with https://.", AiTab, BaseUrl); return; }
+        if (uri is { Scheme: "http", IsLoopback: false } && chosen.Key.Length > 0) { Tell("Use https://, or your key could be read by others on the network.", AiTab, BaseUrl); return; }
+        if (!HotKey.TryParse(Shortcut.Text, out var talkModifiers, out var talkKey)) { Tell("The shortcut to talk won't work. Try something like Ctrl+Space.", GeneralTab, Shortcut); return; }
+        if (!HotKey.TryParse(TypeShortcut.Text, out var typeModifiers, out var typeKey)) { Tell("The shortcut to type won't work. Try something like Ctrl+Shift+Space.", GeneralTab, TypeShortcut); return; }
+        if ((talkModifiers, talkKey) == (typeModifiers, typeKey)) { Tell("Talking and typing need different shortcuts.", GeneralTab, TypeShortcut); return; }
 
+        var starts = _startup.On;
+        // Only when it was changed here, because Windows has a setting of its own for this.
+        var changesStartup = StartupBox.IsChecked != starts;
+        try { if (changesStartup) _startup.Set(!starts); }
+        catch (Exception error) when (error is UnauthorizedAccessException or SecurityException or IOException)
+        {
+            Tell("Windows didn't let Cloudive change whether it starts when you sign in.", GeneralTab, StartupBox);
+            return;
+        }
+
+        // On a copy first, so that either all of it is saved or nothing changes.
+        var trial = _settings.Copy();
+        Apply(trial);
+        if (!Store(trial))
+        {
+            try { if (changesStartup) _startup.Set(starts); }
+            catch (Exception error) when (error is UnauthorizedAccessException or SecurityException or IOException) { }
+            Tell("Couldn't save your settings. Check that this PC isn't out of space, then try again.");
+            return;
+        }
+        var before = Conversation();
+        Apply(_settings);
+        Saved?.Invoke(before != Conversation());
+        Close();
+    }
+
+    /// <summary>What a conversation starts out with, and can't change partway.</summary>
+    private (string, string, string, CoordinateStyle, string, string, Speed) Conversation() =>
+        (_settings.Provider.Id, _settings.Provider.Model, _settings.Provider.BaseUrl, _settings.Provider.Coordinates, AppSettings.GetKey(_settings.Provider), _settings.CustomInstructions, _settings.Speed);
+
+    private void Apply(AppSettings settings)
+    {
         foreach (Draft draft in Providers.ItemsSource)
         {
-            AppSettings.SetKey(draft.Provider, draft.Key);
-            draft.Provider.Model = draft.Model;
-            draft.Provider.BaseUrl = draft.BaseUrl;
-            draft.Provider.Coordinates = draft.Coordinates;
+            var provider = settings.Providers.First(p => p.Id == draft.Provider.Id);
+            AppSettings.SetKey(provider, draft.Key);
+            provider.Model = draft.Model;
+            provider.BaseUrl = draft.BaseUrl;
+            provider.Coordinates = draft.Coordinates;
         }
-        _settings.ActiveProvider = chosen.Provider.Id;
-        _settings.Speed = (Speed)SpeedBox.SelectedIndex;
-        _settings.ResumeAfterSeconds = int.Parse((string)((ComboBoxItem)ResumeBox.SelectedItem).Tag);
-        _settings.AskBefore = AskBefore.Text.Trim();
-        _settings.CustomInstructions = Instructions.Text.Trim();
-        _settings.Shortcut = Shortcut.Text.Trim();
-        _settings.TypeShortcut = TypeShortcut.Text.Trim();
-        _settings.SpeechQuality = (SpeechQuality)SpeechBox.SelectedIndex;
-        _settings.Appearance = (Appearance)AppearanceBox.SelectedIndex;
-        _settings.BarSize = Percent(SizeBox.SelectedItem);
+        settings.ActiveProvider = _shown!.Provider.Id;
+        settings.Speed = (Speed)SpeedBox.SelectedIndex;
+        settings.ResumeAfterSeconds = Number(ResumeBox.SelectedItem);
+        settings.AskBefore = AskBefore.Text.Trim();
+        settings.CustomInstructions = Instructions.Text.Trim();
+        settings.Shortcut = Shortcut.Text.Trim();
+        settings.TypeShortcut = TypeShortcut.Text.Trim();
+        settings.KeepHistoryDays = Number(HistoryBox.SelectedItem);
+        settings.CheckForUpdates = UpdatesBox.IsChecked == true;
+        settings.SpeechQuality = (SpeechQuality)SpeechBox.SelectedIndex;
+        settings.ReadAloud = (ReadAloud)AloudBox.SelectedIndex;
+        settings.Appearance = (Appearance)AppearanceBox.SelectedIndex;
+        settings.BarSize = Number(SizeBox.SelectedItem);
         // Left alone if it wasn't changed here, because the bar may have been dragged since this opened.
         if (PlaceBox.SelectedIndex != _place)
         {
-            _settings.BarPlace = (BarPlace)PlaceBox.SelectedIndex;
-            _settings.BarX = _settings.BarY = null;
+            settings.BarPlace = (BarPlace)PlaceBox.SelectedIndex;
+            settings.BarX = settings.BarY = null;
         }
-        _settings.Save();
-        Saved?.Invoke();
-        Close();
     }
 
     private void OnCancel(object sender, RoutedEventArgs e) => Close();
 
-    public event Action? Saved;
+    /// <summary>Raised after saving, with whether a conversation would have to start over for it.</summary>
+    public event Action<bool>? Saved;
 }

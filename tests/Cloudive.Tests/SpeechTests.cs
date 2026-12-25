@@ -23,7 +23,7 @@ public class SpeechTests(ITestOutputHelper output)
     {
         if (!Enum.TryParse<SpeechQuality>(Environment.GetEnvironmentVariable("CLOUDIVE_SPEECH"), out var quality)) return;
 
-        using var voice = new VoiceListener { UseMicrophone = false };
+        using var voice = new VoiceListener { NewMicrophone = null };
         var heard = new List<string>();
         var stops = 0;
         voice.Heard += heard.Add;

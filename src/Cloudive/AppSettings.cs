@@ -49,6 +49,9 @@ public sealed class AppSettings
     public double? BarY { get; set; }
     /// <summary>How big the bar and the captions are, as a percentage of their usual size.</summary>
     public int BarSize { get; set; } = 100;
+    /// <summary>How many days questions and answers are kept on this PC. 0 doesn't keep them.</summary>
+    public int KeepHistoryDays { get; set; } = 30;
+    public ReadAloud ReadAloud { get; set; }
     /// <summary>Whether to ask GitHub once a day if there's a newer version.</summary>
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>The last version the person was told about, so that it's only once.</summary>
@@ -101,13 +104,27 @@ public sealed class AppSettings
         AskBeforeOffered = RiskGuard.DefaultAskBefore;
     }
 
-    public void Save()
+    /// <summary>Keeps these for next time. Returns false if that isn't possible, such as with a full disk. They still count until Cloudive closes.</summary>
+    public bool Save()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         var temporary = FilePath + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(this, Json));
-        File.Move(temporary, FilePath, overwrite: true);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            using (var file = File.Create(temporary))
+            {
+                JsonSerializer.Serialize(file, this, Json);
+                // Otherwise, losing power right after this could leave an empty file in place of the old one.
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, FilePath, overwrite: true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
+
+    /// <summary>The same settings, to try changes on.</summary>
+    internal AppSettings Copy() => JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this, Json), Json)!;
 
     public static string GetKey(ProviderSettings provider) => Unprotect(provider.ProtectedKey);
 

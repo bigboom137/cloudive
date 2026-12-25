@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.IO;
 using System.Net.Http;
 using System.Windows.Forms;
 using System.Windows.Threading;
@@ -24,7 +22,7 @@ internal sealed class UpdateNotice : IDisposable
     // Tests swap these.
     internal HttpMessageHandler? Web { get; init; }
     internal string Running { get; init; } = typeof(UpdateNotice).Assembly.GetName().Version!.ToString(3);
-    internal Action<string> Browse { get; init; } = page => Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+    internal Action<string> Browse { get; init; } = page => Browser.Open(new Uri(page));
 
     /// <param name="busy">Whether a task is going on, which is no time for this.</param>
     public UpdateNotice(AppSettings settings, NotifyIcon tray, Func<bool> busy, Action save)
@@ -60,19 +58,14 @@ internal sealed class UpdateNotice : IDisposable
         _item.Text = $"Version {update.Version} is out";
         if (_settings.UpdateAnnounced == update.Version) return;
         _settings.UpdateAnnounced = update.Version;
-        try { _save(); }
-        // Such as a full disk. Then it's only said again the next time.
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        _save();
         (_tray.BalloonTipTitle, _tray.BalloonTipText) = ($"Cloudive {update.Version} is out", "Click here to see what's new and download it.");
         _tray.ShowBalloonTip(10_000);
     }
 
     private void Open()
     {
-        if (_found is not { } update) return;
-        try { Browse(update.Page); }
-        // There's no browser, or it didn't open.
-        catch (System.ComponentModel.Win32Exception) { }
+        if (_found is { } update) Browse(update.Page);
     }
 
     public void Dispose() => _timer.Stop();

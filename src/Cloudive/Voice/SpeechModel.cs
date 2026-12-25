@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using Microsoft.Win32;
 using Whisper.net;
 using Whisper.net.Ggml;
@@ -8,9 +9,20 @@ namespace Cloudive.Voice;
 
 public enum SpeechQuality { Standard, Best }
 
-/// <summary>Turns recorded speech into text on this PC, using Whisper.</summary>
-internal sealed class SpeechModel : IAsyncDisposable
+/// <summary>Turns recorded speech into text. Tests swap in a fake.</summary>
+internal interface IRecognizer : IAsyncDisposable
 {
+    Task<string> TranscribeAsync(float[] audio, CancellationToken ct);
+}
+
+/// <summary>Turns recorded speech into text on this PC, using Whisper.</summary>
+internal sealed class SpeechModel : IRecognizer
+{
+    /// <summary>What Windows says when a file can't get any bigger.</summary>
+    internal const int DiskFull = unchecked((int)0x80070070);
+    /// <summary>How long a download may go without anything arriving.</summary>
+    private static readonly TimeSpan Stalled = TimeSpan.FromMinutes(1);
+
     /// <summary>
     /// Whisper spells what it has heard of, so mentioning some apps stops it writing "Spatify" or "blue tooth". It
     /// can repeat this when there was only noise, so there is nothing in it that could be carried out. The standard
@@ -36,7 +48,7 @@ internal sealed class SpeechModel : IAsyncDisposable
     public static SpeechQuality Suggested => GraphicsMemory() >= 4L << 30 ? SpeechQuality.Best : SpeechQuality.Standard;
 
     public static int Megabytes(SpeechQuality quality) => quality == SpeechQuality.Best ? 574 : 190;
-    public static bool Installed(SpeechQuality quality) => File.Exists(PathOf(quality));
+    public static bool Installed(SpeechQuality quality) => IsWhole(PathOf(quality), Megabytes(quality));
 
     private static string PathOf(SpeechQuality quality) =>
         Path.Combine(Folder, quality == SpeechQuality.Best ? "whisper-large-v3-turbo-q5_0.bin" : "whisper-small-q5_1.bin");
@@ -107,25 +119,66 @@ internal sealed class SpeechModel : IAsyncDisposable
     public static async Task DownloadAsync(SpeechQuality quality, Action<int> progress, CancellationToken ct)
     {
         Directory.CreateDirectory(Folder);
-        var partial = PathOf(quality) + ".part";
-        await using (var source = quality == SpeechQuality.Best
+        await using var source = quality == SpeechQuality.Best
             ? await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.LargeV3Turbo, QuantizationType.Q5_0, ct)
-            : await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.Small, QuantizationType.Q5_1, ct))
-        await using (var file = File.Create(partial))
-        {
-            var buffer = new byte[1 << 20];
-            var (done, shown) = (0L, 0);
-            while (await source.ReadAsync(buffer, ct) is > 0 and var read)
-            {
-                await file.WriteAsync(buffer.AsMemory(0, read), ct);
-                done += read;
-                var percent = (int)Math.Min(99, done / 10_000 / Megabytes(quality));
-                if (percent > shown) progress(shown = percent);
-            }
-        }
-        File.Move(partial, PathOf(quality), overwrite: true);
+            : await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.Small, QuantizationType.Q5_1, ct);
+        await SaveAsync(source, PathOf(quality), Megabytes(quality), progress, ct);
         // What versions before 0.1.2 used.
         File.Delete(Path.Combine(Folder, "whisper-base-q5_1.bin"));
+    }
+
+    /// <exception cref="HttpRequestException">It didn't all arrive, or it was something else.</exception>
+    /// <exception cref="IOException">There's no room for it.</exception>
+    internal static async Task SaveAsync(Stream source, string path, int megabytes, Action<int> progress, CancellationToken ct)
+    {
+        var partial = path + ".part";
+        try
+        {
+            await using (var file = File.Create(partial))
+            {
+                // Takes up the room right away, so that a lack of it doesn't only show at the end.
+                file.SetLength(megabytes * 1_000_000L);
+                var buffer = new byte[1 << 20];
+                var (done, shown) = (0L, 0);
+                using var stalled = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                while (true)
+                {
+                    int read;
+                    stalled.CancelAfter(Stalled);
+                    try { read = await source.ReadAsync(buffer, stalled.Token); }
+                    catch (Exception e) when (e is IOException || e is OperationCanceledException && !ct.IsCancellationRequested) { throw new HttpRequestException("The download stopped.", e); }
+                    if (read == 0) break;
+                    await file.WriteAsync(buffer.AsMemory(0, read), ct);
+                    done += read;
+                    var percent = (int)Math.Min(99, done / 10_000 / megabytes);
+                    if (percent > shown) progress(shown = percent);
+                }
+                file.SetLength(done);
+            }
+            // Some networks answer with a sign-in page instead.
+            if (!IsWhole(partial, megabytes)) throw new HttpRequestException("That wasn't a speech model.");
+            File.Move(partial, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(partial); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
+    /// <summary>Whether a file can be a model: about as big as it should be, and starting the way they do.</summary>
+    internal static bool IsWhole(string path, int megabytes)
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var start = new byte[4];
+            return file.Length > megabytes * 950_000L && file.Read(start) == 4 && start.AsSpan().SequenceEqual("lmgg"u8);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        // It's there, but something else has it open.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
     }
 
     private static long GraphicsMemory()

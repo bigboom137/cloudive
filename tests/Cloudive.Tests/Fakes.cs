@@ -1,3 +1,4 @@
+using Cloudive.Voice;
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.IO;
@@ -152,4 +153,27 @@ internal sealed class FakeConversation(params Func<CancellationToken, Task<Model
         await Task.Delay(Timeout.Infinite, ct);
         throw new InvalidOperationException();
     }
+}
+
+/// <summary>Talks until it's told that it's finished, without a sound.</summary>
+internal sealed class FakeVoice : IVoice
+{
+    public List<string> Said { get; } = [];
+    public TaskCompletionSource Finish { get; private set; } = new();
+    public Task SayAsync(IReadOnlyList<string> pieces, CancellationToken ct)
+    {
+        Said.Add(string.Join("|", pieces));
+        Finish = new();
+        return Finish.Task.WaitAsync(ct);
+    }
+}
+
+/// <summary>A registry with nothing in it, that only this test can see.</summary>
+internal sealed class FakeRegistry : IRegistry
+{
+    public Dictionary<(string Key, string Name), object> Values { get; } = [];
+    public bool Locked { get; set; }
+    public object? Read(string key, string name) => Values.GetValueOrDefault((key, name));
+    public void Write(string key, string name, string value) => Values[Locked ? throw new UnauthorizedAccessException() : (key, name)] = value;
+    public void Delete(string key, string name) => Values.Remove(Locked ? throw new UnauthorizedAccessException() : (key, name));
 }

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Cloudive.Phone;
+namespace Cloudive.Voice;
 
 /// <summary>
 /// Tells somebody talking over Cloudive from Cloudive's own voice, which the microphone hears as well when it comes from
