@@ -48,6 +48,14 @@ public partial class PointerWindow : Window
         Hide();
     }
 
+    /// <summary>How far to move a label from the middle of the ring, so that all of it can be read next to the side of the screen.</summary>
+    internal static double Shift(double wide, double toLeft, double toRight)
+    {
+        const double Gap = 6;
+        var half = wide / 2 + Gap;
+        return toLeft < half ? half - toLeft : toRight < half ? toRight - half : 0;
+    }
+
     private void MoveTo(Px at, string label)
     {
         LabelText.Text = label;
@@ -63,6 +71,8 @@ public partial class PointerWindow : Window
         // Put the label above the ring when there's no room below it.
         var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(at.X, at.Y)).Bounds;
         LabelBox.VerticalAlignment = at.Y + height / 2 > screen.Bottom ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        LabelBox.Measure(new Size(Width, Height));
+        LabelShift.X = Shift(LabelBox.DesiredSize.Width, (at.X - screen.Left) / dpi.DpiScaleX, (screen.Right - at.X) / dpi.DpiScaleX);
         Win32.SetWindowPos(handle, -1, at.X - width / 2, at.Y - height / 2, width, height, Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
 
         DoubleAnimation? pulse = null;

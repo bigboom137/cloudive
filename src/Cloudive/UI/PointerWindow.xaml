@@ -1,7 +1,7 @@
 <Window x:Class="Cloudive.UI.PointerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Cloudive pointer" Width="320" Height="200"
+        Title="Cloudive pointer" Width="620" Height="200"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" IsHitTestVisible="False">
     <Grid>
@@ -16,6 +16,9 @@
         </Ellipse>
         <Border x:Name="LabelBox" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Sky}" BorderThickness="1" CornerRadius="9" Padding="11,6"
                 MaxWidth="300" MaxHeight="62" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="LabelShift" />
+            </Border.RenderTransform>
             <TextBlock x:Name="LabelText" Style="{StaticResource Body}" TextTrimming="CharacterEllipsis" />
         </Border>
     </Grid>

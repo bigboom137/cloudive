@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Cloudive.Agent;
 using Cloudive.Native;
@@ -36,11 +37,20 @@ public partial class BarWindow : Window
     private bool _leaving, _speaking, _gettingReady, _talking, _listening, _hovered, _menuOpen, _showMe;
     private double _width = TypingWidth;
     private nint? _handle;
+    private nint _before;
+    private BitmapSource? _picture;
+    private string _about = "", _recalled = "";
+    private readonly Recall _recall = new();
 
-    public event Action<string>? Submitted;
+    /// <summary>What the person wants done, and the picture that goes with it.</summary>
+    internal event Action<string, BitmapSource?>? Submitted;
+    /// <summary>One of their saved tasks, to run now.</summary>
+    internal event Action<string>? SavedTaskChosen;
+    /// <summary>Something they tried didn't work.</summary>
+    public event Action<string>? Troubled;
     /// <summary>The person wants to read the last answer again.</summary>
     public event Action<string>? AnswerWanted;
-    public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked, HideClicked, QuitClicked, Reshaped;
+    public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked, HistoryClicked, SavedTasksClicked, HideClicked, QuitClicked, Reshaped;
     public event Action<bool>? ShowMeChanged, VoiceChanged, ComposingChanged;
 
     public BarWindow(AppSettings settings)
@@ -60,6 +70,10 @@ public partial class BarWindow : Window
         Reshape();
         Deactivated += (_, _) => OnFocusChanged();
         Activated += (_, _) => OnFocusChanged();
+        Deactivated += (_, _) => _before = 0;
+        // The field itself only knows about words.
+        CommandManager.AddPreviewCanExecuteHandler(Input, OnCanPaste);
+        CommandManager.AddPreviewExecutedHandler(Input, OnPaste);
     }
 
     private DispatcherTimer NewTimer(Action done)
@@ -94,7 +108,18 @@ public partial class BarWindow : Window
     /// <summary>Puts the bar where the settings say, at the size they say.</summary>
     public void Place()
     {
-        var area = SystemParameters.WorkArea;
+        // Each monitor can have its own scaling, and what the settings remember was measured with the scaling of the one it was on.
+        var remembered = _settings is { BarX: { } x, BarY: { } y } ? new Vector(x, y) * (_settings.BarScale ?? VisualTreeHelper.GetDpi(this).DpiScaleX) : (Vector?)null;
+        // That one may be gone, and then this is the one nearest to it.
+        var screen = remembered is { } there ? System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)there.X, (int)there.Y)) : System.Windows.Forms.Screen.PrimaryScreen!;
+        var handle = new WindowInteropHelper(this).Handle;
+        // Move onto that monitor first, because everything after this depends on its scaling.
+        if (handle != 0 && !screen.Equals(System.Windows.Forms.Screen.FromHandle(handle)))
+            Win32.SetWindowPos(handle, -1, screen.WorkingArea.X, screen.WorkingArea.Y, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        Rect Scaled(System.Drawing.Rectangle r) => new(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale);
+
+        var area = Scaled(screen.WorkingArea);
         // However big it's meant to be, it has to fit.
         var size = Math.Min(_settings.BarSize / 100.0, Math.Min(area.Width / FullWidth, area.Height / Room));
         Zoom.ScaleX = Zoom.ScaleY = size;
@@ -104,18 +129,21 @@ public partial class BarWindow : Window
         Shell.HorizontalAlignment = Side;
         Shell.VerticalAlignment = Hangs ? VerticalAlignment.Top : VerticalAlignment.Bottom;
         Shell.RenderTransformOrigin = new Point(BySide(0, 0.5, 1), Hangs ? 0 : 1);
-        Rows.Children.Remove(Card);
-        Rows.Children.Insert(Hangs ? 1 : 0, Card);
+        if (Rows.Children.IndexOf(Card) != (Hangs ? 1 : 0))
+        {
+            Rows.Children.Remove(Card);
+            Rows.Children.Insert(Hangs ? 1 : 0, Card);
+        }
 
         var at = new Point(BySide(area.Left + Gap, area.Left + area.Width / 2, area.Right - Gap), Hangs ? area.Top + Gap : area.Bottom - Gap);
-        if (_settings is { BarX: { } x, BarY: { } y })
+        if (remembered is { } spot)
         {
-            // Anywhere on any monitor. The one it was last on may be gone.
-            area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+            // Anywhere on its monitor, the taskbar included.
+            area = Scaled(screen.Bounds);
             var (wide, tall) = (TypingWidth * size, Room * size);
             at = new Point(
-                Within(x, area.Left + BySide(0, wide / 2, wide), area.Right - BySide(wide, wide / 2, 0)),
-                Within(y, area.Top + (Hangs ? 0 : tall), area.Bottom - (Hangs ? tall : 0)));
+                Within(spot.X / scale, area.Left + BySide(0, wide / 2, wide), area.Right - BySide(wide, wide / 2, 0)),
+                Within(spot.Y / scale, area.Top + (Hangs ? 0 : tall), area.Bottom - (Hangs ? tall : 0)));
         }
         Left = at.X - BySide(Edge, FullWidth / 2, FullWidth - Edge) * size;
         Top = at.Y - (Hangs ? Edge : FullHeight - Edge) * size;
@@ -141,9 +169,11 @@ public partial class BarWindow : Window
         var screen = System.Windows.Forms.Screen.FromHandle(Handle).WorkingArea;
         _settings.BarPlace = Nearest(new Rect(screen.X, screen.Y, screen.Width, screen.Height), Row.PointToScreen(new Point(Row.ActualWidth / 2, Row.ActualHeight / 2)));
         // The corner or edge that now stays put is what's remembered, so that it lands where it was dropped.
-        var row = Row.TransformToAncestor(this).TransformBounds(new Rect(Row.RenderSize));
-        _settings.BarX = Left + BySide(row.Left, row.Left + row.Width / 2, row.Right);
-        _settings.BarY = Top + (Hangs ? row.Top : row.Bottom);
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var row = new Rect(Row.PointToScreen(new Point()), Row.PointToScreen(new Point(Row.ActualWidth, Row.ActualHeight)));
+        _settings.BarX = BySide(row.Left, row.Left + row.Width / 2, row.Right) / scale;
+        _settings.BarY = (Hangs ? row.Top : row.Bottom) / scale;
+        _settings.BarScale = scale;
         _settings.Save();
         Place();
         Reshaped?.Invoke();
@@ -171,6 +201,8 @@ public partial class BarWindow : Window
         _leaving = false;
         if (!IsVisible)
         {
+            // It needs one to know which monitor it's on.
+            new WindowInteropHelper(this).EnsureHandle();
             Place();
             Motion.Set(Shell, OpacityProperty, 0);
             Motion.Set(ShellShift, TranslateTransform.YProperty, Hangs ? -30 : 30);
@@ -191,6 +223,8 @@ public partial class BarWindow : Window
         _leaving = true;
         _hovered = false;
         Talk(false);
+        // Otherwise Windows picks who gets the keyboard next, which isn't always who had it.
+        if (IsActive && _before != 0 && Win32.IsWindow(_before) && Win32.IsWindowVisible(_before)) Win32.SetForegroundWindow(_before);
         Motion.To(ShellShift, TranslateTransform.YProperty, Hangs ? -30 : 30, 170, Motion.In);
         ScaleTo(0.7, 170, Motion.In);
         Motion.To(Shell, OpacityProperty, 0, 170, Motion.In, () => { if (_leaving) { Hide(); _leaving = false; Reshape(); } });
@@ -200,19 +234,24 @@ public partial class BarWindow : Window
     /// <summary>Brings it up as it was left: listening, or ready to type in.</summary>
     public void Summon()
     {
+        var before = Win32.GetForegroundWindow();
         Appear();
-        if (_listening) return;
+        var asking = _card == CardShows.Question;
+        if (_listening && !asking) return;
         Activate();
-        Input.Focus();
+        if (IsActive && before != Handle) _before = before;
+        // Without a field, the safe answer is what gets the keyboard.
+        if (_listening) DeclineButton.Focus();
+        else Input.Focus();
     }
 
     /// <summary>
     /// Brings the bar up to talk to or to type in, or switches it from one to the other. If it's already up that way,
-    /// this hides it, whichever app has focus.
+    /// this hides it, whichever app has focus. With a question waiting, it first brings the keyboard to it.
     /// </summary>
     public void Toggle(bool talk)
     {
-        if (IsVisible && !_leaving && _talking == talk)
+        if (IsVisible && !_leaving && _talking == talk && (_card != CardShows.Question || IsActive))
         {
             Dismiss();
             return;
@@ -221,6 +260,9 @@ public partial class BarWindow : Window
         Talk(talk);
         Summon();
     }
+
+    /// <summary>Turns the microphone off without hiding anything, because nobody's there to see that it's on.</summary>
+    public void StopListening() => Talk(false);
 
     // This is what the person asked for, so it stays true even if the microphone then turns out not to work.
     private void Talk(bool on)
@@ -238,6 +280,7 @@ public partial class BarWindow : Window
         if (was != _phase && !Busy) _label = "";
         Reshape();
         UpdateWeather();
+        if (was != _phase && Busy && !Working(_phase)) this.Announce(status.Text);
     }
 
     private static bool Working(AgentPhase phase) => phase is AgentPhase.Thinking or AgentPhase.Acting;
@@ -262,6 +305,7 @@ public partial class BarWindow : Window
         _label = text;
         if (brief) Start(_labelTimer, 1800);
         Reshape();
+        if (_listening && !Busy && text.Length > 0) StatusText.Announce(StatusText.Text);
     }
 
     /// <summary>Works out what's showing from the state it's in, and moves to that shape.</summary>
@@ -275,7 +319,9 @@ public partial class BarWindow : Window
         StatusText.Text = Busy ? _status : _label;
         StatusText.Visibility = If(_listening && StatusText.Text.Length > 0);
         Field.Visibility = If(!_listening);
-        Placeholder.Text = Busy ? _status : "What should I do?";
+        Placeholder.Text = Busy ? _status : _picture is not null ? "Ask about this picture" : _about.Length > 0 ? $"Go on: {_about}" : "What should I do?";
+        // There's only so much room, and a question comes first.
+        Chip.Visibility = If(_picture is not null && _card == CardShows.Nothing);
         Placeholder.Visibility = If(Input.Text.Length == 0);
         ResumeButton.Visibility = If(_phase == AgentPhase.TakenOver);
         TypeButton.Visibility = If(_listening && _hovered);
@@ -330,6 +376,7 @@ public partial class BarWindow : Window
         // The old words stay while it closes.
         if (shows != CardShows.Nothing) CardText.Text = text;
         Reshape();
+        if (shows != CardShows.Nothing) CardText.Announce(CardText.Text);
     }
 
     public void ShowSetup() => OpenCard(CardShows.Setup, "Choose an AI to get started.");
@@ -407,9 +454,116 @@ public partial class BarWindow : Window
     {
         var text = Input.Text.Trim();
         if (text.Length == 0) return;
+        // What they typed is still there once that's done.
+        if (!_settings.Ready)
+        {
+            ShowSetup();
+            return;
+        }
+        var picture = _picture;
+        SetPicture(null);
         Input.Clear();
-        Submitted?.Invoke(text);
+        Submitted?.Invoke(text, picture);
     }
+
+    /// <summary>Notes a message, however it was given, so that Up brings it back.</summary>
+    public void Said(string text) => _recall.Add(text);
+
+    /// <summary>Messages from before Cloudive was opened, the oldest first.</summary>
+    public void SaidBefore(IEnumerable<string> texts) => _recall.Before(texts);
+
+    /// <param name="texts">Which ones, or null for all of them.</param>
+    public void Forget(IEnumerable<string>? texts = null) => _recall.Forget(texts);
+
+    /// <summary>What the next message goes on with, or nothing if it's something new.</summary>
+    public void GoOnAbout(string title)
+    {
+        _about = title;
+        Reshape();
+    }
+
+    // ----- a picture to go with the message
+
+    internal BitmapSource? Picture => _picture;
+
+    internal void SetPicture(BitmapSource? picture)
+    {
+        _picture = picture;
+        if (picture is not null)
+        {
+            Thumbnail.Width = Math.Clamp(48.0 * picture.PixelWidth / picture.PixelHeight, 36, 110);
+            Thumbnail.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
+        }
+        else Thumbnail.Background = null;
+        Reshape();
+        ReportComposing();
+    }
+
+    private void OnDropPicture(object sender, RoutedEventArgs e)
+    {
+        SetPicture(null);
+        Input.Focus();
+    }
+
+    private async void Attach(IDataObject data)
+    {
+        try
+        {
+            var most = _settings.Provider.MaxImageEdge;
+            if (Pictures.Take(data, most) is not { } open) return;
+            // A big photo takes a moment, and it can be on another PC.
+            SetPicture(await Task.Run(open));
+        }
+        // There are many ways for a file not to be what its name says, and for another app to take back what it offered.
+        catch (Exception) { Troubled?.Invoke("That picture couldn't be opened."); }
+    }
+
+    private static bool HasPicture(IDataObject? data)
+    {
+        try { return data is not null && Pictures.IsIn(data); }
+        catch (System.Runtime.InteropServices.ExternalException) { return false; }
+    }
+
+    /// <summary>What was copied, if it's a picture and not also words, the way a cell in a spreadsheet is.</summary>
+    private static IDataObject? CopiedPicture()
+    {
+        try { return Clipboard.GetDataObject() is { } data && !data.GetDataPresent(DataFormats.UnicodeText) && HasPicture(data) ? data : null; }
+        // Another app can be holding on to the clipboard.
+        catch (System.Runtime.InteropServices.ExternalException) { return null; }
+    }
+
+    private void OnCanPaste(object sender, CanExecuteRoutedEventArgs e)
+    {
+        if (e.Command == ApplicationCommands.Paste && CopiedPicture() is not null) e.CanExecute = e.Handled = true;
+    }
+
+    private void OnPaste(object sender, ExecutedRoutedEventArgs e)
+    {
+        if (e.Command != ApplicationCommands.Paste || CopiedPicture() is not { } data) return;
+        e.Handled = true;
+        Attach(data);
+    }
+
+    private void OnPictureOver(object sender, DragEventArgs e)
+    {
+        if (!HasPicture(e.Data)) return;
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    // The field takes words by itself. Nothing here can take anything else.
+    private void OnOtherOver(object sender, DragEventArgs e) => (e.Effects, e.Handled) = (DragDropEffects.None, true);
+
+    private void OnPictureDropped(object sender, DragEventArgs e)
+    {
+        if (!HasPicture(e.Data)) return;
+        e.Handled = true;
+        Attach(e.Data);
+        // It has to be seen, and asked about.
+        Write();
+    }
+
+    // ----- typing
 
     private void OnFocusChanged()
     {
@@ -417,7 +571,7 @@ public partial class BarWindow : Window
         ReportComposing();
     }
 
-    private void ReportComposing() => ComposingChanged?.Invoke(IsActive && !_listening && Input.Text.Length > 0);
+    private void ReportComposing() => ComposingChanged?.Invoke(IsActive && !_listening && (Input.Text.Length > 0 || _picture is not null));
 
     private void OnInputChanged(object sender, TextChangedEventArgs e)
     {
@@ -427,6 +581,7 @@ public partial class BarWindow : Window
 
     private void OnInputKey(object sender, KeyEventArgs e)
     {
+        if (e.Key is Key.Up or Key.Down && Keyboard.Modifiers == ModifierKeys.None) e.Handled = GoThrough(e.Key == Key.Up ? -1 : 1);
         if (e.Key != Key.Enter) return;
         e.Handled = true;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
@@ -436,6 +591,26 @@ public partial class BarWindow : Window
             Input.Select(at + 1, 0);
         }
         else Submit();
+    }
+
+    /// <summary>Puts an earlier message in the field, or a later one, unless the caret still has lines to go through.</summary>
+    internal bool GoThrough(int by)
+    {
+        // Right after bringing one back, it goes straight on to the next, however many lines this one has.
+        var untouched = _recalled.Length > 0 && Input.Text == _recalled && Input.CaretIndex == _recalled.Length;
+        var line = Input.GetLineIndexFromCharacterIndex(Input.CaretIndex);
+        if (!untouched && line != (by < 0 ? 0 : Input.LineCount - 1)) return false;
+        if (_recall.Move(by, Input.Text) is not { } text) return false;
+        Input.Text = _recalled = text;
+        Input.CaretIndex = text.Length;
+        return true;
+    }
+
+    private void OnCardKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || _answer is null) return;
+        e.Handled = true;
+        _answer.TrySetResult(false);
     }
 
     private void OnHover(object sender, MouseEventArgs e) => Start(_hoverTimer, Shell.IsMouseOver ? 120 : 450);
@@ -449,25 +624,42 @@ public partial class BarWindow : Window
 
     private void OnMore(object sender, RoutedEventArgs e)
     {
-        var menu = new ContextMenu { PlacementTarget = MoreButton };
-        MenuItem Add(string header, Action? action)
-        {
-            var item = new MenuItem { Header = header };
-            item.Click += (_, _) => action?.Invoke();
-            menu.Items.Add(item);
-            return item;
-        }
-        Add("New task", NewTaskClicked);
-        if (_lastAnswer.Length > 0) Add("Read the last answer", () => AnswerWanted?.Invoke(_lastAnswer));
-        Add(_showMe ? "Turn off Show me mode" : "Show me where to click instead", () => ShowMeChanged?.Invoke(_showMe = !_showMe));
-        menu.Items.Add(new Separator());
-        Add("Settings", SettingsClicked);
-        Add($"Hide ({(_talking ? _settings.Shortcut : _settings.TypeShortcut)})", HideClicked);
-        Add("Quit Cloudive", QuitClicked);
+        var menu = NewMenu();
         // The mouse leaves the bar for the menu, which would otherwise close what the menu hangs from.
         _menuOpen = true;
         menu.Closed += (_, _) => { _menuOpen = false; Start(_hoverTimer, 450); };
         menu.IsOpen = true;
+    }
+
+    internal ContextMenu NewMenu()
+    {
+        // By the button and not the mouse, because it can also be opened with the keyboard.
+        var menu = new ContextMenu { PlacementTarget = MoreButton, Placement = Hangs ? System.Windows.Controls.Primitives.PlacementMode.Bottom : System.Windows.Controls.Primitives.PlacementMode.Top };
+        static MenuItem Add(ItemsControl to, string header, Action? action)
+        {
+            var item = new MenuItem { Header = header };
+            if (action is not null) item.Click += (_, _) => action();
+            to.Items.Add(item);
+            return item;
+        }
+        Add(menu, "New task", () => NewTaskClicked?.Invoke());
+        if (_lastAnswer.Length > 0) Add(menu, "Read the last answer", () => AnswerWanted?.Invoke(_lastAnswer));
+        Add(menu, "History", () => HistoryClicked?.Invoke());
+        var tasks = _settings.SavedTasks.Where(task => task.Text.Trim().Length > 0).ToList();
+        // With none to choose from, it goes to where they're made.
+        var saved = Add(menu, "Saved tasks", tasks.Count > 0 ? null : () => SavedTasksClicked?.Invoke());
+        foreach (var task in tasks) Add(saved, task.Title, () => SavedTaskChosen?.Invoke(task.Text.Trim()));
+        if (tasks.Count > 0)
+        {
+            saved.Items.Add(new Separator());
+            Add(saved, "Change these", () => SavedTasksClicked?.Invoke());
+        }
+        Add(menu, _showMe ? "Turn off Show me mode" : "Show me where to click instead", () => ShowMeChanged?.Invoke(_showMe = !_showMe));
+        menu.Items.Add(new Separator());
+        Add(menu, "Settings", () => SettingsClicked?.Invoke());
+        Add(menu, $"Hide ({(_talking ? _settings.Shortcut : _settings.TypeShortcut)})", () => HideClicked?.Invoke());
+        Add(menu, "Quit Cloudive", () => QuitClicked?.Invoke());
+        return menu;
     }
 
     private void SetScale(double value)
@@ -496,6 +688,16 @@ public partial class BarWindow : Window
     {
         Talk(false);
         Summon();
+    }
+
+    /// <summary>The same, with something there to change or send. What was being typed can be brought back with Up.</summary>
+    public void Write(string text)
+    {
+        Write();
+        if (text.Length == 0) return;
+        if (Input.Text.Trim().Length > 0 && Input.Text != text) _recall.Add(Input.Text);
+        Input.Text = text;
+        Input.CaretIndex = text.Length;
     }
 
     private void OnVoice(object sender, RoutedEventArgs e)

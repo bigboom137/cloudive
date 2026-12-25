@@ -11,13 +11,30 @@ using Cloudive.Voice;
 
 namespace Cloudive;
 
+/// <summary>An instruction to use again.</summary>
+public sealed class SavedTask
+{
+    public string Name { get; set; } = "";
+    public string Text { get; set; } = "";
+    /// <summary>What to call it in a list, which is how it starts if it has no name.</summary>
+    [JsonIgnore] public string Title => Shorten(Name) is { Length: > 0 } name ? name : Shorten(Text) is { Length: > 0 } text ? text : "New saved task";
+
+    /// <summary>As much as fits on a line.</summary>
+    internal static string Shorten(string text, int most = 48)
+    {
+        var words = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return words.Length <= most ? words : words[..(most - 1)].TrimEnd() + "…";
+    }
+}
+
 public sealed class AppSettings
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
     /// <summary>Set CLOUDIVE_DATA to keep settings somewhere else, such as next to a portable copy.</summary>
     private static string? OwnFolder => Environment.GetEnvironmentVariable("CLOUDIVE_DATA") is { Length: > 0 } folder ? folder : null;
-    private static string FilePath => Path.Combine(
-        OwnFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cloudive"), "settings.json");
+    /// <summary>Where everything the person has here is kept.</summary>
+    internal static string Folder => OwnFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cloudive");
+    private static string FilePath => Path.Combine(Folder, "settings.json");
 
     /// <summary>What to call the things only one copy can have. A copy with its own settings can run next to the usual one.</summary>
     public static string InstanceName => OwnFolder is null
@@ -47,6 +64,8 @@ public sealed class AppSettings
     /// </summary>
     public double? BarX { get; set; }
     public double? BarY { get; set; }
+    /// <summary>The scaling of the monitor those were measured on. Empty if it was dragged there by an older version.</summary>
+    public double? BarScale { get; set; }
     /// <summary>How big the bar and the captions are, as a percentage of their usual size.</summary>
     public int BarSize { get; set; } = 100;
     /// <summary>How many days questions and answers are kept on this PC. 0 doesn't keep them.</summary>
@@ -56,6 +75,8 @@ public sealed class AppSettings
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>The last version the person was told about, so that it's only once.</summary>
     public string UpdateAnnounced { get; set; } = "";
+    /// <summary>Instructions the person uses often.</summary>
+    public List<SavedTask> SavedTasks { get; set; } = [];
 
     /// <summary>The phones that can use this PC's Claude Code.</summary>
     public PhoneLinkSettings PhoneLink { get; set; } = new();

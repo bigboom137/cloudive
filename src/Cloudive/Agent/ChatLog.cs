@@ -4,13 +4,13 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Cloudive.Phone;
+namespace Cloudive.Agent;
 
 /// <summary>Who something in a chat is from. Trouble is what went wrong instead of an answer.</summary>
 internal enum From { Person, Cloudive, Trouble }
 
 /// <param name="Look">What to look up on the web to find out more, if anything.</param>
-/// <param name="Picture">A small copy of the picture that went with it, as a JPEG.</param>
+/// <param name="Picture">A small copy of the picture that went with it, as a JPEG. Empty if there was one that isn't kept.</param>
 internal sealed record Turn(From From, string Text, DateTimeOffset At, string? Look = null, byte[]? Picture = null);
 
 internal sealed class Chat
@@ -52,7 +52,7 @@ internal sealed class Chat
     }
 }
 
-/// <summary>Chats, each in a file of its own on the phone and nowhere else. Everything in them is thrown away some time after it was said.</summary>
+/// <summary>Chats, each in a file of its own on this device and nowhere else. Everything in them is thrown away some time after it was said.</summary>
 /// <param name="keeps">How long that is, or null for never.</param>
 internal sealed class ChatLog(string folder, Func<DateTimeOffset> now, Func<TimeSpan?> keeps)
 {

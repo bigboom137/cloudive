@@ -1,0 +1,204 @@
+<Window x:Class="Cloudive.UI.HistoryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cloudive history" Width="920" Height="640" MinWidth="760" MinHeight="420"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource Surface}" UseLayoutRounding="True"
+        Icon="pack://application:,,,/Cloudive;component/Assets/cloudive.ico" PreviewKeyDown="OnKey">
+    <Window.Resources>
+        <Style x:Key="Tab" TargetType="RadioButton" BasedOn="{StaticResource ButtonBase}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Sky}" />
+                    <Setter Property="Foreground" Value="{DynamicResource OnSky}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="Entry" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Body" Background="Transparent" BorderBrush="Transparent" BorderThickness="2" CornerRadius="12" Padding="8" Margin="0,1">
+                            <Grid>
+                                <Border x:Name="Mark" Width="4" CornerRadius="2" Background="{DynamicResource Sky}" HorizontalAlignment="Left" Visibility="Hidden" />
+                                <ContentPresenter Margin="13,0,4,0" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="{DynamicResource SurfaceHover}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Body" Property="Background" Value="{DynamicResource Surface}" />
+                                <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Body" Property="BorderBrush" Value="{DynamicResource Sky}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Entries" TargetType="ListBox">
+            <Setter Property="ItemContainerStyle" Value="{StaticResource Entry}" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="VirtualizingPanel.IsVirtualizingWhenGrouping" Value="True" />
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource Body}" Text="{Binding Title}" MaxHeight="40" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Style="{StaticResource Quiet}" Text="{Binding Under}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBox">
+                        <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" CanContentScroll="True" Padding="10,2,2,8">
+                            <ItemsPresenter />
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="EmptyTitle" TargetType="TextBlock" BasedOn="{StaticResource Body}">
+            <Setter Property="FontSize" Value="19" />
+            <Setter Property="LineHeight" Value="26" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,14,0,6" />
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <!-- A strip of sky, which the title bar takes its color from the top of. -->
+        <Grid DockPanel.Dock="Top" Height="64" ClipToBounds="True" Background="{DynamicResource SkyBand}">
+            <Canvas IsHitTestVisible="False" HorizontalAlignment="Right" Width="300">
+                <Path Stroke="{DynamicResource Stars}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M-160,18 h0.1 M-90,42 h0.1 M-60,14 h0.1 M-10,46 h0.1 M40,12 h0.1 M96,30 h0.1 M150,10 h0.1 M276,18 h0.1" />
+                <Path Fill="{DynamicResource FarCloud}" Opacity="0.4" Data="{StaticResource CloudOutline}" Canvas.Left="20" Canvas.Top="-6">
+                    <Path.LayoutTransform><ScaleTransform ScaleX="1.6" ScaleY="1.3" /></Path.LayoutTransform>
+                </Path>
+                <Path Fill="{DynamicResource Surface}" Data="{StaticResource CloudOutline}" Canvas.Left="126" Canvas.Top="4">
+                    <Path.LayoutTransform><ScaleTransform ScaleX="2.6" ScaleY="1.9" /></Path.LayoutTransform>
+                </Path>
+            </Canvas>
+            <TextBlock Style="{StaticResource Body}" FontSize="22" LineHeight="28" FontWeight="SemiBold" Foreground="White" Text="History" VerticalAlignment="Center" Margin="26,0,0,4" />
+        </Grid>
+
+        <!-- Only there while there's something to make sure of. -->
+        <Border x:Name="Sure" DockPanel.Dock="Bottom" Visibility="Collapsed" Background="{DynamicResource Haze}" BorderBrush="{DynamicResource Coral}" BorderThickness="0,2,0,0" Padding="24,14">
+            <DockPanel>
+                <Button x:Name="KeepButton" DockPanel.Dock="Right" Content="Keep it" MinWidth="88" Margin="8,0,0,0" Click="OnKeep" />
+                <Button x:Name="SureButton" DockPanel.Dock="Right" Content="Delete" MinWidth="88" Margin="8,0,0,0" FontWeight="SemiBold"
+                        Background="{DynamicResource Coral}" Foreground="{DynamicResource OnCoral}" Click="OnSure" />
+                <TextBlock x:Name="SureText" Style="{StaticResource Body}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Left" Width="300" Background="{DynamicResource Haze}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Margin="14,14,14,10" CornerRadius="18" Background="{DynamicResource SurfaceHover}" Padding="2">
+                    <UniformGrid Rows="1">
+                        <RadioButton x:Name="AskedTab" Style="{StaticResource Tab}" Content="What you asked" IsChecked="True" Checked="OnTab" />
+                        <RadioButton x:Name="SavedTab" Style="{StaticResource Tab}" Content="Saved tasks" Checked="OnTab" />
+                    </UniformGrid>
+                </Border>
+                <Grid x:Name="SearchPanel" DockPanel.Dock="Top" Margin="14,0,14,8">
+                    <TextBox x:Name="Search" Height="36" Padding="32,7,9,7" TextWrapping="NoWrap" TextChanged="OnSearch" PreviewKeyDown="OnSearchKey" AutomationProperties.Name="Search your history" />
+                    <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{DynamicResource TextQuiet}" VerticalAlignment="Center" Margin="13,0,0,0" IsHitTestVisible="False" />
+                    <TextBlock x:Name="SearchHint" Style="{StaticResource Body}" Foreground="{DynamicResource TextQuiet}" Text="Search" VerticalAlignment="Center" Margin="36,0,0,1" IsHitTestVisible="False" />
+                </Grid>
+                <Border x:Name="ListFooter" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Height="64" Padding="14,13">
+                    <Grid>
+                        <Button x:Name="ClearButton" Content="Clear all" HorizontalAlignment="Left" Click="OnClear" />
+                        <Button x:Name="NewButton" Content="New saved task" HorizontalAlignment="Left" Click="OnNew" />
+                    </Grid>
+                </Border>
+                <Grid>
+                    <ListBox x:Name="Asked" Style="{StaticResource Entries}" SelectionChanged="OnAsked" AutomationProperties.Name="What you asked">
+                        <ListBox.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Style="{StaticResource Quiet}" FontWeight="SemiBold" Text="{Binding Name}" Margin="10,10,0,4" />
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ListBox.GroupStyle>
+                    </ListBox>
+                    <ListBox x:Name="Saved" Style="{StaticResource Entries}" SelectionChanged="OnSaved" AutomationProperties.Name="Saved tasks" />
+                    <TextBlock x:Name="NoMatch" Style="{StaticResource Body}" Foreground="{DynamicResource TextQuiet}" TextAlignment="Center" Margin="24,28" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <Grid>
+            <!-- One thing that was asked, and what came of it. -->
+            <DockPanel x:Name="ReadPanel" Visibility="Collapsed">
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Height="64" Padding="20,13">
+                    <DockPanel LastChildFill="False">
+                        <Button x:Name="GoOnButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Go on with it" Margin="8,0,0,0" Click="OnGoOn" ToolTip="Send another message about this" />
+                        <Button x:Name="AgainButton" DockPanel.Dock="Right" Content="Ask again" Margin="8,0,0,0" Click="OnAgain" ToolTip="Start over with the same request" />
+                        <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Save as a task" Margin="8,0,0,0" Click="OnSaveTask" ToolTip="Keep this request to use again" />
+                        <Button x:Name="CopyButton" DockPanel.Dock="Left" Style="{StaticResource Icon}" Content="&#xE8C8;" Click="OnCopy" ToolTip="Copy all of this" AutomationProperties.Name="Copy all of this" />
+                        <Button x:Name="DeleteButton" DockPanel.Dock="Left" Style="{StaticResource Icon}" Content="&#xE74D;" Click="OnDelete" ToolTip="Delete this" AutomationProperties.Name="Delete this" />
+                        <TextBlock x:Name="Copied" DockPanel.Dock="Left" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="6,0,0,0" AutomationProperties.LiveSetting="Polite" />
+                    </DockPanel>
+                </Border>
+                <!-- A text box, so that any part of it can be selected and copied. -->
+                <RichTextBox x:Name="Entry" IsReadOnly="True" IsDocumentEnabled="True" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" FontFamily="{StaticResource UiFont}"
+                             SelectionBrush="{DynamicResource SkyBright}" Padding="18,16,14,16" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="What was said">
+                    <RichTextBox.Template>
+                        <ControlTemplate TargetType="RichTextBox">
+                            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" />
+                        </ControlTemplate>
+                    </RichTextBox.Template>
+                </RichTextBox>
+            </DockPanel>
+
+            <!-- One saved task. What's changed here is kept as it's typed. -->
+            <DockPanel x:Name="EditPanel" Visibility="Collapsed">
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Height="64" Padding="20,13">
+                    <DockPanel LastChildFill="False">
+                        <Button x:Name="RunButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Do it now" Click="OnRun" />
+                        <Button DockPanel.Dock="Left" Style="{StaticResource Icon}" Content="&#xE74D;" Click="OnDeleteTask" ToolTip="Delete this saved task" AutomationProperties.Name="Delete this saved task" />
+                    </DockPanel>
+                </Border>
+                <DockPanel Margin="26,8,26,20">
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Label}" Text="Name" />
+                    <TextBox x:Name="TaskName" DockPanel.Dock="Top" Height="36" MaxLength="80" TextChanged="OnTaskChanged" AutomationProperties.Name="Name" />
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Label}" Text="What Cloudive should do" />
+                    <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Quiet}" Margin="0,8,0,0" Text="Run it from here, or from Saved tasks in the bar's … menu. Changes are saved as you type." />
+                    <TextBox x:Name="TaskText" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" SpellCheck.IsEnabled="False" TextChanged="OnTaskChanged" AutomationProperties.Name="What Cloudive should do" />
+                </DockPanel>
+            </DockPanel>
+
+            <StackPanel x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Width="380" Margin="20,0,20,30" Visibility="Collapsed">
+                <Grid HorizontalAlignment="Center" Width="150" Height="96">
+                    <Path Fill="{DynamicResource CloudIcon}" Opacity="0.35" Data="{StaticResource CloudOutline}" HorizontalAlignment="Right" VerticalAlignment="Top">
+                        <Path.LayoutTransform><ScaleTransform ScaleX="1.25" ScaleY="1.25" /></Path.LayoutTransform>
+                    </Path>
+                    <Path Fill="{DynamicResource CloudIcon}" Data="{StaticResource CloudOutline}" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+                        <Path.LayoutTransform><ScaleTransform ScaleX="2" ScaleY="2" /></Path.LayoutTransform>
+                    </Path>
+                </Grid>
+                <TextBlock x:Name="EmptyTitle" Style="{StaticResource EmptyTitle}" />
+                <TextBlock x:Name="EmptyText" Style="{StaticResource Body}" Foreground="{DynamicResource TextQuiet}" TextAlignment="Center" />
+                <Button x:Name="EmptyButton" Style="{StaticResource Primary}" HorizontalAlignment="Center" Margin="0,18,0,0" Click="OnEmpty" />
+            </StackPanel>
+        </Grid>
+    </DockPanel>
+</Window>

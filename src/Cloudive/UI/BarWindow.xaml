@@ -6,13 +6,26 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" UseLayoutRounding="True">
 
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="Shown" />
+        <Style x:Key="Chosen" TargetType="Rectangle">
+            <Setter Property="Margin" Value="-3" />
+            <Setter Property="RadiusX" Value="20" />
+            <Setter Property="RadiusY" Value="20" />
+            <Setter Property="Stroke" Value="{DynamicResource Sky}" />
+            <Setter Property="StrokeThickness" Value="2" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
+    </Window.Resources>
+
     <!-- The window keeps one size and the bar sits against one side of it (see Place), so the bar can change shape smoothly. The empty part lets clicks through. -->
     <Grid>
     <Grid.LayoutTransform>
         <ScaleTransform x:Name="Zoom" />
     </Grid.LayoutTransform>
     <Grid x:Name="Shell" Margin="20" Width="380" HorizontalAlignment="Center" VerticalAlignment="Top" RenderTransformOrigin="0.5,0"
-          MouseLeftButtonDown="OnDrag" MouseEnter="OnHover" MouseLeave="OnHover">
+          MouseLeftButtonDown="OnDrag" MouseEnter="OnHover" MouseLeave="OnHover"
+          AllowDrop="True" PreviewDragEnter="OnPictureOver" PreviewDragOver="OnPictureOver" PreviewDrop="OnPictureDropped" DragOver="OnOtherOver">
         <Grid.RenderTransform>
             <TransformGroup>
                 <ScaleTransform x:Name="ShellScale" />
@@ -48,9 +61,19 @@
 
                 <!-- While it's for typing. -->
                 <Grid x:Name="Field" Grid.Column="1" Margin="0,0,4,0">
-                    <TextBlock x:Name="Placeholder" Style="{StaticResource Body}" Foreground="{DynamicResource TextQuiet}" VerticalAlignment="Center" Margin="4,0,0,1"
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <!-- A picture that goes with the message. -->
+                    <Grid x:Name="Chip" HorizontalAlignment="Left" Margin="4,10,0,2" Visibility="Collapsed">
+                        <Border x:Name="Thumbnail" Height="48" CornerRadius="10" BorderBrush="{DynamicResource Line}" BorderThickness="1" Margin="0,0,9,0" />
+                        <Button Width="22" Height="22" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,0,0" FontFamily="{StaticResource IconFont}" FontSize="9" Content="&#xE8BB;"
+                                Background="{DynamicResource Text}" Foreground="{DynamicResource Surface}" Click="OnDropPicture" ToolTip="Take the picture away" AutomationProperties.Name="Take the picture away" />
+                    </Grid>
+                    <TextBlock x:Name="Placeholder" Grid.Row="1" Style="{StaticResource Body}" Foreground="{DynamicResource TextQuiet}" VerticalAlignment="Center" Margin="4,0,0,1"
                                IsHitTestVisible="False" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
-                    <TextBox x:Name="Input" Background="Transparent" BorderBrush="Transparent" Padding="2,6" VerticalAlignment="Center"
+                    <TextBox x:Name="Input" Grid.Row="1" TabIndex="0" Background="Transparent" BorderBrush="Transparent" Padding="2,6" VerticalAlignment="Center"
                              TextWrapping="Wrap" MaxLines="4" VerticalScrollBarVisibility="Auto"
                              AutomationProperties.Name="Message to Cloudive" TextChanged="OnInputChanged" PreviewKeyDown="OnInputKey">
                         <TextBox.Template>
@@ -92,14 +115,23 @@
             <Border x:Name="Card" Height="0" ClipToBounds="True">
                 <!-- The outer panel lets the body be its full height even while the card is still opening. -->
                 <StackPanel>
-                <StackPanel x:Name="CardBody" Width="380" HorizontalAlignment="Center" SizeChanged="OnCardBodySized">
+                <StackPanel x:Name="CardBody" Width="380" HorizontalAlignment="Center" SizeChanged="OnCardBodySized" PreviewKeyDown="OnCardKey">
                     <StackPanel Margin="20,4,20,16">
                         <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
                             <TextBlock x:Name="CardText" Style="{StaticResource Body}" AutomationProperties.LiveSetting="Polite" />
                         </ScrollViewer>
                         <StackPanel x:Name="ConfirmButtons" Orientation="Horizontal" Margin="0,12,0,0">
-                            <Button x:Name="ApproveButton" Style="{StaticResource Primary}" Content="Yes, go ahead" Click="OnApprove" />
-                            <Button Content="No, don't" Margin="8,0,0,0" Click="OnDecline" />
+                            <!-- They come right after the message when tabbing. Unlike most buttons, they always show which one has the keyboard. -->
+                            <Grid>
+                                <Button x:Name="ApproveButton" TabIndex="1" Style="{StaticResource Primary}" Content="Yes, go ahead" Click="OnApprove" FocusVisualStyle="{x:Null}"
+                                        AutomationProperties.HelpText="{Binding Text, ElementName=CardText}" />
+                                <Rectangle Style="{StaticResource Chosen}" Visibility="{Binding IsKeyboardFocused, ElementName=ApproveButton, Converter={StaticResource Shown}}" />
+                            </Grid>
+                            <Grid Margin="8,0,0,0">
+                                <Button x:Name="DeclineButton" TabIndex="2" Content="No, don't" Click="OnDecline" FocusVisualStyle="{x:Null}"
+                                        AutomationProperties.HelpText="{Binding Text, ElementName=CardText}" />
+                                <Rectangle Style="{StaticResource Chosen}" Visibility="{Binding IsKeyboardFocused, ElementName=DeclineButton, Converter={StaticResource Shown}}" />
+                            </Grid>
                         </StackPanel>
                         <Button x:Name="SetupButton" Style="{StaticResource Primary}" Content="Open settings" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnSettings" />
                     </StackPanel>
