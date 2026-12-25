@@ -51,6 +51,28 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task What_was_said_while_nothing_was_kept_is_never_saved()
+    {
+        var history = Open();
+        void Say(string text)
+        {
+            _now = _now.AddMinutes(1);
+            history.Add(From.Person, text);
+        }
+        Say("deleted when it was turned off");
+        _days = 0;
+        history.Tidy();
+        Say("said while it was off");
+        _days = 30;
+        history.Tidy();
+        Assert.Empty(await history.AllAsync());
+        Say("said since");
+        Assert.Equal("said since", Assert.Single(Assert.Single(await history.AllAsync()).Turns).Text);
+        // The conversation itself is still the same one.
+        Assert.Equal(3, history.Current.Turns.Count);
+    }
+
+    [Fact]
     public async Task Throws_away_what_is_too_old_even_in_the_one_going_on()
     {
         var history = Open();
@@ -65,7 +87,7 @@ public sealed class HistoryTests : IDisposable
     {
         var history = Open();
         var deleted = new List<Chat?>();
-        history.Deleted += deleted.Add;
+        history.Deleted += (chat, current) => { deleted.Add(chat); Assert.True(current); };
         history.Add(From.Person, "Do something slow");
         history.Delete((await history.AllAsync())[0]);
         history.Add(From.Cloudive, "Done.");

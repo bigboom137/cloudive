@@ -39,6 +39,9 @@ public partial class BarWindow : Window
     private nint? _handle;
     private nint _before;
     private BitmapSource? _picture;
+    /// <summary>Counts the pictures, so that one that took long to open doesn't replace a newer one.</summary>
+    private int _pictures;
+    private bool _opening, _sendOnceOpen;
     private string _about = "", _recalled = "";
     private readonly Recall _recall = new();
 
@@ -316,12 +319,12 @@ public partial class BarWindow : Window
         static Visibility If(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
 
         var typed = Input.Text.Trim().Length > 0;
-        StatusText.Text = Busy ? _status : _label;
+        StatusText.Text = Busy ? _status : _label.Length == 0 && _picture is not null ? "With a picture" : _label;
         StatusText.Visibility = If(_listening && StatusText.Text.Length > 0);
         Field.Visibility = If(!_listening);
-        Placeholder.Text = Busy ? _status : _picture is not null ? "Ask about this picture" : _about.Length > 0 ? $"Go on: {_about}" : "What should I do?";
+        Placeholder.Text = Busy ? _status : _opening ? "Opening the picture" : _picture is not null ? "Ask about this picture" : _about.Length > 0 ? $"Go on: {_about}" : "What should I do?";
         // There's only so much room, and a question comes first.
-        Chip.Visibility = If(_picture is not null && _card == CardShows.Nothing);
+        Chip.Visibility = If((_picture is not null || _opening) && _card == CardShows.Nothing);
         Placeholder.Visibility = If(Input.Text.Length == 0);
         ResumeButton.Visibility = If(_phase == AgentPhase.TakenOver);
         TypeButton.Visibility = If(_listening && _hovered);
@@ -460,10 +463,22 @@ public partial class BarWindow : Window
             ShowSetup();
             return;
         }
-        var picture = _picture;
-        SetPicture(null);
+        if (_opening)
+        {
+            _sendOnceOpen = true;
+            return;
+        }
+        var picture = TakePicture();
         Input.Clear();
         Submitted?.Invoke(text, picture);
+    }
+
+    /// <summary>The picture that's to go with the next message, however that's given. After this, it's gone from here.</summary>
+    internal BitmapSource? TakePicture()
+    {
+        var picture = _picture;
+        if (picture is not null) SetPicture(null);
+        return picture;
     }
 
     /// <summary>Notes a message, however it was given, so that Up brings it back.</summary>
@@ -488,7 +503,8 @@ public partial class BarWindow : Window
 
     internal void SetPicture(BitmapSource? picture)
     {
-        _picture = picture;
+        _pictures++;
+        (_picture, _opening, _sendOnceOpen) = (picture, false, false);
         if (picture is not null)
         {
             Thumbnail.Width = Math.Clamp(48.0 * picture.PixelWidth / picture.PixelHeight, 36, 110);
@@ -507,15 +523,35 @@ public partial class BarWindow : Window
 
     private async void Attach(IDataObject data)
     {
-        try
-        {
-            var most = _settings.Provider.MaxImageEdge;
-            if (Pictures.Take(data, most) is not { } open) return;
-            // A big photo takes a moment, and it can be on another PC.
-            SetPicture(await Task.Run(open));
-        }
-        // There are many ways for a file not to be what its name says, and for another app to take back what it offered.
-        catch (Exception) { Troubled?.Invoke("That picture couldn't be opened."); }
+        var most = _settings.Provider.MaxImageEdge;
+        Func<BitmapSource>? open;
+        try { open = Pictures.Take(data, most); }
+        // Another app can take back what it offered.
+        catch (Exception) { open = () => throw new System.IO.IOException(); }
+        if (open is not null) await OpenAsync(open);
+    }
+
+    internal async Task OpenAsync(Func<BitmapSource> open)
+    {
+        SetPicture(null);
+        var mine = _pictures;
+        _opening = true;
+        Thumbnail.Width = 64;
+        Thumbnail.SetResourceReference(Border.BackgroundProperty, "Haze");
+        Reshape();
+        ReportComposing();
+
+        BitmapSource? picture = null;
+        // A big photo takes a moment, and it can be on another PC.
+        try { picture = await Task.Run(open); }
+        // There are many ways for a file not to be what its name says.
+        catch (Exception) { }
+        // It was taken away in the meantime, or there's a newer one.
+        if (mine != _pictures) return;
+        var send = _sendOnceOpen;
+        SetPicture(picture);
+        if (picture is null) Troubled?.Invoke("That picture couldn't be opened.");
+        else if (send) Submit();
     }
 
     private static bool HasPicture(IDataObject? data)
@@ -571,10 +607,12 @@ public partial class BarWindow : Window
         ReportComposing();
     }
 
-    private void ReportComposing() => ComposingChanged?.Invoke(IsActive && !_listening && (Input.Text.Length > 0 || _picture is not null));
+    private void ReportComposing() => ComposingChanged?.Invoke(IsActive && !_listening && (Input.Text.Length > 0 || _picture is not null || _opening));
 
     private void OnInputChanged(object sender, TextChangedEventArgs e)
     {
+        // They're not done after all.
+        _sendOnceOpen = false;
         Reshape();
         ReportComposing();
     }

@@ -1,5 +1,8 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using Cloudive.Agent;
 using Cloudive.Link;
@@ -37,7 +40,9 @@ public partial class App : Application, IAgentUi
     private HotKey _talkKey = null!, _typeKey = null!;
     private System.Windows.Forms.NotifyIcon _tray = null!;
     private UpdateNotice _updates = null!;
-    private bool _paused;
+    private bool _paused, _forgets;
+    /// <summary>Cloudive's own windows that the person is writing in.</summary>
+    private readonly HashSet<Window> _writingIn = [];
 
     /// <summary>For tests that only want its resources. Otherwise it opens as soon as messages are handled, even without Run.</summary>
     internal bool Idle { get; init; }
@@ -93,7 +98,7 @@ public partial class App : Application, IAgentUi
         _bar.Troubled += _captions.Warn;
         _bar.HistoryClicked += () => OpenHistory(saved: false);
         _bar.SavedTasksClicked += () => OpenHistory(saved: true);
-        _history.Deleted += chat => _bar.Forget(chat?.Turns.Select(turn => turn.Text));
+        _history.Deleted += OnDeleted;
         _bar.StopClicked += _session.Stop;
         _bar.ResumeClicked += Resume;
         _bar.SettingsClicked += OpenSettings;
@@ -102,10 +107,10 @@ public partial class App : Application, IAgentUi
         _bar.QuitClicked += Shutdown;
         _bar.AnswerWanted += text => ShowAnswer(text, focus: true);
         _bar.ShowMeChanged += on => _options.ShowMe = on;
-        _bar.ComposingChanged += _session.SetComposing;
+        _bar.ComposingChanged += on => HoldFor(_bar, on);
         _bar.VoiceChanged += ToggleVoice;
 
-        _voice.Heard += text => Dispatcher.InvokeAsync(() => { _captions.Echo(text); Submit(text, spoken: true); });
+        _voice.Heard += text => Dispatcher.InvokeAsync(() => { _captions.Echo(text); Submit(text, _bar.TakePicture(), spoken: true); });
         _voice.StopHeard += _session.Stop;
         _voice.StopHeard += () => Dispatcher.InvokeAsync(_reader.Stop);
         _voice.Interrupted += () => Dispatcher.InvokeAsync(() => { _reader.Stop(); _captions.Say("Go ahead, I'm listening."); });
@@ -142,7 +147,6 @@ public partial class App : Application, IAgentUi
         _bar.Summon();
         ThreadPool.RegisterWaitForSingleObject(_summon, (_, _) => Dispatcher.InvokeAsync(_bar.Summon), null, Timeout.Infinite, executeOnlyOnce: false);
         ApplySettings();
-        _ = RecallAsync();
         // A monitor that was unplugged, turned or rescaled, or a taskbar that moved, could otherwise leave the bar out of sight.
         SystemEvents.DisplaySettingsChanged += (_, _) => PlaceAgain();
         SystemEvents.UserPreferenceChanged += (_, args) => { if (args.Category == UserPreferenceCategory.Desktop) PlaceAgain(); };
@@ -165,7 +169,9 @@ public partial class App : Application, IAgentUi
 
     private void ApplySettings()
     {
-        if (!_history.Keeps) _bar.Forget();
+        // Only what's still kept.
+        _bar.Forget();
+        if (_history.Keeps) _ = RecallAsync();
         _options.Speed = _settings.Speed;
         _options.Guard = new RiskGuard(_settings.AskBefore.Split(','));
         _options.ResumeAfter = _settings.ResumeAfterSeconds > 0 ? TimeSpan.FromSeconds(_settings.ResumeAfterSeconds) : null;
@@ -189,7 +195,7 @@ public partial class App : Application, IAgentUi
     /// <summary>Without the bar, nothing would show that it's waiting for the person to hand back control.</summary>
     private void TellIfPaused()
     {
-        if (_paused && !_bar.Shown && _options.ResumeAfter is null) _captions.Say($"Paused, because you're using your PC. Press {_settings.TypeShortcut} to hand back control.");
+        if (_paused && !_bar.Shown && _options.ResumeAfter is null) _captions.Say($"Paused, because you're using your PC. Press {_settings.TypeShortcut}, then choose Hand back.");
     }
 
     /// <summary>Hides everything. If a task is running it carries on, and so do its captions.</summary>
@@ -253,12 +259,55 @@ public partial class App : Application, IAgentUi
         _captions.Clear();
     }
 
+    /// <summary>What was deleted mustn't still be there to read, or be known to the AI.</summary>
+    private void OnDeleted(Chat? chat, bool current)
+    {
+        _bar.Forget(chat?.Turns.Select(turn => turn.Text));
+        if (!current) return;
+        _bar.GoOnAbout("");
+        _bar.Remember("");
+        _answerWindow?.Close();
+        _forgets = true;
+        ForgetIfDone();
+    }
+
+    /// <summary>Has the AI forget what was deleted, once it's done with what it's doing.</summary>
+    private void ForgetIfDone()
+    {
+        if (!_forgets || _session.Running) return;
+        _forgets = false;
+        _session.Reset();
+        _history.Begin();
+    }
+
+    /// <summary>Holds the agent still while the person is writing in one of Cloudive's windows. It would take the keyboard from under their hands.</summary>
+    private void HoldFor(Window window, bool on)
+    {
+        var held = _writingIn.Count > 0;
+        if (on) _writingIn.Add(window);
+        else _writingIn.Remove(window);
+        _session.SetComposing(_writingIn.Count > 0);
+        // The bar shows by itself that it's being written in.
+        if (on && !held && window != _bar && _session.Running) _captions.Say("I'll carry on once you're done writing.");
+    }
+
+    private void HoldWhileWriting(Window window)
+    {
+        void Check() => HoldFor(window, window.IsActive && Keyboard.FocusedElement is TextBoxBase { IsReadOnly: false } or PasswordBox);
+        window.GotKeyboardFocus += (_, _) => Check();
+        window.LostKeyboardFocus += (_, _) => Check();
+        window.Activated += (_, _) => Check();
+        window.Deactivated += (_, _) => HoldFor(window, false);
+        window.Closed += (_, _) => HoldFor(window, false);
+    }
+
     private void OpenHistory(bool saved)
     {
         if (_historyWindow is null)
         {
             _historyWindow = new HistoryWindow(_settings, _history);
             _historyWindow.Closed += (_, _) => _historyWindow = null;
+            HoldWhileWriting(_historyWindow);
             _historyWindow.SettingsClicked += OpenSettings;
             _historyWindow.WriteClicked += _bar.Write;
             // With something to do, there has to be a way to stop it.
@@ -266,6 +315,12 @@ public partial class App : Application, IAgentUi
             _historyWindow.AskClicked += text => { _bar.Appear(); NewTask(); Submit(text); };
             _historyWindow.GoOnClicked += chat =>
             {
+                // The AI still knows all of it, and may even be working on it.
+                if (chat.Id == _history.Current.Id)
+                {
+                    _bar.Write();
+                    return;
+                }
                 NewTask();
                 _history.GoOn(chat);
                 _bar.GoOnAbout(chat.Title);
@@ -329,6 +384,7 @@ public partial class App : Application, IAgentUi
         }
         _settingsWindow = new SettingsWindow(_settings, _phones);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        HoldWhileWriting(_settingsWindow);
         _settingsWindow.Saved += startsOver =>
         {
             // A conversation belongs to the model it started with. Other changes, such as to the look, leave it alone.
@@ -374,7 +430,11 @@ public partial class App : Application, IAgentUi
     {
         _bar.SetStatus(status);
         ShowControl(status.Phase is AgentPhase.Thinking or AgentPhase.Acting && !_options.ShowMe);
-        if (status.Phase == AgentPhase.Idle) _bar.SetHearing(false);
+        if (status.Phase == AgentPhase.Idle)
+        {
+            _bar.SetHearing(false);
+            ForgetIfDone();
+        }
         _paused = status.Phase == AgentPhase.TakenOver;
         TellIfPaused();
     });

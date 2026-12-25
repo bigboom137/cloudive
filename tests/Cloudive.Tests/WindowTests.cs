@@ -363,6 +363,7 @@ public class WindowTests
         Assert.Equal("Ask about this picture", bar.Placeholder.Text);
         Assert.False(bar.SendButton.IsEnabled);
         Assert.InRange(bar.Shell.ActualHeight, 90, 115);
+        SendWhileOpening(settings);
         bar.Input.Text = "What kind of cloud is this, and does it mean rain?";
         Save(bar, "type-picture-typed" + suffix);
         Assert.True(bar.SendButton.IsEnabled);
@@ -410,6 +411,46 @@ public class WindowTests
         ((MenuItem)saved.Items[0]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Assert.Equal(["Tidy up"], chosen);
         settings.SavedTasks = had;
+    }
+
+    /// <summary>A message that's sent before its picture has opened waits for it, and a slow picture doesn't replace a newer one.</summary>
+    private static void SendWhileOpening(AppSettings settings)
+    {
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        // The setup card opens instead of sending without an AI, so this needs one.
+        var ready = new AppSettings { ActiveProvider = "custom" };
+        (ready.Provider.BaseUrl, ready.Provider.Model) = ("https://ai.example/v1", "m");
+        var sent = new List<(string Text, int Width)>();
+        var bar = new BarWindow(ready);
+        bar.Submitted += (text, picture) => sent.Add((text, picture?.PixelWidth ?? 0));
+        void Send() => bar.SendButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        BitmapSource Slow(ManualResetEventSlim until, int width)
+        {
+            until.Wait(5000);
+            return PicturesTests.Photo(width, 10);
+        }
+        using var first = new ManualResetEventSlim();
+        using var second = new ManualResetEventSlim();
+        var early = bar.OpenAsync(() => Slow(first, 20));
+        var late = bar.OpenAsync(() => Slow(second, 30));
+        bar.Input.Text = "What's this?";
+        Save(bar, "type-picture-opening");
+        Send();
+        Assert.Empty(sent);
+        first.Set();
+        for (var i = 0; i < 200 && !early.IsCompleted; i++) Wait(10);
+        Assert.Empty(sent);
+        second.Set();
+        for (var i = 0; i < 200 && !late.IsCompleted; i++) Wait(10);
+        Assert.Equal([("What's this?", 30)], sent);
+        Assert.Null(bar.Picture);
+
+        // It goes along with what's said out loud too, and shows that it will.
+        bar.SetPicture(PicturesTests.Photo(40, 10));
+        bar.SetVoice(true);
+        Assert.Equal((Visibility.Visible, "With a picture"), (bar.StatusText.Visibility, bar.StatusText.Text));
+        Assert.Equal(40, bar.TakePicture()!.PixelWidth);
+        Assert.Equal(Visibility.Collapsed, bar.StatusText.Visibility);
     }
 
     private static void ShowHistory(AppSettings settings, string suffix = "")
