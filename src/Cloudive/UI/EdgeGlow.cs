@@ -36,7 +36,10 @@ internal sealed class EdgeGlow
             if (!window.IsVisible) Motion.Set(root, UIElement.OpacityProperty, 0);
             window.Show();
             var place = Place(edge, screen);
-            Win32.SetWindowPos(new WindowInteropHelper(window).Handle, above, place.X, place.Y, place.Width, place.Height, Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
+            var handle = new WindowInteropHelper(window).Handle;
+            // Move onto that monitor first, because one with other scaling would change the size it's given on the way.
+            Win32.SetWindowPos(handle, above, place.X, place.Y, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+            Win32.SetWindowPos(handle, above, place.X, place.Y, place.Width, place.Height, Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
             Motion.To(root, UIElement.OpacityProperty, 1, 450);
         }
         // Started together once they're all up, so that they breathe as one.
