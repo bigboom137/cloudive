@@ -40,6 +40,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>When something was last said, so that an old chat isn't gone on with by accident.</summary>
     private long _usedAt;
     private string _lastAnswer = "";
+    private string? _lastLook;
     /// <summary>What it's saying in Live, or was when the microphone last started to listen for something new.</summary>
     private string _saying = "";
     private bool _rebuild;
@@ -53,7 +54,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         base.OnServiceConnected();
         // Android can connect it again without having let go of it.
-        if (Current is not null) TearDown();
+        Current?.TearDown();
         _settings = PhoneSettings.Current;
         _island = new IslandLink(this);
         BuildOverlay();
@@ -168,10 +169,11 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         };
         _overlay.MuteClicked += () => SetMuted(!_muted);
         _overlay.Quieted += () => SetMuted(true);
-        _overlay.ReadAloudChanged += on => { if (on) _speaker.Say(AnswerText.Plain(_lastAnswer)); else _speaker.Hush(); };
+        _overlay.ReadAloudChanged += on => { if (on) _speaker.Say(Speaker.Words(_lastAnswer)); else _speaker.Hush(); };
         _overlay.Left += () => { if (!_live && !ChatActivity.Visible) _speaker.Hush(); };
         _overlay.Raised += GrowIntoChat;
         _overlay.SetPicture(_picture);
+        _overlay.SetInApp(ChatActivity.Visible);
     }
 
     // ----- what can be done with a tap
@@ -295,6 +297,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>Puts a picture or some words in the panel, for the person to send.</summary>
     internal void Attach(Android.Graphics.Bitmap? picture, string text)
     {
+        // In the app, it's for the chat that's open there.
+        if (!_pictureForChat) StartOverIfQuiet();
         if (picture is not null) SetPicture(picture);
         // The app is still there behind this.
         if (_pictureForChat && text.Length == 0)
@@ -556,7 +560,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         Progress?.Invoke();
     }
 
-    private void Remember(string answer, string? look = null) => _overlay.Remember(_lastAnswer = answer, look);
+    private void Remember(string answer, string? look = null) => _overlay.Remember(_lastAnswer = answer, _lastLook = look);
 
     private void NewTask()
     {
@@ -611,6 +615,12 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
     private bool Locked => GetSystemService(KeyguardService) is KeyguardManager { IsKeyguardLocked: true };
 
+    /// <summary>After a while without a word, what comes next is about something else.</summary>
+    private void StartOverIfQuiet()
+    {
+        if (!_session.Running && !_overlay.Open && Chats.Current.Turns.Count > 0 && _settings.NewChatAfterMinutes is > 0 and var quiet && SystemClock.ElapsedRealtime() - _usedAt > quiet * 60_000L) NewTask();
+    }
+
     /// <summary>What the accessibility shortcut and holding the power button do: opens the panel, or closes it.</summary>
     /// <param name="circle">Whether it's for Circle to search, rather than what the person has it open with.</param>
     /// <param name="island">Whether it was asked for on the island, which is still large then.</param>
@@ -619,8 +629,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         if (_summoning) return;
         _island.Connect();
-        // After a while, it's about something else.
-        if (!_session.Running && !_overlay.Open && Chats.Current.Turns.Count > 0 && _settings.NewChatAfterMinutes is > 0 and var quiet && SystemClock.ElapsedRealtime() - _usedAt > quiet * 60_000L) NewTask();
+        StartOverIfQuiet();
         var opens = circle ? OpensAs.Circle : _settings.Opens;
         var writes = opens is OpensAs.Typing or OpensAs.Listening;
         (Android.Graphics.Bitmap Screen, Task<ScreenMap> Map)? behind = null;
@@ -694,10 +703,9 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
             return;
         }
         _rebuild = false;
-        var answer = _lastAnswer;
         _overlay.Remove();
         BuildOverlay();
-        _overlay.Remember(answer);
+        _overlay.Remember(_lastAnswer, _lastLook);
         if (_voice.Active) _overlay.SetVoice(true, ready: true, aside: true);
         else _muted = false;
     }
@@ -744,7 +752,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         else if (!ChatActivity.Visible || Locked)
         {
             _overlay.ShowAnswer();
-            if (_overlay.ShowsAnswer && (_settings.ReadsAloud == ReadsAloud.Always || _settings.ReadsAloud == ReadsAloud.WhenSpokenTo && _spoken)) _speaker.Say(AnswerText.Plain(text));
+            if (_overlay.ShowsAnswer && (_settings.ReadsAloud == ReadsAloud.Always || _settings.ReadsAloud == ReadsAloud.WhenSpokenTo && _spoken)) _speaker.Say(Speaker.Words(text));
         }
     });
     void IAgentUi.Fail(string message)

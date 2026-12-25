@@ -90,6 +90,84 @@ public sealed class ChatLogTests : IDisposable
     }
 
     [Fact]
+    public void A_file_with_parts_missing_does_not_take_the_others_along()
+    {
+        Log.Save(new Chat { Turns = { Said("fine") } });
+        File.WriteAllText(Path.Combine(_folder, "a.json"), "{ \"Id\": \"a\", \"Turns\": null }");
+        File.WriteAllText(Path.Combine(_folder, "b.json"), "{ \"Id\": \"b\", \"Turns\": [null, { \"From\": \"Person\", \"Text\": null, \"At\": \"2026-12-24T12:00:00Z\" }] }");
+        File.WriteAllText(Path.Combine(_folder, "c.json"), "null");
+        Assert.Equal("fine", Assert.Single(Log.All()).Title);
+    }
+
+    [Fact]
+    public void Lists_a_chat_that_cannot_be_written_again()
+    {
+        var chat = new Chat { Turns = { Said("old", 40), Said("new", 1) } };
+        Log.Save(chat);
+        Log.Save(new Chat { Turns = { Said("other", 2) } });
+        // What a full phone comes to: there's nowhere to put the new version.
+        var file = Path.Combine(_folder, chat.Id + ".json");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var all = Log.All();
+            Assert.Equal(["new", "other"], all.Select(c => c.Title));
+            Assert.Single(all[0].Turns);
+            Assert.ThrowsAny<Exception>(() => Log.Save(chat));
+        }
+        // Nor does half of it stay behind.
+        Assert.All(Directory.GetFiles(_folder), f => Assert.EndsWith(".json", f));
+        Assert.Contains("old", File.ReadAllText(file));
+        Log.All();
+        Assert.DoesNotContain("old", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void A_name_and_a_pin_are_kept()
+    {
+        var chat = new Chat { Turns = { Said("What's the weather?", 3) } };
+        Log.Save(chat);
+        // Nothing of it in the files of chats that have neither.
+        var file = Path.Combine(_folder, chat.Id + ".json");
+        Assert.DoesNotContain("Name", File.ReadAllText(file));
+        Assert.DoesNotContain("Pinned", File.ReadAllText(file));
+
+        (chat.Name, chat.Pinned) = ("Weather ☀", true);
+        Log.Save(chat);
+        Log.Save(new Chat { Turns = { Said("newer") } });
+        var read = Log.All();
+        Assert.Equal(["Weather ☀", "newer"], read.Select(c => c.Title));
+        Assert.Equal([true, false], read.Select(c => c.Pinned));
+
+        read[0].Name = null;
+        Assert.Equal("What's the weather?", read[0].Title);
+    }
+
+    [Fact]
+    public void Reads_files_from_before_there_were_names_and_pins()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(Path.Combine(_folder, "x.json"), "{\"Id\":\"x\",\"Turns\":[{\"From\":\"Person\",\"Text\":\"Hi\",\"At\":\"2026-12-24T09:00:00+00:00\",\"Look\":null,\"Picture\":null}]}");
+        var read = Assert.Single(Log.All());
+        Assert.Equal(("x", "Hi", null, false), (read.Id, read.Title, read.Name, read.Pinned));
+    }
+
+    [Fact]
+    public void Keeps_all_of_a_pinned_chat_until_it_is_unpinned()
+    {
+        var chat = new Chat { Pinned = true, Turns = { Said("ages ago", 400), Said("yesterday", 1) } };
+        Log.Save(chat);
+        var read = Assert.Single(Log.All());
+        Assert.Equal(2, read.Turns.Count);
+        Assert.True(Log.HasOld(read));
+        Assert.False(Log.HasOld(new Chat { Turns = { Said("yesterday", 1) } }));
+
+        read.Pinned = false;
+        Log.Save(read);
+        Assert.Equal("yesterday", Assert.Single(Assert.Single(Log.All()).Turns).Text);
+        Assert.False(Log.HasOld(Assert.Single(Log.All())));
+    }
+
+    [Fact]
     public void Deletes_one_or_all()
     {
         Chat one = new() { Turns = { Said("one") } }, two = new() { Turns = { Said("two") } };

@@ -32,17 +32,18 @@ internal sealed class PillView
         grip.AddView(_icon = new SkyIcon(context), new LinearLayout.LayoutParams(context.Dp(34), context.Dp(34)) { LeftMargin = context.Dp(9), TopMargin = context.Dp(6), BottomMargin = context.Dp(6) });
         _status = context.Words("", 15, bold: true);
         _status.SetSingleLine(true);
-        _status.SetMaxWidth(context.Dp(190));
+        // More of it for larger letters, as far as the screen goes.
+        _status.SetMaxWidth((int)(context.Dp(190) * Math.Clamp(context.Resources!.Configuration!.FontScale, 1, 1.6f)));
         _status.Ellipsize = TextUtils.TruncateAt.End;
         grip.AddView(_status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, 1) { LeftMargin = context.Dp(9), RightMargin = context.Dp(8) });
         grip.AddView(_wave = new Wave(context), new LinearLayout.LayoutParams(context.Dp(27), context.Dp(20)) { RightMargin = context.Dp(4) });
         // When there isn't enough space, it's the words that give way, and never the buttons.
         row.AddView(Grip = grip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, 1));
         _resume = context.Push("Carry on", () => ResumeClicked?.Invoke(), primary: true);
-        _resume.SetMinHeight(0);
-        _resume.SetMinimumHeight(0);
+        _resume.SetMinHeight(context.Dp(34));
+        _resume.SetMinimumHeight(context.Dp(34));
         _resume.SetPadding(context.Dp(15), 0, context.Dp(15), 0);
-        row.AddView(_resume, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, context.Dp(34)));
+        row.AddView(_resume, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         _mute = context.Round(Resource.Drawable.ic_mic, "", () => MuteClicked?.Invoke());
         _mute.Show(false);
         row.AddView(_mute, new LinearLayout.LayoutParams(context.Dp(38), context.Dp(38)) { LeftMargin = context.Dp(3), RightMargin = context.Dp(1) });

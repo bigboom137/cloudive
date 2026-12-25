@@ -37,7 +37,9 @@ internal static class Pictures
     public static Bitmap Cut(Bitmap screen, Rectangle part)
     {
         part.Intersect(new Rectangle(0, 0, screen.Width, screen.Height));
-        return Bitmap.CreateBitmap(screen, part.X, part.Y, Math.Max(1, part.Width), Math.Max(1, part.Height))!;
+        var cut = Bitmap.CreateBitmap(screen, part.X, part.Y, Math.Max(1, part.Width), Math.Max(1, part.Height))!;
+        // All of it is the same picture again, and whoever lets go of this one mustn't take the other along.
+        return cut.Handle == screen.Handle ? screen.Copy(Bitmap.Config.Argb8888!, false)! : cut;
     }
 
     /// <summary>The whole screen with a part of it marked, and next to that the part close up, in one picture.</summary>

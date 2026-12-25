@@ -52,9 +52,11 @@ The buttons in the panel do more:
 - **Photo** and **Camera** add a picture to your next message. From other apps, share a picture or some text to **Ask Cloudive**.
 - **Explain this screen**, **Summarize it** and **Translate it** are about whatever is on the screen.
 
-**Your chats** are in the app, which Cloudive's icon opens once it's set up. Pull an answer up, or tap the arrows in its corner, to open it there and go on with it. Chats are saved on the phone and nowhere else, and each message is deleted after 30 days, or the next time Cloudive runs after that. You can delete them sooner, or in the **Chats** tab of Cloudive's settings, keep them for longer or shorter or turn saving off. When you go on with an old chat, the AI gets what was said in it again. Opening the panel after 30 minutes without a word starts a new chat. You can change how long that is there too.
+**Your chats** are in the app, which Cloudive's icon opens once it's set up. Pull an answer up, or tap the arrows in its corner, to open it there and go on with it. Chats are saved on the phone and nowhere else, and each message is deleted after 30 days, or the next time Cloudive runs after that, except in chats you pin. Search them from the list. Tap **⋮** beside one, or its title when it's open, to pin, rename, share, copy or delete it. You can delete them sooner, or in the **Chats** tab of Cloudive's settings, keep them for longer or shorter or turn saving off. When you go on with an old chat, the AI gets what was said in it again. Opening the panel after 30 minutes without a word starts a new chat. You can change how long that is there too.
 
 **Listen**, below an answer, reads it out loud. You can also have that happen by itself, for every answer or only when you asked by talking. To let you circle something right away, Cloudive takes a picture of the screen when the panel opens. It stays in the phone's memory, isn't sent unless you circle something, and is gone when the panel closes. What you circle goes to the AI you chose along with the rest of the screen, and what you open in Google Lens goes to Google.
+
+**Hold Cloudive's icon** for shortcuts to **Ask**, **Live** and **New chat**.
 
 If you use the Material Island app, version 1.4 or later, Cloudive's status shows in the island around the camera instead of in the strip. Expand it for the stop button and to send a message. Its quick panel also has buttons to ask Cloudive something and to talk to it. There's nothing to set up beyond turning both on in Accessibility settings. The strip comes back where the island doesn't go, such as in landscape.
 
@@ -82,7 +84,7 @@ If you use the Material Island app, version 1.4 or later, Cloudive's status show
 - The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. It also asks before opening a terminal and before running each command in one, but it can't spot a terminal that's built into another app, such as a code editor. Some apps don't tell Windows what their buttons are called, so this can miss things.
 - Web pages and emails can contain text written to trick an AI. It's told to ignore such instructions, but no AI does so every time. Watch what it does, and don't use it for banking.
 - What you ask and the answers are saved on your PC, unencrypted, for 30 days. In the **General** tab of Settings, you can keep them for longer or shorter, or not at all. Going on with an earlier task sends what was said in it to the AI again.
-- Once a day, Cloudive asks GitHub whether there's a newer version, and tells you if there is. It sends nothing about you, and never downloads or installs anything by itself. You can turn this off in Settings.
+- Once a day at most, Cloudive asks GitHub whether there's a newer version, and tells you if there is. It sends nothing about you, and never downloads or installs anything by itself. You can turn this off in Settings.
 - If Cloudive is ended from Task Manager partway through a task, the pointer can stay blue. Open Cloudive again to put it back.
 - It can't control apps running as administrator, Windows' own permission prompts, or its own windows. If a prompt comes up partway through a task, answer it within a minute and Cloudive carries on.
 

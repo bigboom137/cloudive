@@ -62,7 +62,10 @@ internal sealed class IslandLink(Context context) : IDisposable
         }
         var connection = new Connection(this);
         // Without AutoCreate, Android would wait for the island to start this by itself.
-        var bound = context.BindService(new Intent().SetClassName(Package, Package + ".service.CloudiveLink"), connection, Bind.AutoCreate);
+        bool bound;
+        try { bound = context.BindService(new Intent().SetClassName(Package, Package + ".service.CloudiveLink"), connection, Bind.AutoCreate); }
+        // It doesn't let other apps in. This runs while Cloudive is being turned on, which mustn't fail because of it.
+        catch (Java.Lang.SecurityException) { bound = false; }
         // An older version of it doesn't have this. Android wants to be told either way.
         if (bound) _connection = connection;
         else context.UnbindService(connection);

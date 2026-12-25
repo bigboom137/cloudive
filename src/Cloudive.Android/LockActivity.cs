@@ -22,7 +22,7 @@ namespace Cloudive;
 /// </summary>
 [Activity(Name = "app.cloudive.android.LockActivity", Label = "Cloudive", Exported = false, ShowWhenLocked = true, Theme = "@style/Cloudive.Unseen",
     TaskAffinity = "", LaunchMode = LaunchMode.SingleInstance, ExcludeFromRecents = true, WindowSoftInputMode = SoftInput.AdjustResize,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.KeyboardHidden | ConfigChanges.Keyboard)]
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.KeyboardHidden | ConfigChanges.Keyboard | ConfigChanges.UiMode)]
 public sealed class LockActivity : Activity, IAgentUi
 {
     /// <summary>Opens this if the phone is locked, everything is set up and the person allows it, or closes it if it's open.</summary>
@@ -521,7 +521,7 @@ public sealed class LockActivity : Activity, IAgentUi
         // They can get another message in just before this.
         if (_session.Running) return;
         if (_live) SayLive(AnswerText.Plain(text));
-        else if (_settings.ReadsAloud == ReadsAloud.Always || _spoken && _settings.ReadsAloud == ReadsAloud.WhenSpokenTo) _speaker.Say(AnswerText.Plain(text));
+        else if (_settings.ReadsAloud == ReadsAloud.Always || _spoken && _settings.ReadsAloud == ReadsAloud.WhenSpokenTo) _speaker.Say(Speaker.Words(text));
     });
     void IAgentUi.Fail(string message) => OnMain(() =>
     {

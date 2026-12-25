@@ -137,6 +137,7 @@ public sealed class SettingsActivity : Activity
         var feel = Card(general, "Look and feel");
         Toggle(feel, "Light around the screen", "While it works. Without it, the strip at the top still shows that it's working.", () => _settings.Glows, on => _settings.Glows = on);
         Toggle(feel, "Vibration", "A small one, such as when the panel opens.", () => _settings.Vibrates, on => _settings.Vibrates = on);
+        Toggle(feel, "Tell me about new versions", "When you open the app, it asks GitHub at most once a day. It never downloads or installs anything by itself.", () => _settings.CheckForUpdates, on => _settings.CheckForUpdates = on);
         general.AddView(this.Words($"Version {PackageManager!.GetPackageInfo(PackageName!, (PackageInfoFlags)0)!.VersionName}", 13, Resource.Color.text_quiet), this.Wide(top: 4));
 
         var your = Card(ai, "Your AI");
@@ -222,7 +223,7 @@ public sealed class SettingsActivity : Activity
 
         var kept = Card(chats, "Your chats");
         int[] days = [7, 30, 90, 0];
-        Pick(kept, "Save them on this phone", ["For 7 days", "For 30 days", "For 90 days", "Until I delete them", "No, and delete the saved ones"],
+        Pick(kept, "Save them on this phone", ["For 7 days", "For 30 days", "For 90 days", "Until I delete them", "No, and delete all saved ones"],
             () => _settings.KeepsChats ? Closest(days, _settings.KeepChatsDays) : days.Length,
             at =>
             {
@@ -235,7 +236,7 @@ public sealed class SettingsActivity : Activity
                 _settings.KeepChatsDays = days[at];
                 Chats.Tidy();
             });
-        kept.AddView(Note("Each message is deleted that long after it was sent. If you choose fewer days, older ones are deleted as soon as you save."), this.Wide(top: 6));
+        kept.AddView(Note("Each message is deleted that long after it was sent, except in chats you pin. If you choose fewer days, older ones are deleted as soon as you save."), this.Wide(top: 6));
         Pick(kept, "Start a new chat after", [(5, "5 quiet minutes"), (15, "15 quiet minutes"), (30, "30 quiet minutes"), (60, "1 quiet hour"), (180, "3 quiet hours"), (480, "8 quiet hours"), (0, "Only when I ask for one")], () => _settings.NewChatAfterMinutes, value => _settings.NewChatAfterMinutes = value);
         kept.AddView(Note("When you open the panel after that long without a word. The old one stays in your chats, where you can go on with it."), this.Wide(top: 6));
         kept.AddView(this.Push("Open your chats", () => StartActivity(new Intent(this, typeof(ChatActivity)))), this.Wide(top: 10));
@@ -751,11 +752,11 @@ public sealed class SettingsActivity : Activity
         _settings.CustomInstructions = _instructions.Text?.Trim() ?? "";
         foreach (var choice in _choices)
             if (choice.Shown() != choice.Saved()) choice.Save(choice.Shown());
-        _settings.Save();
+        var kept = _settings.Save();
         CloudiveService.Current?.OnSettingsSaved();
         NoticeChanges();
         ShowSetup(CloudiveService.Current is not null);
-        Toast.MakeText(this, _settings.Ready ? "Saved" : ThroughPc(_shown) ? "Saved, but this phone isn't connected to your PC yet" : "Saved, but the AI still needs a key, a model or an address", ToastLength.Long)!.Show();
+        Toast.MakeText(this, !kept ? "This counts for now, but it couldn't be saved. Check that your phone isn't full." : _settings.Ready ? "Saved" : ThroughPc(_shown) ? "Saved, but this phone isn't connected to your PC yet" : "Saved, but the AI still needs a key, a model or an address", ToastLength.Long)!.Show();
     }
 
     // ----- permissions

@@ -93,7 +93,8 @@ public sealed class PhoneSettings
         catch (JsonException)
         {
             // Keep the unreadable file rather than overwriting it on the next save.
-            File.Copy(FilePath, FilePath + ".bad", overwrite: true);
+            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             settings = new PhoneSettings();
         }
         if (settings.OpensListening) (settings.Opens, settings.OpensListening) = (OpensAs.Listening, false);
@@ -104,11 +105,24 @@ public sealed class PhoneSettings
         return settings;
     }
 
-    public void Save()
+    /// <returns>Whether it could be saved. If not, such as on a full phone, it still holds until Cloudive is started again.</returns>
+    public bool Save()
     {
-        var temporary = FilePath + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(this, Json));
-        File.Move(temporary, FilePath, overwrite: true);
+        lock (this)
+        {
+            var temporary = FilePath + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, JsonSerializer.Serialize(this, Json));
+                File.Move(temporary, FilePath, overwrite: true);
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Android.Util.Log.Warn("Cloudive", $"Couldn't save the settings: {e.Message}");
+                return false;
+            }
+        }
     }
 
     /// <summary>Remembers the PC this phone is paired with. Can be called from any thread.</summary>

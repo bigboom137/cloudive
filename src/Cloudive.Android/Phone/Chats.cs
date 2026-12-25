@@ -21,6 +21,20 @@ internal static class Chats
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Android.Util.Log.Warn("Cloudive", $"Couldn't save the chat: {e.Message}"); }
     }
 
+    /// <summary>Changes something about a chat, whether or not it's the one that's open.</summary>
+    /// <param name="chat">One from <see cref="All"/>. More may have been said in it since.</param>
+    public static void Change(Chat chat, Action<Chat> change)
+    {
+        if ((chat.Id == Current.Id ? Current : All().Find(c => c.Id == chat.Id)) is not { } now) return;
+        change(now);
+        Log.Trim(now);
+        if (PhoneSettings.Current.KeepsChats) Try(() => Log.Save(now));
+        Changed?.Invoke();
+    }
+
+    /// <summary>What unpinning it would throw away.</summary>
+    public static bool HasOld(Chat chat) => Log.HasOld(chat);
+
     public static void Add(From from, string text, string? look = null, Bitmap? picture = null)
     {
         Current.Turns.Add(new Turn(from, text, DateTimeOffset.Now, look, picture is null ? null : Small(picture)));
@@ -51,10 +65,18 @@ internal static class Chats
         return all;
     }
 
+    private static long _tidied = long.MinValue / 2;
+
     /// <summary>Throws away what's too old, in the chat that's open too.</summary>
-    public static void Tidy()
+    /// <param name="again">Whether to go through all of them even if that was done within the hour. With hundreds of chats, it takes a moment.</param>
+    public static void Tidy(bool again = true)
     {
-        Try(() => Log.All());
+        var now = Android.OS.SystemClock.ElapsedRealtime();
+        if (again || now - _tidied > 60 * 60 * 1000)
+        {
+            _tidied = now;
+            Try(() => Log.All());
+        }
         if (Log.Trim(Current)) Changed?.Invoke();
     }
 

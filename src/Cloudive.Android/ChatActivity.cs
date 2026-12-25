@@ -25,21 +25,27 @@ public sealed class ChatActivity : Activity
     /// <summary>Whether the person is looking at it.</summary>
     internal static bool Visible { get; private set; }
 
-    private LinearLayout _said = null!, _composer = null!, _list = null!, _hello = null!, _working = null!, _attached = null!;
+    /// <summary>Asks for a new chat to write in.</summary>
+    internal const string Fresh = "fresh";
+
+    private LinearLayout _page = null!, _said = null!, _composer = null!, _list = null!, _hello = null!, _working = null!, _attached = null!;
     private ScrollView _scroll = null!;
     private TextView _title = null!, _status = null!;
-    private EditText _input = null!;
-    private ImageButton _send = null!, _live = null!, _stop = null!;
+    private EditText _input = null!, _search = null!;
+    private ImageButton _send = null!, _live = null!, _stop = null!, _clear = null!;
     private ImageView _picture = null!;
     private SkyIcon _icon = null!;
-    private View _scrim = null!, _drawer = null!;
+    private View _scrim = null!, _drawer = null!, _drawerTop = null!;
     private Chat? _shown;
     private int _count;
     private DateTime _day;
     private bool _open, _atEnd = true;
     private Turn? _aloud;
     private readonly List<(Turn Turn, ImageButton Button)> _listens = [];
+    private readonly List<(Turn Turn, View Part)> _parts = [];
     private Backer? _backer;
+    /// <summary>The one it's told what's going on by, which can come and go while this is open.</summary>
+    private CloudiveService? _follows;
 
     private static CloudiveService? Service => CloudiveService.Current;
 
@@ -48,19 +54,28 @@ public sealed class ChatActivity : Activity
         base.OnCreate(savedInstanceState);
         Window!.SetBackgroundDrawable(new Android.Graphics.Drawables.ColorDrawable(this.Paint(Resource.Color.surface)));
 
-        var page = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        var page = _page = new LinearLayout(this) { Orientation = Orientation.Vertical };
         page.SetBackgroundColor(this.Paint(Resource.Color.surface));
 
         var top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         top.SetGravity(GravityFlags.CenterVertical);
-        top.SetPadding(this.Dp(8), this.Dp(6), this.Dp(8), this.Dp(6));
-        top.AddView(this.Round(Resource.Drawable.ic_menu, "Your chats", () => SetDrawer(true)));
+        top.SetPadding(this.Dp(5), this.Dp(3), this.Dp(5), this.Dp(3));
+        top.AddView(this.Round(Resource.Drawable.ic_menu, "Your chats", () => SetDrawer(true)).Roomy());
         _title = this.Words("Cloudive", 18, bold: true);
         _title.SetSingleLine(true);
         _title.Ellipsize = TextUtils.TruncateAt.End;
-        top.AddView(_title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1) { LeftMargin = this.Dp(8), RightMargin = this.Dp(8) });
-        top.AddView(this.Round(Resource.Drawable.ic_plus, "New chat", () => StartOver(null)));
-        top.AddView(this.Round(Resource.Drawable.ic_gear, "Settings", OpenSettings));
+        _title.Gravity = GravityFlags.CenterVertical;
+        _title.SetMinHeight(this.Dp(48));
+        _title.SetPadding(this.Dp(8), 0, this.Dp(8), 0);
+        _title.CompoundDrawablePadding = this.Dp(4);
+        _title.Background = this.Pressable(this.Rounded(Resource.Color.surface, 16), 16);
+        _title.Click += (_, _) => ShowMenu(_title, Chats.Current);
+        // Only as wide as what it's called, so that the arrow is next to that.
+        var titled = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        titled.AddView(_title);
+        top.AddView(titled, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        top.AddView(this.Round(Resource.Drawable.ic_plus, "New chat", () => StartOver(null)).Roomy());
+        top.AddView(this.Round(Resource.Drawable.ic_gear, "Settings", OpenSettings).Roomy());
         page.AddView(top, this.Wide());
         page.AddView(new UpdateLine(this));
 
@@ -70,8 +85,9 @@ public sealed class ChatActivity : Activity
         _working = new LinearLayout(this) { Orientation = Orientation.Vertical };
         var doing = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         doing.SetGravity(GravityFlags.CenterVertical);
-        doing.AddView(_icon = new SkyIcon(this), new LinearLayout.LayoutParams(this.Dp(34), this.Dp(34)) { RightMargin = this.Dp(8) });
+        doing.AddView(_icon = new SkyIcon(this), new LinearLayout.LayoutParams(this.Dp(34), this.Dp(34)) { MarginEnd = this.Dp(8) });
         doing.AddView(_status = this.Words("", 14, Resource.Color.text_quiet, bold: true));
+        _status.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
         _working.AddView(doing);
         _working.AddView(new Shimmer(this), this.Wide(top: 10));
         _said.AddView(_working, this.Wide(top: 18));
@@ -90,20 +106,62 @@ public sealed class ChatActivity : Activity
         _scrim.SetBackgroundColor(Color.Argb(120, 6, 18, 32));
         _scrim.Click += (_, _) => SetDrawer(false);
         whole.AddView(_scrim, new FrameLayout.LayoutParams(fill));
-        whole.AddView(_drawer = Drawer(), new FrameLayout.LayoutParams(Math.Min(this.Dp(330), (int)(Resources!.DisplayMetrics!.WidthPixels * 0.86)), ViewGroup.LayoutParams.MatchParent));
+        whole.AddView(_drawer = Drawer(), new FrameLayout.LayoutParams(DrawerWidth, ViewGroup.LayoutParams.MatchParent));
         if (!OperatingSystem.IsAndroidVersionAtLeast(35)) Window!.SetDecorFitsSystemWindows(false);
         whole.SetOnApplyWindowInsetsListener(new Insetter(page, _drawer));
         SetContentView(whole);
 
         _input.Text = savedInstanceState?.GetString("draft") ?? "";
+        // Android may have ended all of Cloudive in the meantime, and then the chat that was open has to be looked up again.
+        if (Chats.Current.Turns.Count == 0 && savedInstanceState?.GetString("chat") is { } was && Chats.All().Find(c => c.Id == was) is { } chat)
+        {
+            Chats.Open(chat);
+            Service?.OnOtherChat();
+        }
         Chats.Changed += Render;
         Render();
+        if (savedInstanceState is null) StartIfAsked(Intent);
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        StartIfAsked(intent);
+    }
+
+    private void StartIfAsked(Intent? intent)
+    {
+        if (intent?.GetBooleanExtra(Fresh, false) != true) return;
+        intent.RemoveExtra(Fresh);
+        SetDrawer(false);
+        // One that nothing has been said in will do.
+        if (Chats.Current.Turns.Count > 0) StartOver(null);
+        _input.RequestFocus();
+        OpenKeyboard();
+    }
+
+    /// <summary>The window has to have come to the front first, which takes a moment.</summary>
+    private void OpenKeyboard(int tries = 0) => _input.PostDelayed(() =>
+    {
+        if (IsDestroyed || _open || tries > 12) return;
+        if (!_input.HasWindowFocus || !((InputMethodManager)GetSystemService(InputMethodService)!).ShowSoftInput(_input, ShowFlags.Implicit)) OpenKeyboard(tries + 1);
+    }, 150);
+
+    private int DrawerWidth => Math.Min(this.Dp(330), (int)(Resources!.DisplayMetrics!.WidthPixels * 0.86));
+
+    public override void OnConfigurationChanged(Android.Content.Res.Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        // Folded up, there may be less space than there was.
+        _drawer.LayoutParameters!.Width = DrawerWidth;
+        _drawer.RequestLayout();
     }
 
     protected override void OnSaveInstanceState(Bundle outState)
     {
         base.OnSaveInstanceState(outState);
         outState.PutString("draft", _input.Text);
+        outState.PutString("chat", Chats.Current.Id);
     }
 
     protected override void OnDestroy()
@@ -116,12 +174,8 @@ public sealed class ChatActivity : Activity
     {
         base.OnResume();
         Visible = true;
-        if (Service is { } service)
-        {
-            service.Progress += ShowProgress;
-            service.OnChat(true);
-        }
-        Chats.Tidy();
+        Follow();
+        Chats.Tidy(again: false);
         ShowProgress();
         ToEnd(smooth: false);
         // Once it's drawn, whatever grew into it can go.
@@ -131,12 +185,28 @@ public sealed class ChatActivity : Activity
     protected override void OnPause()
     {
         Visible = false;
-        if (Service is { } service)
+        if (_follows is { } service)
         {
+            _follows = null;
             service.Progress -= ShowProgress;
-            service.OnChat(false);
+            if (service == Service) service.OnChat(false);
         }
         base.OnPause();
+    }
+
+    /// <summary>Android can still be starting the service when this opens, such as after an update.</summary>
+    private void Follow(int tries = 0)
+    {
+        if (!Visible || _follows is not null) return;
+        if (Service is not { } service)
+        {
+            if (tries < 30) _said.PostDelayed(() => Follow(tries + 1), 300);
+            return;
+        }
+        _follows = service;
+        service.Progress += ShowProgress;
+        service.OnChat(true);
+        ShowProgress();
     }
 
     private void OpenSettings() => StartActivity(new Intent(this, typeof(SettingsActivity)));
@@ -165,11 +235,18 @@ public sealed class ChatActivity : Activity
         {
             (_shown, _count, _day) = (chat, 0, default);
             _listens.Clear();
+            _parts.Clear();
             // Everything but the greeting at the top and what it's doing at the bottom.
             while (_said.ChildCount > 2) _said.RemoveViewAt(1);
         }
         _hello.Show(chat.Turns.Count == 0);
-        _title.Text = chat.Title is { Length: > 0 } title ? title : "Cloudive";
+        var title = chat.Title;
+        _title.Text = title.Length > 0 ? title : "Cloudive";
+        // There's nothing to do with one that hasn't begun.
+        _title.Clickable = _title.Focusable = title.Length > 0;
+        _title.ContentDescription = title.Length > 0 ? $"{title}. Options for this chat" : null;
+        _title.SetCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, title.Length > 0 ? Resource.Drawable.ic_down : 0, 0);
+        View? answer = null;
         for (; _count < chat.Turns.Count; _count++)
         {
             var turn = chat.Turns[_count];
@@ -182,10 +259,17 @@ public sealed class ChatActivity : Activity
             }
             var said = Said(turn, reveal: !fresh);
             _said.AddView(said, _said.ChildCount - 1);
-            if (!fresh) said.Arrive();
+            _parts.Add((turn, said));
+            answer = turn.From == From.Person ? null : said;
+            if (fresh) continue;
+            said.Arrive();
+#pragma warning disable CA1422 // Nothing else has a screen reader say something that was only just added.
+            if (answer is not null && Visible) said.AnnounceForAccessibility(AnswerText.Plain(turn.Text));
+#pragma warning restore CA1422
         }
         ShowProgress();
-        ToEnd(smooth: !fresh);
+        // One that's longer than the screen is read from its beginning.
+        ToEnd(smooth: !fresh, from: fresh ? null : answer);
         if (_open) FillList();
     }
 
@@ -222,17 +306,17 @@ public sealed class ChatActivity : Activity
 
         var actions = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         actions.SetGravity(GravityFlags.CenterVertical);
-        actions.AddView(this.Round(Resource.Drawable.ic_copy, "Copy", () =>
-        {
-            ((Android.Content.ClipboardManager)GetSystemService(ClipboardService)!).PrimaryClip = ClipData.NewPlainText("Cloudive", AnswerText.Plain(turn.Text));
-            // From Android 13 on, the phone says so itself.
-            if (!OperatingSystem.IsAndroidVersionAtLeast(33)) Toast.MakeText(this, "Copied", ToastLength.Short)!.Show();
-        }, Resource.Color.text_quiet));
+        actions.AddView(this.Round(Resource.Drawable.ic_copy, "Copy", () => Copy(AnswerText.Plain(turn.Text)), Resource.Color.text_quiet));
         var listen = this.Round(Resource.Drawable.ic_volume, "Listen", () => { }, Resource.Color.text_quiet);
         listen.Click += (_, _) =>
         {
+            if (Service is null)
+            {
+                OpenSettings();
+                return;
+            }
             var stop = _aloud == turn;
-            Service?.ReadAloud(stop ? null : AnswerText.Plain(turn.Text));
+            Service?.ReadAloud(stop ? null : Speaker.Words(turn.Text));
             _aloud = stop || Service is null ? null : turn;
             ShowProgress();
         };
@@ -244,17 +328,21 @@ public sealed class ChatActivity : Activity
                 try { StartActivity(new Intent(Intent.ActionView, Android.Net.Uri.Parse("https://www.google.com/search?q=" + Uri.EscapeDataString(look)))); }
                 catch (ActivityNotFoundException) { }
             }, Resource.Color.text_quiet));
-        part.AddView(actions, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { TopMargin = this.Dp(2), LeftMargin = -this.Dp(9) });
+        part.AddView(actions, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { TopMargin = this.Dp(2), MarginStart = -this.Dp(12) });
+        // Close together as they are, they can each have some of the space around them.
+        for (var i = 0; i < actions.ChildCount; i++) ((ImageButton)actions.GetChildAt(i)!).Roomy();
         return part;
     }
 
     // Not in the same go as what was added, which has no height yet.
-    private void ToEnd(bool smooth) => _scroll.PostDelayed(() =>
+    /// <param name="from">What has to stay in view, if not everything fits.</param>
+    private void ToEnd(bool smooth, View? from = null) => _scroll.PostDelayed(() =>
     {
         var end = Math.Max(0, _said.Height - _scroll.Height);
-        _atEnd = true;
-        if (smooth && Motion.On) _scroll.SmoothScrollTo(0, end);
-        else _scroll.ScrollTo(0, end);
+        var to = from is null ? end : Math.Clamp(from.Top - this.Dp(8), 0, end);
+        _atEnd = to == end;
+        if (smooth && Motion.On) _scroll.SmoothScrollTo(0, to);
+        else _scroll.ScrollTo(0, to);
     }, smooth ? 60 : 0);
 
     /// <summary>What it's doing, what it's reading out loud, and which picture is waiting.</summary>
@@ -288,17 +376,17 @@ public sealed class ChatActivity : Activity
     private LinearLayout Composer()
     {
         var composer = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 28, Resource.Color.line) };
-        composer.SetPadding(this.Dp(6), this.Dp(5), this.Dp(6), this.Dp(5));
+        composer.SetPadding(this.Dp(3), this.Dp(2), this.Dp(3), this.Dp(2));
         _attached = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         _picture = new ImageView(this) { ContentDescription = "The picture that goes with your message", ClipToOutline = true, Background = this.Rounded(Resource.Color.surface, 16), OutlineProvider = ViewOutlineProvider.Background };
         _picture.SetScaleType(ImageView.ScaleType.CenterCrop);
-        _attached.AddView(_picture, new LinearLayout.LayoutParams(this.Dp(72), this.Dp(72)) { LeftMargin = this.Dp(8), TopMargin = this.Dp(6), BottomMargin = this.Dp(4) });
-        _attached.AddView(this.Round(Resource.Drawable.ic_close, "Take the picture away", () => Service?.DropPicture(), back: Resource.Color.haze));
+        _attached.AddView(_picture, new LinearLayout.LayoutParams(this.Dp(72), this.Dp(72)) { MarginStart = this.Dp(11), TopMargin = this.Dp(9), BottomMargin = this.Dp(4) });
+        _attached.AddView(this.Round(Resource.Drawable.ic_close, "Take the picture away", () => Service?.DropPicture(), back: Resource.Color.haze).Roomy());
         composer.AddView(_attached, this.Wide());
 
         var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         row.SetGravity(GravityFlags.Bottom);
-        var add = this.Round(Resource.Drawable.ic_plus, "Add a picture", () => { }, back: Resource.Color.haze);
+        var add = this.Round(Resource.Drawable.ic_plus, "Add a picture", () => { }, back: Resource.Color.haze).Roomy();
         add.Click += (_, _) =>
         {
             var menu = new PopupMenu(this, add);
@@ -318,12 +406,14 @@ public sealed class ChatActivity : Activity
         _input.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
         _input.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences | InputTypes.TextFlagAutoCorrect | InputTypes.TextFlagMultiLine;
         _input.SetMaxLines(6);
+        _input.SetMinHeight(this.Dp(48));
+        _input.Gravity = GravityFlags.CenterVertical;
         _input.SetPadding(this.Dp(4), this.Dp(10), this.Dp(4), this.Dp(10));
         _input.TextChanged += (_, _) => ShowButtons();
         row.AddView(_input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
-        row.AddView(_live = this.Round(Resource.Drawable.ic_live, "Live: talk out loud", () => { if (Service is { } service) service.GoLive(); else OpenSettings(); }, back: Resource.Color.haze));
-        row.AddView(_stop = this.Round(Resource.Drawable.ic_stop, "Stop", () => Service?.StopWork(), Resource.Color.coral, Resource.Color.haze));
-        row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky));
+        row.AddView(_live = this.Round(Resource.Drawable.ic_live, "Live: talk out loud", () => { if (Service is { } service) service.GoLive(); else OpenSettings(); }, back: Resource.Color.haze).Roomy());
+        row.AddView(_stop = this.Round(Resource.Drawable.ic_stop, "Stop", () => Service?.StopWork(), Resource.Color.coral, Resource.Color.haze).Roomy());
+        row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky).Roomy());
         composer.AddView(row, this.Wide());
         return composer;
     }
@@ -360,14 +450,37 @@ public sealed class ChatActivity : Activity
 
     private LinearLayout Drawer()
     {
-        var drawer = new LinearLayout(this) { Orientation = Orientation.Vertical, Clickable = true, Focusable = false, Visibility = ViewStates.Gone, Elevation = this.Dp(12) };
+        var drawer = new LinearLayout(this) { Orientation = Orientation.Vertical, Clickable = true, Focusable = false, Visibility = ViewStates.Gone, Elevation = this.Dp(12), AccessibilityPaneTitle = "Your chats" };
         drawer.SetBackgroundColor(this.Paint(Resource.Color.surface));
         var top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         top.SetGravity(GravityFlags.CenterVertical);
-        top.SetPadding(this.Dp(20), this.Dp(10), this.Dp(8), this.Dp(6));
+        top.SetPaddingRelative(this.Dp(20), this.Dp(7), this.Dp(8), this.Dp(3));
         top.AddView(this.Words("Chats", 22, bold: true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
-        top.AddView(this.Round(Resource.Drawable.ic_close, "Close the list", () => SetDrawer(false)));
-        drawer.AddView(top, this.Wide());
+        top.AddView(this.Round(Resource.Drawable.ic_close, "Close the list", () => SetDrawer(false)).Roomy());
+        drawer.AddView(_drawerTop = top, this.Wide());
+
+        var look = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = this.Rounded(Resource.Color.haze, 24) };
+        look.SetGravity(GravityFlags.CenterVertical);
+        _search = new EditText(this) { Hint = "Search", Background = null };
+        _search.SetTextSize(Android.Util.ComplexUnitType.Sp, 15);
+        _search.SetTextColor(this.Paint(Resource.Color.text));
+        _search.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
+        _search.InputType = InputTypes.ClassText;
+        _search.ImeOptions = ImeAction.Search | (ImeAction)(int)(ImeFlags.NoExtractUi | ImeFlags.NoFullscreen);
+        _search.SetMinHeight(this.Dp(48));
+        _search.SetPaddingRelative(this.Dp(14), 0, this.Dp(4), 0);
+        var glass = GetDrawable(Resource.Drawable.ic_search)!.Mutate();
+        glass.SetTint(this.Paint(Resource.Color.text_quiet));
+        glass.SetBounds(0, 0, this.Dp(20), this.Dp(20));
+        _search.SetCompoundDrawablesRelative(glass, null, null, null);
+        _search.CompoundDrawablePadding = this.Dp(8);
+        // It's looking all along, so there's only the keyboard left to get out of the way.
+        _search.EditorAction += (_, e) => { e.Handled = true; HideKeyboard(_search); };
+        _search.TextChanged += (_, _) => Search();
+        look.AddView(_search, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        look.AddView(_clear = this.Round(Resource.Drawable.ic_close, "Clear the search", () => _search.Text = "", Resource.Color.text_quiet, Resource.Color.haze).Roomy());
+        _clear.Show(false);
+        drawer.AddView(look, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { MarginStart = this.Dp(12), MarginEnd = this.Dp(12), BottomMargin = this.Dp(4) });
         var scroll = new ScrollView(this);
         _list = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _list.SetPadding(this.Dp(10), 0, this.Dp(10), this.Dp(16));
@@ -376,20 +489,27 @@ public sealed class ChatActivity : Activity
         return drawer;
     }
 
+    private void HideKeyboard(View from) => ((InputMethodManager)GetSystemService(InputMethodService)!).HideSoftInputFromWindow(from.WindowToken, HideSoftInputFlags.None);
+
     private void SetDrawer(bool open)
     {
         if (_open == open) return;
         _open = open;
+        HideKeyboard(_input);
+        // Where text goes from right to left, it's on the right.
+        var away = Resources!.Configuration!.LayoutDirection == Android.Views.LayoutDirection.Rtl ? DrawerWidth : -DrawerWidth;
         if (open)
         {
-            ((InputMethodManager)GetSystemService(InputMethodService)!).HideSoftInputFromWindow(_input.WindowToken, HideSoftInputFlags.None);
+            (_most, _search.Text) = (Many, "");
             FillList();
             _scrim.Show(true);
-            if (_drawer.Visibility != ViewStates.Visible) _drawer.Put(Moves.X, -_drawer.LayoutParameters!.Width);
+            if (_drawer.Visibility != ViewStates.Visible) _drawer.Put(Moves.X, away);
             _drawer.Show(true);
         }
+        // Screen readers shouldn't wander off to what's behind it.
+        _page.ImportantForAccessibility = open ? ImportantForAccessibility.NoHideDescendants : ImportantForAccessibility.Auto;
         _scrim.Go(Moves.Alpha, open ? 1 : 0, 300, 1);
-        _drawer.Go(Moves.X, open ? 0 : -_drawer.LayoutParameters!.Width, 360, open ? 0.86f : 1, done: () =>
+        _drawer.Go(Moves.X, open ? 0 : away, 360, open ? 0.86f : 1, done: () =>
         {
             if (_open) return;
             _scrim.Show(false);
@@ -415,36 +535,66 @@ public sealed class ChatActivity : Activity
     }
 #pragma warning restore CA1422, CS0672
 
+    /// <summary>How many chats are listed at first. Each takes a moment to draw, and somebody who keeps all of them can have thousands.</summary>
+    private const int Many = 60;
+    private int _most = Many, _searches;
+    private List<Chat> _chats = [];
+    /// <summary>What was found, or null while nothing is looked for.</summary>
+    private List<Found>? _found;
+
     private void FillList()
     {
-        _list.RemoveAllViews();
-        var chats = Chats.All();
-        var group = "";
-        foreach (var chat in chats)
+        _chats = Chats.All();
+        if (_found is null) ShowList();
+        else Search();
+    }
+
+    /// <summary>Looks for what's been typed. It can take longer than there is between two letters.</summary>
+    private async void Search()
+    {
+        var (words, search) = (_search.Text?.Trim() ?? "", ++_searches);
+        _clear.Show(words.Length > 0);
+        // Turned sideways, the keyboard leaves no space for what's found otherwise.
+        _drawerTop.Show(words.Length == 0 || Resources!.Configuration!.ScreenHeightDp > 480);
+        List<Found>? found = null;
+        if (words.Length > 0)
         {
-            if (ChatLog.Group(chat.Last, DateTimeOffset.Now) is var g && g != group)
+            var chats = _chats;
+            found = await Task.Run(() => ChatSearch.Find(chats, words));
+            if (search != _searches || IsDestroyed) return;
+        }
+        // Nothing was looked for before either.
+        else if (_found is null) return;
+        (_found, _most) = (found, Many);
+        ShowList();
+    }
+
+    private void ShowList()
+    {
+        _list.RemoveAllViews();
+        if (_found is { } found)
+        {
+            foreach (var one in found.Take(_most)) _list.AddView(Row(one.Chat, one), this.Wide(top: 2));
+            if (found.Count == 0) Below($"Nothing found for “{_search.Text?.Trim()}”.");
+            More(found.Count);
+            return;
+        }
+        var group = "";
+        foreach (var chat in _chats.Take(_most))
+        {
+            if ((chat.Pinned ? "Pinned" : ChatLog.Group(chat.Last, DateTimeOffset.Now)) is var g && g != group)
             {
                 var heading = this.Words(group = g, 13, Resource.Color.text_quiet, bold: true);
-                heading.SetPadding(this.Dp(10), this.Dp(14), 0, this.Dp(4));
+                heading.SetPaddingRelative(this.Dp(10), this.Dp(14), 0, this.Dp(4));
+                heading.AccessibilityHeading = true;
                 _list.AddView(heading);
             }
-            var row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true };
-            row.SetGravity(GravityFlags.CenterVertical);
-            row.Background = this.Pressable(this.Rounded(chat.Id == Chats.Current.Id ? Resource.Color.haze : Resource.Color.surface, 16), 16);
-            row.SetPadding(this.Dp(12), this.Dp(3), this.Dp(2), this.Dp(3));
-            var title = this.Words(chat.Title, 15);
-            title.SetMaxLines(2);
-            title.Ellipsize = TextUtils.TruncateAt.End;
-            row.AddView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
-            row.AddView(this.Round(Resource.Drawable.ic_trash, $"Delete {chat.Title}", () => Confirm("Delete this chat?", chat.Title, () => Delete(chat)), Resource.Color.text_quiet, chat.Id == Chats.Current.Id ? Resource.Color.haze : 0));
-            row.Click += (_, _) => { StartOver(chat); SetDrawer(false); };
-            _list.AddView(row, this.Wide(top: 2));
+            _list.AddView(Row(chat), this.Wide(top: 2));
         }
-        var note = this.Words(!PhoneSettings.Current.KeepsChats ? "Chats aren't being saved. You can change that in Cloudive's settings."
-            : $"{(chats.Count == 0 ? "Your chats will be here. They're saved on this phone" : "Saved on this phone")}{(PhoneSettings.Current.KeepChatsDays is > 0 and var days ? $", and each message is deleted after {days} days." : " until you delete them.")}", 13, Resource.Color.text_quiet);
-        note.SetPadding(this.Dp(10), this.Dp(18), this.Dp(10), this.Dp(8));
-        _list.AddView(note);
-        if (chats.Count > 0) _list.AddView(this.Push("Delete all chats", () => Confirm("Delete all chats?", "This can't be undone.", () =>
+        More(_chats.Count);
+        Below(!PhoneSettings.Current.KeepsChats ? "Chats aren't being saved. You can change that in Cloudive's settings."
+            : $"{(_chats.Count == 0 ? "Your chats will be here. They're saved on this phone" : "Saved on this phone")}{(PhoneSettings.Current.KeepChatsDays is > 0 and var days ? $", and each message is deleted after {days} days, except in chats you pin." : " until you delete them.")}");
+        if (_chats.Count > 0) _list.AddView(this.Push("Delete all chats", () => Confirm("Delete all chats?", $"This can't be undone.{(_chats.Exists(c => c.Pinned) ? " The pinned ones go too." : "")}", "Delete", () =>
         {
             Service?.StopWork();
             Chats.Clear();
@@ -452,8 +602,145 @@ public sealed class ChatActivity : Activity
         })), this.Wide());
     }
 
-    private void Confirm(string question, string about, Action yes) =>
-        new AlertDialog.Builder(this).SetTitle(question)!.SetMessage(about)!.SetPositiveButton("Delete", (_, _) => yes())!.SetNegativeButton("Cancel", (_, _) => { })!.Show();
+    private void Below(string text)
+    {
+        var note = this.Words(text, 13, Resource.Color.text_quiet);
+        note.SetPadding(this.Dp(10), this.Dp(18), this.Dp(10), this.Dp(8));
+        _list.AddView(note);
+    }
+
+    private void More(int all)
+    {
+        if (all > _most) _list.AddView(this.Push("Show more", () => { _most += Many; ShowList(); }), this.Wide(top: 10));
+    }
+
+    /// <param name="found">What was found in it, if that's why it's listed.</param>
+    private LinearLayout Row(Chat chat, Found? found = null)
+    {
+        var open = chat.Id == Chats.Current.Id;
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true, Selected = open };
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.Background = this.Pressable(this.Rounded(open ? Resource.Color.haze : Resource.Color.surface, 16), 16);
+        row.SetPaddingRelative(this.Dp(12), 0, 0, 0);
+        var words = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        words.SetPadding(0, this.Dp(6), 0, this.Dp(7));
+        var title = this.Words(chat.Title, 15);
+        title.SetMaxLines(2);
+        title.Ellipsize = TextUtils.TruncateAt.End;
+        words.AddView(title);
+        if (found is { Around.Length: > 0 })
+        {
+            var text = new SpannableString(found.Around);
+            foreach (var (from, length) in found.Marks)
+            {
+                text.SetSpan(new Android.Text.Style.StyleSpan(TypefaceStyle.Bold), from, from + length, SpanTypes.ExclusiveExclusive);
+                text.SetSpan(new Android.Text.Style.ForegroundColorSpan(this.Paint(Resource.Color.text)), from, from + length, SpanTypes.ExclusiveExclusive);
+            }
+            var around = this.Words("", 13, Resource.Color.text_quiet);
+            around.TextFormatted = text;
+            around.SetMaxLines(3);
+            around.Ellipsize = TextUtils.TruncateAt.End;
+            words.AddView(around, this.Wide(top: 2));
+        }
+        row.AddView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        ImageButton more = null!;
+        more = this.Round(Resource.Drawable.ic_more, $"Options for {chat.Title}", () => ShowMenu(more, chat), Resource.Color.text_quiet, open ? Resource.Color.haze : 0).Roomy();
+        row.AddView(more);
+        row.Click += (_, _) =>
+        {
+            StartOver(chat);
+            SetDrawer(false);
+            if (found?.Turn is { } turn) GoTo(turn);
+        };
+        row.LongClick += (_, _) => ShowMenu(more, chat);
+        return row;
+    }
+
+    /// <summary>Scrolls to where something was said.</summary>
+    private void GoTo(Turn turn) => _scroll.Post(() =>
+    {
+        // The chat that's open is another copy of the one that was looked through.
+        if (_parts.Find(p => p.Turn.At == turn.At && p.Turn.Text == turn.Text).Part is not { } part) return;
+        _atEnd = false;
+        _scroll.ScrollTo(0, Math.Max(0, part.Top - this.Dp(8)));
+    });
+
+    // ----- what can be done with one
+
+    private void ShowMenu(View at, Chat chat)
+    {
+        HideKeyboard(at);
+        var menu = new PopupMenu(this, at, at == _title ? GravityFlags.Start : GravityFlags.End);
+        void Add(string what, Action does) => menu.Menu!.Add(what)!.SetOnMenuItemClickListener(new Picked(does));
+        Add(chat.Pinned ? "Unpin" : "Pin", () => Pin(chat));
+        Add("Rename", () => Rename(chat));
+        Add("Share as text", () => Share(chat));
+        Add("Copy as text", () => Copy(TextOf(chat)));
+        Add("Delete", () => Confirm("Delete this chat?", chat.Title, "Delete", () => Delete(chat)));
+        menu.Show();
+    }
+
+    private sealed class Picked(Action does) : Java.Lang.Object, IMenuItemOnMenuItemClickListener
+    {
+        public bool OnMenuItemClick(IMenuItem item)
+        {
+            does();
+            return true;
+        }
+    }
+
+    private void Pin(Chat chat)
+    {
+        if (!chat.Pinned)
+        {
+            Chats.Change(chat, c => c.Pinned = true);
+            Toast.MakeText(this, PhoneSettings.Current is { KeepsChats: true, KeepChatsDays: > 0 } ? "Pinned. It's kept until you delete it." : "Pinned", ToastLength.Short)!.Show();
+        }
+        // Being pinned is all that has kept some of it.
+        else if (Chats.HasOld(chat)) Confirm("Unpin this chat?", $"What was said in it more than {PhoneSettings.Current.KeepChatsDays} days ago will be deleted.", "Unpin", () => Chats.Change(chat, c => c.Pinned = false));
+        else Chats.Change(chat, c => c.Pinned = false);
+    }
+
+    private void Rename(Chat chat)
+    {
+        var name = new EditText(this) { Text = chat.Title, Hint = "Its first message", InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences };
+        name.SetFilters([new InputFilterLengthFilter(80)]);
+        name.SetSelectAllOnFocus(true);
+        var room = new FrameLayout(this);
+        room.SetPadding(this.Dp(20), this.Dp(8), this.Dp(20), 0);
+        room.AddView(name);
+        var asks = new AlertDialog.Builder(this).SetTitle("Rename this chat")!.SetView(room)!.SetNegativeButton("Cancel", (_, _) => { })!
+            .SetPositiveButton("Rename", (_, _) => Chats.Change(chat, c =>
+            {
+                // Without a name, or with the one it has by itself, it goes by what was first asked.
+                c.Name = null;
+                if (name.Text?.Trim() is { Length: > 0 } given && given != c.Title) c.Name = given;
+            }))!.Create()!;
+        asks.Window!.SetSoftInputMode(SoftInput.StateVisible | SoftInput.AdjustResize);
+        name.EditorAction += (_, e) => { e.Handled = true; asks.GetButton((int)DialogButtonType.Positive)!.PerformClick(); };
+        asks.Show();
+        name.RequestFocus();
+    }
+
+    private string TextOf(Chat chat) => ChatText.Of(chat, at => Android.Text.Format.DateUtils.FormatDateTime(this, at.ToUnixTimeMilliseconds(), Android.Text.Format.FormatStyleFlags.ShowDate | Android.Text.Format.FormatStyleFlags.ShowYear)!);
+
+    private void Share(Chat chat)
+    {
+        var share = Intent.CreateChooser(new Intent(Intent.ActionSend).SetType("text/plain")!.PutExtra(Intent.ExtraSubject, chat.Title).PutExtra(Intent.ExtraText, TextOf(chat)), "Share this chat")!;
+        // It would only end up where it came from.
+        share.PutExtra(Intent.ExtraExcludeComponents, new IParcelable[] { new ComponentName(this, "app.cloudive.android.HandoffActivity") });
+        StartActivity(share);
+    }
+
+    private void Copy(string text)
+    {
+        ((Android.Content.ClipboardManager)GetSystemService(ClipboardService)!).PrimaryClip = ClipData.NewPlainText("Cloudive", text);
+        // From Android 13 on, the phone says so itself.
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33)) Toast.MakeText(this, "Copied", ToastLength.Short)!.Show();
+    }
+
+    private void Confirm(string question, string about, string does, Action yes) =>
+        new AlertDialog.Builder(this).SetTitle(question)!.SetMessage(about)!.SetPositiveButton(does, (_, _) => yes())!.SetNegativeButton("Cancel", (_, _) => { })!.Show();
 
     private void Delete(Chat chat)
     {
@@ -483,7 +770,8 @@ public sealed class ChatActivity : Activity
         {
             var kept = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout() | WindowInsets.Type.Ime());
             page.SetPadding(kept.Left, kept.Top, kept.Right, kept.Bottom);
-            drawer.SetPadding(kept.Left, kept.Top, 0, kept.Bottom);
+            if (v.LayoutDirection == Android.Views.LayoutDirection.Rtl) drawer.SetPadding(0, kept.Top, kept.Right, kept.Bottom);
+            else drawer.SetPadding(kept.Left, kept.Top, 0, kept.Bottom);
             return WindowInsets.Consumed!;
         }
     }

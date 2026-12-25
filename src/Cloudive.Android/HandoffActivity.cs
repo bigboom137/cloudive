@@ -14,7 +14,7 @@ namespace Cloudive;
 /// Cloudive. It shows nothing itself. What's shared is only put in the panel, for the person to send or not.
 /// </summary>
 [Activity(Name = "app.cloudive.android.HandoffActivity", Label = "Ask Cloudive", Exported = true, Theme = "@style/Cloudive.Unseen",
-    TaskAffinity = "", ExcludeFromRecents = true, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden | ConfigChanges.UiMode)]
+    TaskAffinity = "", ExcludeFromRecents = true, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.KeyboardHidden | ConfigChanges.UiMode)]
 [IntentFilter([Intent.ActionSend], Categories = [Intent.CategoryDefault], DataMimeTypes = ["image/*", "text/plain"])]
 public sealed class HandoffActivity : Activity
 {
@@ -31,7 +31,8 @@ public sealed class HandoffActivity : Activity
             _camera = Uri.Parse(waiting);
             return;
         }
-        if (savedInstanceState is not null) return;
+        // What's shared is still there to be read. For the rest, the app that was opened answers.
+        if (savedInstanceState is not null && Intent?.Action != Intent.ActionSend) return;
         try
         {
             switch (Intent?.Action)
@@ -92,6 +93,8 @@ public sealed class HandoffActivity : Activity
                 Android.Widget.Toast.MakeText(this, "That picture couldn't be opened.", Android.Widget.ToastLength.Long)!.Show();
             }
         }
+        // Another has taken this one's place, and reads it again.
+        if (IsDestroyed) return;
         // The address may only be good for as long as this is here.
         Finish();
         service.Attach(picture, text);

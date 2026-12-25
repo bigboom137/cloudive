@@ -23,5 +23,5 @@
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
   <!-- Not backed up, because API keys are encrypted for this phone and couldn't be read on another. -->
-  <application android:label="Cloudive" android:icon="@mipmap/icon" android:roundIcon="@mipmap/icon" android:theme="@style/Cloudive" android:allowBackup="false" android:supportsRtl="true" />
+  <application android:label="Cloudive" android:icon="@mipmap/icon" android:roundIcon="@mipmap/icon" android:theme="@style/Cloudive" android:allowBackup="false" android:dataExtractionRules="@xml/stays_here" android:supportsRtl="true" />
 </manifest>

@@ -551,7 +551,10 @@ internal sealed class Overlay : ICurtain
     public async Task<bool> ConfirmAsync(string question, CancellationToken ct)
     {
         // Anything said while it waits would count as a No, and nothing here shows that the microphone is on.
-        if (_listening) VoiceChanged?.Invoke(false);
+        // Live goes on after it, so that only gets muted.
+        var hushed = _live && _listening && !_muted;
+        if (hushed) MuteClicked?.Invoke();
+        else if (_listening && !_live) VoiceChanged?.Invoke(false);
         if (Locked) SetAway(true);
         (_shows, _question, _circled) = (SheetShows.Question, question, false);
         Refresh();
@@ -561,8 +564,9 @@ internal sealed class Overlay : ICurtain
         finally
         {
             _answer = null;
-            if (_shows == SheetShows.Question) _shows = SheetShows.Nothing;
+            if (_shows == SheetShows.Question) _shows = _live ? SheetShows.Live : SheetShows.Nothing;
             Refresh();
+            if (hushed && _live && _muted) MuteClicked?.Invoke();
         }
     }
 

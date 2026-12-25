@@ -64,6 +64,17 @@ internal static class Look
         return button.Yields(0.86f);
     }
 
+    /// <summary>Lets the empty space around a round button be pressed as well, which makes it as large as Android recommends.</summary>
+    public static ImageButton Roomy(this ImageButton button)
+    {
+        var context = button.Context!;
+        var (size, padding) = (context.Dp(48), context.Dp(12));
+        button.Background = new InsetDrawable(button.Background, context.Dp(3));
+        button.SetPadding(padding, padding, padding, padding);
+        (button.LayoutParameters!.Width, button.LayoutParameters.Height) = (size, size);
+        return button;
+    }
+
     public static void Show(this View view, bool on) => view.Visibility = on ? ViewStates.Visible : ViewStates.Gone;
 
     public static LinearLayout.LayoutParams Wide(this Context context, double top = 0, double bottom = 0) =>
