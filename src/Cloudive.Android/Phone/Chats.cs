@@ -64,10 +64,18 @@ internal static class Chats
         return all;
     }
 
+    private static long _tidied = long.MinValue / 2;
+
     /// <summary>Throws away what's too old, in the chat that's open too.</summary>
-    public static void Tidy()
+    /// <param name="again">Whether to go through all of them even if that was done within the hour. With hundreds of chats, it takes a moment.</param>
+    public static void Tidy(bool again = true)
     {
-        Try(() => Log.All());
+        var now = Android.OS.SystemClock.ElapsedRealtime();
+        if (again || now - _tidied > 60 * 60 * 1000)
+        {
+            _tidied = now;
+            Try(() => Log.All());
+        }
         if (Log.Trim(Current)) Changed?.Invoke();
     }
 

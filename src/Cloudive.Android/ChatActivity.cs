@@ -35,7 +35,7 @@ public sealed class ChatActivity : Activity
     private ImageButton _send = null!, _live = null!, _stop = null!, _clear = null!;
     private ImageView _picture = null!;
     private SkyIcon _icon = null!;
-    private View _scrim = null!, _drawer = null!;
+    private View _scrim = null!, _drawer = null!, _drawerTop = null!;
     private Chat? _shown;
     private int _count;
     private DateTime _day;
@@ -136,9 +136,15 @@ public sealed class ChatActivity : Activity
         // One that nothing has been said in will do.
         if (Chats.Current.Turns.Count > 0) StartOver(null);
         _input.RequestFocus();
-        // The window has to be there first.
-        _input.PostDelayed(() => ((InputMethodManager)GetSystemService(InputMethodService)!).ShowSoftInput(_input, ShowFlags.Implicit), 300);
+        OpenKeyboard();
     }
+
+    /// <summary>The window has to have come to the front first, which takes a moment.</summary>
+    private void OpenKeyboard(int tries = 0) => _input.PostDelayed(() =>
+    {
+        if (IsDestroyed || _open || tries > 12) return;
+        if (!_input.HasWindowFocus || !((InputMethodManager)GetSystemService(InputMethodService)!).ShowSoftInput(_input, ShowFlags.Implicit)) OpenKeyboard(tries + 1);
+    }, 150);
 
     private int DrawerWidth => Math.Min(this.Dp(330), (int)(Resources!.DisplayMetrics!.WidthPixels * 0.86));
 
@@ -168,7 +174,7 @@ public sealed class ChatActivity : Activity
         base.OnResume();
         Visible = true;
         Follow();
-        Chats.Tidy();
+        Chats.Tidy(again: false);
         ShowProgress();
         ToEnd(smooth: false);
         // Once it's drawn, whatever grew into it can go.
@@ -450,7 +456,7 @@ public sealed class ChatActivity : Activity
         top.SetPaddingRelative(this.Dp(20), this.Dp(7), this.Dp(8), this.Dp(3));
         top.AddView(this.Words("Chats", 22, bold: true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
         top.AddView(this.Round(Resource.Drawable.ic_close, "Close the list", () => SetDrawer(false)).Roomy());
-        drawer.AddView(top, this.Wide());
+        drawer.AddView(_drawerTop = top, this.Wide());
 
         var look = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = this.Rounded(Resource.Color.haze, 24) };
         look.SetGravity(GravityFlags.CenterVertical);
@@ -547,6 +553,8 @@ public sealed class ChatActivity : Activity
     {
         var (words, search) = (_search.Text?.Trim() ?? "", ++_searches);
         _clear.Show(words.Length > 0);
+        // Turned sideways, the keyboard leaves no space for what's found otherwise.
+        _drawerTop.Show(words.Length == 0 || Resources!.Configuration!.ScreenHeightDp > 480);
         List<Found>? found = null;
         if (words.Length > 0)
         {
