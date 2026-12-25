@@ -62,6 +62,7 @@ public sealed class ChatActivity : Activity
         top.AddView(this.Round(Resource.Drawable.ic_plus, "New chat", () => StartOver(null)));
         top.AddView(this.Round(Resource.Drawable.ic_gear, "Settings", OpenSettings));
         page.AddView(top, this.Wide());
+        page.AddView(new UpdateLine(this));
 
         _said = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _said.SetPadding(this.Dp(18), this.Dp(6), this.Dp(18), this.Dp(20));

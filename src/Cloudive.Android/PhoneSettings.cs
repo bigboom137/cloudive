@@ -70,6 +70,13 @@ public sealed class PhoneSettings
     /// <summary>Whether there's light around the screen while the agent works.</summary>
     public bool Glows { get; set; } = true;
     public bool Vibrates { get; set; } = true;
+    /// <summary>Whether to ask GitHub if there's a newer version, once a day at most, when the app is opened.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>When it last did, what it found, and which version the person has had enough of hearing about.</summary>
+    public DateTimeOffset? UpdateLooked { get; set; }
+    public string UpdateVersion { get; set; } = "";
+    public string UpdatePage { get; set; } = "";
+    public string UpdateHidden { get; set; } = "";
     /// <summary>What <see cref="Opens"/> was before 0.8.0. Only read.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool OpensListening { get; set; }
 

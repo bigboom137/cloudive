@@ -49,6 +49,10 @@ public sealed class AppSettings
     public double? BarY { get; set; }
     /// <summary>How big the bar and the captions are, as a percentage of their usual size.</summary>
     public int BarSize { get; set; } = 100;
+    /// <summary>Whether to ask GitHub once a day if there's a newer version.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>The last version the person was told about, so that it's only once.</summary>
+    public string UpdateAnnounced { get; set; } = "";
 
     /// <summary>The phones that can use this PC's Claude Code.</summary>
     public PhoneLinkSettings PhoneLink { get; set; } = new();

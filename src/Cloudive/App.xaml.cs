@@ -28,6 +28,7 @@ public partial class App : Application, IAgentUi
     private PhoneLink _phones = null!;
     private HotKey _talkKey = null!, _typeKey = null!;
     private System.Windows.Forms.NotifyIcon _tray = null!;
+    private UpdateNotice _updates = null!;
 
     /// <summary>For tests that only want its resources. Otherwise it opens as soon as messages are handled, even without Run.</summary>
     internal bool Idle { get; init; }
@@ -124,6 +125,7 @@ public partial class App : Application, IAgentUi
         _phones = new PhoneLink(_settings.PhoneLink, () => Dispatcher.InvokeAsync(_settings.Save));
         try { _phones.Start(); }
         catch (ProviderException problem) { _captions.Warn(problem.Message); }
+        _updates = new UpdateNotice(_settings, _tray, () => _session.Running, _settings.Save);
     }
 
     private void ApplySettings()
@@ -262,6 +264,7 @@ public partial class App : Application, IAgentUi
     {
         _session?.Reset();
         if (_glow is not null) BlueCursor.Restore();
+        _updates?.Dispose();
         _phones?.Dispose();
         _voice?.Dispose();
         _monitor?.Dispose();
