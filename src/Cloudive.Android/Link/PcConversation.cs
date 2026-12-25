@@ -11,7 +11,7 @@ namespace Cloudive.Link;
 /// happened here since the last turn, and works out what Claude's calls mean on this phone's screen.
 /// </summary>
 /// <param name="moved">Told when the PC has new addresses.</param>
-internal sealed class PcConversation(PcLink pc, string model, string system, Speed speed, Action<PcLink>? moved = null) : IConversation, IDisposable
+internal sealed class PcConversation(PcLink pc, string model, string system, Speed speed, Action<PcLink>? moved = null, Limits? limits = null) : IConversation, IDisposable
 {
     private const string Lost = "Lost contact with your PC. Send your message again to start over.";
 
@@ -100,7 +100,7 @@ internal sealed class PcConversation(PcLink pc, string model, string system, Spe
         await connection.Link.SendAsync(new JsonObject
         {
             ["do"] = "start", ["model"] = model, ["system"] = system, ["speed"] = speed.ToString(),
-            ["tools"] = new JsonArray(OpenAiTools.Definitions(CoordinateStyle.Pixels)
+            ["tools"] = new JsonArray(OpenAiTools.Definitions(CoordinateStyle.Pixels, limits)
                 .Select(t => (JsonNode)new JsonObject { ["name"] = t.Name, ["description"] = t.Description, ["parameters"] = t.Parameters }).ToArray()),
         });
     }

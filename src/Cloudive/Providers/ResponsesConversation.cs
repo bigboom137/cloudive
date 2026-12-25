@@ -5,9 +5,9 @@ using Cloudive.Native;
 namespace Cloudive.Providers;
 
 /// <summary>OpenAI's Responses API.</summary>
-internal sealed class ResponsesConversation(ProviderSettings settings, string key, string system, Speed speed) : JsonConversation(settings, key)
+internal sealed class ResponsesConversation(ProviderSettings settings, string key, string system, Speed speed, Limits? limits = null) : JsonConversation(settings, key)
 {
-    private readonly JsonArray _tools = new(OpenAiTools.Definitions(settings.Coordinates).Select(t => (JsonNode)new JsonObject
+    private readonly JsonArray _tools = new(OpenAiTools.Definitions(settings.Coordinates, limits).Select(t => (JsonNode)new JsonObject
     {
         ["type"] = "function",
         ["name"] = t.Name,

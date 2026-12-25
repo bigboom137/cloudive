@@ -25,8 +25,10 @@ public sealed class AssistActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // Circling something is about the screen, and that's behind the lock.
+        if (Intent?.Action != Circle && LockActivity.Open(this)) Finish();
         // The panel would show over the lock screen, to whoever has the phone.
-        if (GetSystemService(KeyguardService) is KeyguardManager { IsKeyguardLocked: true } guard)
+        else if (GetSystemService(KeyguardService) is KeyguardManager { IsKeyguardLocked: true } guard)
             guard.RequestDismissKeyguard(this, new Unlocking(this));
         else Summon();
     }

@@ -31,6 +31,8 @@ public sealed class AgentOptions
     /// <summary>How long the person must be still before the agent carries on by itself. Null waits for them to say so.</summary>
     public TimeSpan? ResumeAfter { get; set; }
     public int MaxSteps { get; set; } = 100;
+    /// <summary>Set when the screen is out of bounds. The conversation has to be given the same.</summary>
+    public Limits? Limits { get; init; }
 }
 
 /// <summary>
@@ -216,7 +218,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 lock (_sync) if (_redirect.IsCancellationRequested) _redirect = new CancellationTokenSource();
                 if (DrainInbox() is { } message)
                 {
-                    conversation.AddUser(Frame(message.Text), message.Picture ?? (seen || !message.Look ? null : await desktop.CaptureAsync(stop)));
+                    conversation.AddUser(Frame(message.Text), message.Picture ?? (seen || !message.Look || options.Limits is not null ? null : await desktop.CaptureAsync(stop)));
                     // The next message may be about the screen again.
                     if (message.Picture is not null || !message.Look) seen = false;
                 }
@@ -359,7 +361,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         }
 
         // Setting the volume, say, leaves the screen as it was. After a failure, the screen is what's left to try.
-        if (outcomes.All(o => !o.IsError && o.Call.Actions.All(a => a.Tool is { Shows: false })))
+        if (options.Limits is not null || outcomes.All(o => !o.IsError && o.Call.Actions.All(a => a.Tool is { Shows: false })))
         {
             conversation.AddResults(outcomes, null);
             return false;
@@ -392,6 +394,8 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
 
         if (await WaitForGateAsync(stop)) return Failed(SkippedTakeover, SkippedTakeover);
         if (!_inbox.IsEmpty) return Failed(SkippedRedirect, SkippedRedirect);
+
+        if (options.Limits is { } limits && !limits.Allow(action)) return Failed($"The {Device.Name} is locked, so that can't be done.", SkippedAfterFailure);
 
         if (options.ShowMe && action.ChangesThings)
             return Failed("Show me mode is on, so you can't click or type. Use point_at to show the user where, then wait_for_user.", SkippedAfterFailure);

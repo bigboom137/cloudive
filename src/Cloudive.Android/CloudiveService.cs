@@ -778,8 +778,9 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         public override void OnClicked(AccessibilityButtonController? controller)
         {
-            // On a locked phone, that could be anybody. Only holding the power button can ask for it to be unlocked first.
+            // On a locked phone, that could be anybody, who only gets a few answers. Only holding the power button can ask for it to be unlocked first.
             if (!service.Locked) service.Summon();
+            else LockActivity.Open(service);
         }
     }
 

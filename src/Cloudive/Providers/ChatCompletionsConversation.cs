@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Cloudive.Agent;
 using Cloudive.Native;
 
 namespace Cloudive.Providers;
@@ -8,10 +9,10 @@ internal sealed class ChatCompletionsConversation : JsonConversation
 {
     private readonly JsonArray _tools;
 
-    public ChatCompletionsConversation(ProviderSettings settings, string key, string system) : base(settings, key)
+    public ChatCompletionsConversation(ProviderSettings settings, string key, string system, Limits? limits = null) : base(settings, key)
     {
         History.Add(new JsonObject { ["role"] = "system", ["content"] = system });
-        _tools = new JsonArray(OpenAiTools.Definitions(settings.Coordinates).Select(t => (JsonNode)new JsonObject
+        _tools = new JsonArray(OpenAiTools.Definitions(settings.Coordinates, limits).Select(t => (JsonNode)new JsonObject
         {
             ["type"] = "function",
             ["function"] = new JsonObject { ["name"] = t.Name, ["description"] = t.Description, ["parameters"] = t.Parameters },

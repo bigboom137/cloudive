@@ -13,8 +13,11 @@ using SystemSettings = Android.Provider.Settings.System;
 namespace Cloudive.Phone;
 
 /// <summary>Does what <see cref="PhoneTools"/> offers, by asking Android or the clock app rather than by touching the screen.</summary>
-internal sealed class PhoneSystem(Context context)
+/// <param name="locked">Whether it's for the lock screen, where there's no doing it on the screen instead.</param>
+internal sealed class PhoneSystem(Context context, bool locked = false)
 {
+    private string Otherwise => locked ? "It takes unlocking the phone." : "Do it on the screen instead.";
+
     private AudioManager Audio => (AudioManager)context.GetSystemService(Context.AudioService)!;
     private NotificationManager Notifications => (NotificationManager)context.GetSystemService(Context.NotificationService)!;
 
@@ -39,14 +42,14 @@ internal sealed class PhoneSystem(Context context)
             if (action.Tool == PhoneTools.Page) return await OpenAsync(Given("page"), ct);
             if (action.Tool == PhoneTools.Status) return Status();
         }
-        catch (ActivityNotFoundException) { throw new ArgumentException("This phone has no app that can do that directly. Do it on the screen instead."); }
-        catch (Java.Lang.Exception e) { throw new ArgumentException($"Android didn't allow that ({e.Message}). Do it on the screen instead."); }
+        catch (ActivityNotFoundException) { throw new ArgumentException($"This phone has no app that can do that directly. {Otherwise}"); }
+        catch (Java.Lang.Exception e) { throw new ArgumentException($"Android didn't allow that ({e.Message}). {Otherwise}"); }
         throw new ArgumentException("This phone can't do that.");
     }
 
     // ----- the clock app
 
-    private const string InBackground = "It normally does that in the background, with nothing to see, so don't open it to check. Only if the screenshot shows it waiting for something is there more to do.";
+    private string InBackground => locked ? "" : " It normally does that in the background, with nothing to see, so don't open it to check. Only if the screenshot shows it waiting for something is there more to do.";
 
     private async Task<string> TimerAsync(int seconds, string label, CancellationToken ct)
     {
@@ -54,7 +57,7 @@ internal sealed class PhoneSystem(Context context)
         if (label.Length > 0) timer.PutExtra(AlarmClock.ExtraMessage, label);
         Start(timer);
         await Task.Delay(700, ct);
-        return $"The clock app was given a timer for {PhoneTools.Length(seconds)}. {InBackground}";
+        return $"The clock app was given a timer for {PhoneTools.Length(seconds)}.{InBackground}";
     }
 
     private async Task<string> AlarmAsync(int hour, int minute, IReadOnlyList<int> days, string label, CancellationToken ct)
@@ -65,7 +68,7 @@ internal sealed class PhoneSystem(Context context)
         Start(alarm);
         // A clock app that wasn't running takes a few seconds. If there's an earlier alarm, this one can't be seen.
         var seen = await BecomesAsync(() => Next is { } next && (next.Hour, next.Minute) == (hour, minute), ct, tries: 40);
-        return $"The clock app was given an alarm for {hour:00}:{minute:00}. {InBackground}{(seen ? $" {NextAlarm()}" : "")}";
+        return $"The clock app was given an alarm for {hour:00}:{minute:00}.{InBackground}{(seen ? $" {NextAlarm()}" : "")}";
     }
 
     private DateTimeOffset? Next => ((AlarmManager)context.GetSystemService(Context.AlarmService)!).NextAlarmClock is { } next
@@ -79,8 +82,8 @@ internal sealed class PhoneSystem(Context context)
 
     // ----- settings
 
-    private static ArgumentException NotAllowed(string what) => new(
-        $"The user hasn't let Cloudive change {what} directly. Do it on the screen instead. In your last message, mention that they can allow it in Cloudive's settings, in the Tasks tab, under Phone controls.");
+    private ArgumentException NotAllowed(string what) => new(
+        $"The user hasn't let Cloudive change {what} directly. {Otherwise} In your last message, mention that they can allow it in Cloudive's settings, in the Tasks tab, under Phone controls.");
 
     private async Task<string> ChangeAsync(string setting, string value, CancellationToken ct)
     {
@@ -110,7 +113,7 @@ internal sealed class PhoneSystem(Context context)
                 };
                 if (mode == RingerMode.Silent && !ChangesQuiet(context)) throw NotAllowed("whether the phone is silent");
                 Audio.RingerMode = mode;
-                if (!await BecomesAsync(() => Audio.RingerMode == mode, ct)) throw new ArgumentException($"Android left the ringer on {Name(Audio.RingerMode)}. Do it on the screen instead.");
+                if (!await BecomesAsync(() => Audio.RingerMode == mode, ct)) throw new ArgumentException($"Android left the ringer on {Name(Audio.RingerMode)}. {Otherwise}");
                 return $"The ringer is set to {Name(mode)}.";
 
             case "do_not_disturb":
@@ -118,7 +121,7 @@ internal sealed class PhoneSystem(Context context)
                 if (!ChangesQuiet(context)) throw NotAllowed("Do Not Disturb");
                 Notifications.SetInterruptionFilter(quiet ? InterruptionFilter.Priority : InterruptionFilter.All);
                 // From Android 15 on, an app can only end what it began itself.
-                if (!await BecomesAsync(() => Quiet == quiet, ct)) throw new ArgumentException($"Do Not Disturb is still {(quiet ? "off" : "on, because something other than Cloudive turned it on")}. Use quick_settings on the screen instead.");
+                if (!await BecomesAsync(() => Quiet == quiet, ct)) throw new ArgumentException($"Do Not Disturb is still {(quiet ? "off" : "on, because something other than Cloudive turned it on")}. {(locked ? Otherwise : "Use quick_settings on the screen instead.")}");
                 return $"Do Not Disturb is {(quiet ? "on" : "off")}.";
 
             case "brightness":
@@ -179,7 +182,7 @@ internal sealed class PhoneSystem(Context context)
         // An app that wasn't running has to start first.
         if (action != "pause") await BecomesAsync(() => audio.IsMusicActive, ct);
         else await BecomesAsync(() => !audio.IsMusicActive, ct);
-        if (action != "pause" && !audio.IsMusicActive) throw new ArgumentException("Nothing is playing. No app may have been ready to, so open one and start it there.");
+        if (action != "pause" && !audio.IsMusicActive) throw new ArgumentException($"Nothing is playing. No app may have been ready to{(locked ? ", and opening one takes unlocking the phone" : ", so open one and start it there")}.");
         return audio.IsMusicActive ? action == "pause" ? "Asked it to pause, but something is still playing." : "Something is playing." : "Nothing is playing now.";
     }
 

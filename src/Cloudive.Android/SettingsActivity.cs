@@ -130,6 +130,10 @@ public sealed class SettingsActivity : Activity
         _open.AddView(this.Push("Try it now", () => CloudiveService.Current?.Summon(), primary: true), this.Wide(top: 14));
         _open.AddView(this.Push("Change the shortcut", OpenAccessibility), this.Wide(top: 8));
 
+        var locked = Card(general, "On the lock screen");
+        Toggle(locked, "Answer without unlocking", "Questions, web searches, timers, alarms, volume, the flashlight and music. It can't see or touch the screen, or get at your chats and apps. Anyone holding your phone can use it.", () => _settings.AnswersWhenLocked, on => _settings.AnswersWhenLocked = on);
+        locked.AddView(Note("Only Claude through your PC can search the web here. The others answer from what they know."), this.Wide(top: 6));
+
         var feel = Card(general, "Look and feel");
         Toggle(feel, "Light around the screen", "While it works. Without it, the strip at the top still shows that it's working.", () => _settings.Glows, on => _settings.Glows = on);
         Toggle(feel, "Vibration", "A small one, such as when the panel opens.", () => _settings.Vibrates, on => _settings.Vibrates = on);

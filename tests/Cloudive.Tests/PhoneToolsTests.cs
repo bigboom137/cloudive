@@ -145,3 +145,69 @@ public class PhoneToolsTests
     [InlineData(86400, "24 hours")]
     public void Says_how_long(int seconds, string words) => Assert.Equal(words, PhoneTools.Length(seconds));
 }
+
+/// <summary>What the AI can get at while the phone is locked.</summary>
+public class LockedTests
+{
+    private readonly FakeDesktop _desktop = new() { OnSystem = a => a.Tool!.Name };
+    private readonly FakeUi _ui = new();
+    private static readonly Limits Limits = PhoneTools.WhenLocked;
+    private static readonly string[] Allowed = ["set_timer", "set_alarm", "change_setting", "control_music", "phone_status"];
+
+    private async Task<FakeConversation> RunAsync(ComputerAction action)
+    {
+        var model = new FakeConversation(Calls(action), Says("Done."));
+        // Even if it's asked to look.
+        await new AgentSession(_desktop, _ui, new AgentOptions { Limits = Limits }, () => model).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        return model;
+    }
+
+    public static TheoryData<ActionKind> Kinds => new(Enum.GetValues<ActionKind>().Where(k => k != ActionKind.System));
+
+    [Theory, MemberData(nameof(Kinds))]
+    public async Task Nothing_that_involves_the_screen_gets_through(ActionKind kind)
+    {
+        _desktop.OnSettle = () => throw new InvalidOperationException("It looked.");
+        var model = await RunAsync(new ComputerAction(kind) { At = new Px(1, 1), From = new Px(2, 2), Region = (new Px(0, 0), new Px(9, 9)), Text = "Send" });
+        var result = Assert.Single(model.Results[0]);
+        Assert.True(result.IsError);
+        Assert.Contains("locked", result.Text);
+        Assert.Null(result.Image);
+        Assert.Null(model.Screens[0]);
+        Assert.Null(model.UserPictures[0]);
+        Assert.Empty(_desktop.Performed);
+        Assert.Empty(_ui.Questions);
+        Assert.Empty(_ui.Pointed);
+        Assert.Equal("Done.", Assert.Single(_ui.Answers));
+    }
+
+    [Fact]
+    public async Task Of_what_the_phone_does_by_itself_only_opening_settings_is_left_out()
+    {
+        Assert.Equal(Allowed, Limits.Tools.Select(t => t.Name));
+        foreach (var tool in PhoneTools.All)
+        {
+            var result = Assert.Single((await RunAsync(new ComputerAction(ActionKind.System) { Tool = tool })).Results[0]);
+            Assert.Equal(tool == PhoneTools.Page, result.IsError);
+        }
+    }
+
+    [Theory]
+    [InlineData("claude")]
+    [InlineData("openai")]
+    [InlineData("custom")]
+    public async Task No_provider_offers_more_or_passes_on_the_persons_instructions(string provider)
+    {
+        using var server = new FakeServer();
+        var settings = ProviderSettings.Presets().Single(p => p.Id == provider);
+        (settings.BaseUrl, settings.Model) = (server.Url, "claude-opus-5-6");
+        var conversation = settings.NewConversation("key", "My name is Priya.", Speed.Fast, Limits);
+        conversation.AddUser("hi", null);
+        await Assert.ThrowsAsync<ProviderException>(() => conversation.NextAsync(default));
+
+        var body = server.Requests[0].Body!;
+        Assert.Equal(Allowed, body["tools"]!.AsArray().Select(t => (t!["name"] ?? t["function"]!["name"])!.ToString()));
+        Assert.DoesNotContain("Priya", body.ToJsonString());
+        Assert.Contains("The phone is locked", body.ToJsonString());
+    }
+}

@@ -55,20 +55,20 @@ public sealed class ProviderSettings
         new() { Id = "custom", Name = "Other (OpenAI-compatible)", Protocol = Protocol.ChatCompletions },
     ];
 
-    public IConversation NewConversation(string key, string customInstructions, Speed speed)
+    public IConversation NewConversation(string key, string customInstructions, Speed speed, Limits? limits = null)
     {
-        var system = Prompts.System(customInstructions);
+        var system = limits?.System ?? Prompts.System(customInstructions);
         return Protocol switch
         {
 #if ANDROID
             Protocol.ClaudeCode => new Link.PcConversation(Link.PcLink.Read(key) ?? throw new ProviderException("Connect to your PC in Settings first."),
-                Model, system, speed, moved => PhoneSettings.Current.Keep(this, moved)),
+                Model, system, speed, moved => PhoneSettings.Current.Keep(this, moved), limits),
 #else
-            Protocol.ClaudeCode => new ClaudePlanConversation(Model, system, speed),
+            Protocol.ClaudeCode => new ClaudePlanConversation(Model, system, speed) { Tools = OpenAiTools.Definitions(CoordinateStyle.Pixels, limits) },
 #endif
-            Protocol.Anthropic => new AnthropicConversation(BaseUrl, key, Model, system, speed),
-            Protocol.OpenAiResponses => new ResponsesConversation(this, key, system, speed),
-            _ => new ChatCompletionsConversation(this, key, system),
+            Protocol.Anthropic => new AnthropicConversation(BaseUrl, key, Model, system, speed, limits),
+            Protocol.OpenAiResponses => new ResponsesConversation(this, key, system, speed, limits),
+            _ => new ChatCompletionsConversation(this, key, system, limits),
         };
     }
 }

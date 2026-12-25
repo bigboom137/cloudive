@@ -8,8 +8,9 @@ namespace Cloudive.Providers;
 /// <summary>The function tools offered to every provider except the Claude API, which has its own, and the parsing of calls to them.</summary>
 internal static class OpenAiTools
 {
-    public static List<(string Name, string Description, JsonObject Parameters)> Definitions(CoordinateStyle style)
+    public static List<(string Name, string Description, JsonObject Parameters)> Definitions(CoordinateStyle style, Limits? limits = null)
     {
+        if (limits is not null) return limits.Tools.Select(tool => (tool.Name, tool.Description, Parameters(tool))).ToList();
         var where = style == CoordinateStyle.Grid1000
             ? "Positions are on a grid from 0 to 1000 across the screenshot and 0 to 1000 down it, starting at the top left, whatever its real size."
             : "Positions are in pixels of the screenshot, starting at the top left.";

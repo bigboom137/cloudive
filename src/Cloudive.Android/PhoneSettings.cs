@@ -38,6 +38,8 @@ public sealed class PhoneSettings
     public double PillHeight { get; set; }
     /// <summary>What the shortcut and holding the power button open.</summary>
     public OpensAs Opens { get; set; }
+    /// <summary>Whether it answers on the lock screen, within <see cref="Phone.PhoneTools.WhenLocked"/>.</summary>
+    public bool AnswersWhenLocked { get; set; } = true;
     /// <summary>Whether chats are saved on the phone, for as long as <see cref="KeepChatsDays"/>.</summary>
     public bool KeepsChats { get; set; } = true;
     /// <summary>Days after which what was said is deleted. 0 keeps it until the person deletes it.</summary>

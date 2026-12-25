@@ -19,14 +19,15 @@ internal sealed partial class AnthropicConversation : IConversation
     private readonly AnthropicClient _client;
     private readonly string _model, _system;
     private readonly Speed _speed;
+    private readonly Limits? _limits;
     private readonly List<BetaMessageParam> _messages = [];
     // Dropped for the rest of the conversation if the chosen model turns out not to support them.
     private bool _extras = true;
 
-    public AnthropicConversation(string baseUrl, string key, string model, string system, Speed speed)
+    public AnthropicConversation(string baseUrl, string key, string model, string system, Speed speed, Limits? limits = null)
     {
         _client = new AnthropicClient { ApiKey = key, BaseUrl = baseUrl, Timeout = TimeSpan.FromMinutes(5) };
-        (_model, _system, _speed) = (model, system, speed);
+        (_model, _system, _speed, _limits) = (model, system, speed, limits);
     }
 
     public void AddUser(string text, Shot? screenshot)
@@ -107,7 +108,7 @@ internal sealed partial class AnthropicConversation : IConversation
             System = _system,
             Messages = _messages.ToList(),
             CacheControl = new BetaCacheControlEphemeral(),
-            Tools =
+            Tools = _limits is not null ? _limits.Tools.Select(Tool).ToList() :
             [
                 Toolset(),
                 Tool("point_at", Prompts.PointAt, new()
@@ -125,9 +126,7 @@ internal sealed partial class AnthropicConversation : IConversation
 #if ANDROID
                 Tool("open_app", Prompts.OpenApp, new() { ["name"] = new { type = "string", description = "The app's name, as it appears under its icon." } }),
 #endif
-                .. Device.Tools.Select(tool => Tool(tool.Name, tool.Description, tool.Inputs.ToDictionary(input => input.Name, input => input.Choices.Length > 0
-                    ? (object)new { type = input.Type, description = input.Description, @enum = input.Choices }
-                    : new { type = input.Type, description = input.Description }))),
+                .. Device.Tools.Select(Tool),
             ],
             // Long tasks pile up screenshots. The API drops the oldest ones, which keeps the history we send
             // unchanged; editing it ourselves would invalidate Claude's earlier reasoning.
@@ -185,6 +184,10 @@ internal sealed partial class AnthropicConversation : IConversation
         },
 #endif
     };
+
+    private static BetaToolUnion Tool(SystemTool tool) => Tool(tool.Name, tool.Description, tool.Inputs.ToDictionary(input => input.Name, input => input.Choices.Length > 0
+        ? (object)new { type = input.Type, description = input.Description, @enum = input.Choices }
+        : new { type = input.Type, description = input.Description }));
 
     private static BetaToolUnion Tool(string name, string description, Dictionary<string, object> properties) => new BetaTool
     {
