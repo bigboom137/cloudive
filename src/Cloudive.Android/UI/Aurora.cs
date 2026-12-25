@@ -183,7 +183,8 @@ internal sealed class Shimmer(Context context) : View(context)
 
     protected override void OnDraw(Canvas canvas)
     {
-        float unit = Context!.Dp(1), time = SystemClock.UptimeMillis() % 100_000 / 1000f;
+        // Not rounded, or on most phones the last bar wouldn't fit.
+        float unit = Resources!.DisplayMetrics!.Density, time = SystemClock.UptimeMillis() % 100_000 / 1000f;
         var paint = _light.At(Width, Height);
         for (var i = 0; i < Lines.Length; i++)
         {

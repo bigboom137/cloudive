@@ -28,6 +28,8 @@ internal sealed class SkyIcon : View
     public SkyIcon(Context context) : base(context)
     {
         (_sunColor, _windColor) = (context.Paint(Resource.Color.sun), context.Paint(Resource.Color.sky_bright));
+        // Otherwise the curls of the wind get filled in.
+        _line.SetStyle(Paint.Style.Stroke);
         _cloudShade = new LinearGradient(0, 16, 0, 48, context.Paint(Resource.Color.cloud_top), context.Paint(Resource.Color.cloud_bottom), Shader.TileMode.Clamp!);
         _gusts = [Gust(6, 25, 34, 8.5f, up: true), Gust(6, 36, 47, 9, up: false), Gust(12, 47, 24, 6, up: false)];
     }
