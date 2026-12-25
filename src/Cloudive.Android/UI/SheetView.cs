@@ -41,6 +41,7 @@ internal sealed class SheetView : FrameLayout
     private readonly FrameLayout _attached;
     private readonly ImageView _picture;
     private readonly Surge _surge;
+    private readonly MicrophoneBar _microphone;
     private Button? _listen;
     private string? _look;
     private bool _reading, _circling, _waiting;
@@ -54,7 +55,7 @@ internal sealed class SheetView : FrameLayout
     public event Action<bool>? ShowMeChanged, VoiceChanged, Answered, ReadAloudChanged;
     public event Action<Quick>? QuickClicked;
     public event Action<string>? SearchClicked;
-    public event Action? PictureDropped, OrbClicked;
+    public event Action? PictureDropped, OrbClicked, MuteClicked;
     /// <summary>The answer was pulled up, to read it in the app.</summary>
     public event Action? Raised;
     /// <summary>A finger started to draw beside the panel. By the end of this, the screen has to be there to draw on, or it comes to nothing.</summary>
@@ -157,6 +158,8 @@ internal sealed class SheetView : FrameLayout
         _liveScroll.AddView(_liveWords, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         _live.AddView(_liveScroll, context.Wide(top: 8));
         column.AddView(_live, context.Wide());
+        column.AddView(_microphone = new MicrophoneBar(context), context.Wide(top: 12));
+        _microphone.MuteClicked += () => MuteClicked?.Invoke();
 
         _chips = new LinearLayout(context) { Orientation = Orientation.Horizontal };
         Chip("Circle to search", Quick.Circle, Resource.Drawable.ic_circle);
@@ -298,6 +301,7 @@ internal sealed class SheetView : FrameLayout
         _input.Show(composing || picked && !_waiting);
         _input.Hint = picked ? "Ask about this" : _picture.Drawable is not null ? "Ask about this picture" : CanDraw ? "Ask, or circle anything" : "What should I do?";
         _wave.Show(listening);
+        _microphone.Show(listening || living);
         _keyboard.Show(listening);
         _close.Show(listening || answering || circling);
         _expand.Show(Rising);
@@ -361,7 +365,7 @@ internal sealed class SheetView : FrameLayout
         _buttons.Show(asking || setup || answering || living);
         ShowButtons();
         if (from == shows && waited == _waiting) return;
-        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _live, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
+        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _live, _microphone, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
     }
 
     /// <summary>What goes along with the next message, or null for nothing.</summary>
@@ -401,6 +405,15 @@ internal sealed class SheetView : FrameLayout
         _orb.SetDim(dim);
     }
 
+    /// <param name="on">Whether it can hear anything now.</param>
+    /// <param name="muted">Whether that's because the person muted it.</param>
+    public void SetMicrophone(bool on, bool muted, string title, string note = "")
+    {
+        _microphone.Show(on, muted, title, note);
+        _wave.Show(on && Shows == SheetShows.Listen);
+        if (!on) _microphone.SetLevel(0);
+    }
+
     private Button Choice(string label, Action clicked, bool primary = false)
     {
         var button = Context!.Push(label, clicked, primary);
@@ -430,9 +443,9 @@ internal sealed class SheetView : FrameLayout
     }
 
     /// <summary>What the person is saying, as far as it's been made out.</summary>
-    public void SetHeard(string text)
+    public void SetHeard(string text, string otherwise = "I'm listening")
     {
-        _heard.Text = text.Length > 0 ? text : "I'm listening";
+        _heard.Text = text.Length > 0 ? text : otherwise;
         _heard.SetTextColor(Context!.Paint(text.Length > 0 ? Resource.Color.text : Resource.Color.text_quiet));
     }
 
@@ -441,9 +454,11 @@ internal sealed class SheetView : FrameLayout
         if (Shows == SheetShows.Listen) _icon.Show(on ? Weather.Windy : Weather.Calm);
     }
 
-    public void SetLevel(double level)
+    /// <param name="heard">Whether it's what the microphone hears, rather than Cloudive talking.</param>
+    public void SetLevel(double level, bool heard)
     {
         _wave.SetLevel(level);
+        if (heard) _microphone.SetLevel(level);
         _icon.SetLevel(Shows == SheetShows.Listen ? level : 0);
         _orb.SetLevel(level);
     }

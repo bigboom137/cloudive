@@ -14,13 +14,13 @@ internal sealed class PillView
     private readonly TextView _status;
     private readonly Wave _wave;
     private readonly Button _resume;
-    private readonly ImageButton _stop;
-    private bool _listening;
+    private readonly ImageButton _stop, _mute;
+    private bool? _microphone;
 
     public Morph View { get; }
     /// <summary>The part that opens the panel when tapped, and moves the pill when dragged.</summary>
     public View Grip { get; }
-    public event Action? StopClicked, ResumeClicked;
+    public event Action? StopClicked, ResumeClicked, MuteClicked;
 
     public PillView(Context context)
     {
@@ -43,13 +43,17 @@ internal sealed class PillView
         _resume.SetMinimumHeight(0);
         _resume.SetPadding(context.Dp(15), 0, context.Dp(15), 0);
         row.AddView(_resume, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, context.Dp(34)));
+        _mute = context.Round(Resource.Drawable.ic_mic, "", () => MuteClicked?.Invoke());
+        _mute.Show(false);
+        row.AddView(_mute, new LinearLayout.LayoutParams(context.Dp(38), context.Dp(38)) { LeftMargin = context.Dp(3), RightMargin = context.Dp(1) });
         _stop = context.Round(Resource.Drawable.ic_stop, "Stop", () => StopClicked?.Invoke(), Resource.Color.coral);
         row.AddView(_stop, new LinearLayout.LayoutParams(context.Dp(40), context.Dp(40)) { LeftMargin = context.Dp(2), RightMargin = context.Dp(4) });
         View = new Morph(context, row, 24, fromBottom: false, full: false);
     }
 
     /// <summary>What's going on, or null for the moment after it's finished.</summary>
-    public void Show(AgentPhase? phase, string text, bool listening, bool speaking)
+    /// <param name="microphone">Whether the microphone is on, or null when it isn't a matter of listening.</param>
+    public void Show(AgentPhase? phase, string text, bool? microphone, bool speaking)
     {
         if (_status.Text != text)
         {
@@ -60,8 +64,19 @@ internal sealed class PillView
             _status.Go(Moves.Alpha, 1, 300, 1);
             _status.Go(Moves.Y, 0, 420, 0.7f);
         }
-        _listening = listening;
-        _wave.Show(listening);
+        if (_microphone != microphone)
+        {
+            // While it's on, that has to be noticed, whatever else is going on.
+            var on = microphone == true;
+            _mute.SetImageResource(on ? Resource.Drawable.ic_mic : Resource.Drawable.ic_mic_off);
+            _mute.ImageTintList = Android.Content.Res.ColorStateList.ValueOf(_context.Paint(on ? Resource.Color.on_sky : Resource.Color.text_quiet));
+            _mute.Background = _context.Pressable(_context.Rounded(on ? Resource.Color.coral : Resource.Color.haze, 19), 19);
+            _mute.ContentDescription = on ? "Microphone on. Mute it" : "Microphone muted. Unmute it";
+            _mute.Show(microphone is not null);
+        }
+        _microphone = microphone;
+        // Muted, it leaves its space empty, so that the buttons stay where they are for the next tap.
+        _wave.Visibility = microphone switch { true => ViewStates.Visible, false => ViewStates.Invisible, _ => ViewStates.Gone };
         _resume.Show(phase == AgentPhase.TakenOver);
         _stop.Show(phase is not null);
         _stop.SetImageResource(phase == AgentPhase.Idle ? Resource.Drawable.ic_close : Resource.Drawable.ic_stop);
@@ -81,6 +96,6 @@ internal sealed class PillView
     public void SetLevel(double level)
     {
         _wave.SetLevel(level);
-        _icon.SetLevel(_listening ? level : 0);
+        _icon.SetLevel(_microphone == true ? level : 0);
     }
 }

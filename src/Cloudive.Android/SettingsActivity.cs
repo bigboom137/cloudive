@@ -167,8 +167,10 @@ public sealed class SettingsActivity : Activity
         ai.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it. Chats are saved on this phone only. If you go on with an old one, the AI gets what was said in it again.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
 
         var live = Card(voice, "Live");
-        live.AddView(Note("A spoken conversation, which you start from the panel. When the microphone is muted, the light dims. Tap it to talk again, or tap it while Cloudive is listening to mute it yourself."), this.Wide());
-        Toggle(live, "Auto-mute after each answer", "It only listens again once you tap the light.", () => _settings.LiveMutesAfterAnswer, on => _settings.LiveMutesAfterAnswer = on);
+        live.AddView(Note("A conversation that goes on until you end it. Tap Mute, or the light, so that it can't hear you, and again to talk. It stays muted until you do."), this.Wide());
+        Toggle(live, "Say answers out loud", "When this is off, you read them, and it goes on listening.", () => _settings.LiveTalks, on => _settings.LiveTalks = on);
+        Toggle(live, "Interrupt it by talking", "The microphone then stays on while it talks. This works best with headphones. On the loudspeaker, it may now and then hear itself and stop. When this is off, tap the light to interrupt.", () => _settings.LiveInterrupts, on => _settings.LiveInterrupts = on);
+        Toggle(live, "Auto-mute after each answer", "It only listens again once you unmute it.", () => _settings.LiveMutesAfterAnswer, on => _settings.LiveMutesAfterAnswer = on);
         Pick(live, "Auto-mute when nobody talks", [(0, "Never"), (5, "After 5 seconds"), (10, "After 10 seconds"), (20, "After 20 seconds"), (30, "After 30 seconds")], () => _settings.LiveMuteSeconds, value => _settings.LiveMuteSeconds = value);
         Pick(live, "End Live", [(1, "After 1 quiet minute"), (3, "After 3 quiet minutes"), (10, "After 10 quiet minutes"), (0, "Only when I end it")], () => _settings.LiveEndsAfterMinutes, value => _settings.LiveEndsAfterMinutes = value);
         live.AddView(Note("Your screen stays on until then, also while it's muted."), this.Wide(top: 6));
@@ -176,7 +178,7 @@ public sealed class SettingsActivity : Activity
 
         var aloud = Card(voice, "Reading out loud");
         Pick(aloud, "Read answers in the panel", ["When I tap Listen", "When I asked by talking", "Always"], () => (int)_settings.ReadsAloud, at => _settings.ReadsAloud = (ReadsAloud)at);
-        aloud.AddView(Note("In Live, every answer is read out loud."), this.Wide(top: 6));
+        aloud.AddView(Note("This is outside of Live, which has its own switch above."), this.Wide(top: 6));
         (int Value, string Name)[] speeds = [(75, "Slower"), (100, "Usual"), (125, "Faster"), (150, "A lot faster")];
         var speed = Pick(aloud, "Talking speed", speeds, () => _settings.TalkingSpeed, value => _settings.TalkingSpeed = value);
         aloud.AddView(this.Push("Hear it", () =>
@@ -190,9 +192,10 @@ public sealed class SettingsActivity : Activity
             _sample.Say("This is how fast I'll talk to you.");
         }), this.Wide(top: 8));
 
-        var microphone = Card(voice, "Microphone");
-        Pick(microphone, "Turn it off", [(10, "After 10 quiet seconds"), (20, "After 20 quiet seconds"), (40, "After 40 quiet seconds"), (60, "After 1 quiet minute")], () => _settings.MicrophoneSeconds, value => _settings.MicrophoneSeconds = value);
-        microphone.AddView(Note("This is for talking to it outside of Live."), this.Wide(top: 6));
+        var microphone = Card(voice, "Listening");
+        microphone.AddView(Note("For giving it a task by voice, outside of Live. While the microphone is on, it's shown in red, in the panel and in the strip at the top. Tap it there to mute it."), this.Wide());
+        Toggle(microphone, "Stop after one task", "The microphone turns off as soon as you've said what to do. When this is off, it stays on during the task, so that you can add something or say stop.", () => _settings.ListensOnce, on => _settings.ListensOnce = on);
+        Pick(microphone, "Turn the microphone off", [(10, "After 10 quiet seconds"), (20, "After 20 quiet seconds"), (40, "After 40 quiet seconds"), (60, "After 1 quiet minute")], () => _settings.MicrophoneSeconds, value => _settings.MicrophoneSeconds = value);
 
         var works = Card(tasks, "How it works");
         Pick(works, "Speed", ["Deliberate: thinks more, easier to follow", "Balanced", "Fast: thinks less, moves quickly"], () => (int)_settings.Speed, at => _settings.Speed = (Speed)at);

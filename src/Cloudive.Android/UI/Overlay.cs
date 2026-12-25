@@ -34,8 +34,8 @@ internal sealed class Overlay : ICurtain
     private string _status = "", _lastAnswer = "", _question = "";
     private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed, _away;
     private int _lifted;
-    private bool _live, _circled, _muted, _talking;
-    private string _note = "";
+    private bool _live, _circled, _muted, _talking, _interruptible, _theirs, _sent;
+    private string _note = "", _words = "";
     private string? _look;
     private long _takenOverAt = -Moment, _backAt = -Moment;
     private (Bitmap Screen, Task<ScreenMap> Map)? _behind;
@@ -51,7 +51,7 @@ internal sealed class Overlay : ICurtain
     public event Action<string>? Asked;
     /// <summary>The panel has closed.</summary>
     public event Action? Left;
-    public event Action? PictureDropped, OrbClicked, Raised;
+    public event Action? PictureDropped, OrbClicked, MuteClicked, Raised;
     /// <summary>In a conversation, nobody has said anything for as long as the microphone should wait.</summary>
     public event Action? Quieted;
     /// <summary>Something other than the pill was touched, by the person or by the agent.</summary>
@@ -71,6 +71,7 @@ internal sealed class Overlay : ICurtain
         _pill = new PillView(look);
         _pill.StopClicked += StopOrHush;
         _pill.ResumeClicked += () => ResumeClicked?.Invoke();
+        _pill.MuteClicked += () => MuteClicked?.Invoke();
         _pill.View.Touch += (_, e) =>
         {
             e.Handled = false;
@@ -98,6 +99,7 @@ internal sealed class Overlay : ICurtain
         _sheet.SearchClicked += look => { Close(); SearchClicked?.Invoke(look); };
         _sheet.PictureDropped += () => PictureDropped?.Invoke();
         _sheet.OrbClicked += () => OrbClicked?.Invoke();
+        _sheet.MuteClicked += () => MuteClicked?.Invoke();
         _sheet.Raised += () => Raised?.Invoke();
         _sheet.ReadAloudChanged += on => ReadAloudChanged?.Invoke(on);
         _sheet.Circle.Picked += _ => { _note = ""; if (_shows == SheetShows.Answer) _shows = SheetShows.Circle; Refresh(); };
@@ -321,39 +323,58 @@ internal sealed class Overlay : ICurtain
     public void SetLive(bool on)
     {
         if (_live == on) return;
-        (_live, _muted, _talking) = (on, false, false);
-        if (on)
-        {
-            (_circled, _shows) = (false, SheetShows.Live);
-            _sheet.SetLight("Mute the microphone", dim: false);
-            _sheet.SetLive("Getting ready", "", theirs: false);
-        }
+        (_live, _muted, _talking, _sent, _words, _theirs) = (on, false, false, false, "", true);
+        if (on) (_circled, _shows) = (false, SheetShows.Live);
         else if (_shows == SheetShows.Live) _shows = SheetShows.Nothing;
         Refresh();
     }
 
-    /// <param name="theirs">Whether the words are the person's, rather than the AI's.</param>
-    public void LiveSays(string state, string words, bool theirs)
+    /// <summary>Shows an answer in the conversation.</summary>
+    /// <param name="aloud">Whether it's being said as well, until <see cref="LiveSaid"/>.</param>
+    /// <param name="interruptible">Whether talking interrupts it, and not only a tap.</param>
+    public void LiveSays(string words, bool aloud, bool interruptible)
     {
         if (!_live) return;
         // However long it takes to say it, that's not the person being quiet.
-        (_talking, _muted) = (!theirs, false);
-        _sheet.SetLive(state, words, theirs);
-        _sheet.SetLight(theirs ? "Mute the microphone" : "Tap to interrupt", dim: false);
+        (_talking, _interruptible, _sent, _words, _theirs) = (aloud, interruptible, false, words, false);
         WaitForWords();
+        Refresh();
     }
 
-    /// <summary>The conversation goes on, but nobody is listening until the light is tapped.</summary>
-    public void Mute()
+    /// <summary>It has said all of it, or was interrupted.</summary>
+    public void LiveSaid()
     {
-        if (!_live) return;
-        (_muted, _talking) = (true, false);
-        SetHearing(false);
+        if (!_talking) return;
+        _talking = false;
         SetLevel(0);
-        _sheet.SetLive("Muted. Tap the light to talk", "", theirs: true);
-        _sheet.SetLight("Unmute the microphone", dim: true);
-        BackToLive();
         WaitForWords();
+        Refresh();
+    }
+
+    /// <summary>Muted, it's still a matter of listening, but the microphone is off until the person wants it back.</summary>
+    public void SetMuted(bool on)
+    {
+        if (_muted == on) return;
+        _muted = on;
+        if (on)
+        {
+            SetHearing(false);
+            if (!_talking) SetLevel(0);
+            // They weren't finished, so it won't be sent.
+            if (_theirs && !_sent) _words = "";
+        }
+        WaitForWords();
+        Refresh();
+    }
+
+    private void ShowLive()
+    {
+        _sheet.SetLive(_talking ? (_interruptible && !_muted ? "Talk, or tap the light, to interrupt" : "Tap the light to interrupt")
+            : Busy || _sent ? "Thinking" : _muted ? "Muted. Tap the light to talk" : _ready ? "Listening" : "Getting ready", _words, _theirs);
+        _sheet.SetLight(_talking ? "Interrupt" : _muted ? "Unmute the microphone" : "Mute the microphone", dim: _muted && !_talking);
+        if (_muted) _sheet.SetMicrophone(on: false, muted: true, "Muted", "I can't hear you.");
+        else if (_talking && !_interruptible) _sheet.SetMicrophone(on: false, muted: false, "Microphone off", "Until I've finished talking.");
+        else _sheet.SetMicrophone(on: true, muted: false, "Microphone on");
     }
 
     /// <summary>Opens the conversation again after something was done on the screen.</summary>
@@ -462,6 +483,12 @@ internal sealed class Overlay : ICurtain
         if (_leaving) _goodbye.PostDelayed(() => { _leaving = false; Refresh(); }, 1400);
         if (Busy && was == AgentPhase.Idle) _failed = false;
         if (Busy != (was != AgentPhase.Idle)) WaitForWords();
+        // Stopped without an answer. Otherwise that follows right away.
+        if (_live && !Busy && was != AgentPhase.Idle)
+        {
+            _sent = false;
+            if (_theirs) _words = "";
+        }
         // It's about to do something on the screen, which has to be there for that.
         if (_phase == AgentPhase.Acting && _shows is SheetShows.Circle or SheetShows.Live) (_shows, _circled) = (SheetShows.Nothing, false);
         Refresh();
@@ -470,8 +497,9 @@ internal sealed class Overlay : ICurtain
     public void Fail(string message)
     {
         _failed = true;
-        if (_live) LiveSays("That didn't work", message, theirs: false);
-        else if (_shows == SheetShows.Circle) Note(message);
+        // In a conversation, it's said like an answer.
+        if (_live) return;
+        if (_shows == SheetShows.Circle) Note(message);
         else Sky.Warn(message);
     }
 
@@ -482,19 +510,11 @@ internal sealed class Overlay : ICurtain
         var changed = _listening != on;
         (_listening, _ready) = (on, ready);
         if (changed) WaitForWords();
-        if (!on) _speaking = false;
+        if (!on) (_speaking, _muted) = (false, false);
         if (_live)
         {
-            // It was only just told to stop, so this comes from before that.
-            if (ready && (_muted || _talking)) return;
-            if (!ready && (_muted || _talking))
-            {
-                (_muted, _talking) = (false, false);
-                _sheet.SetLive("Getting ready", "", theirs: true);
-                _sheet.SetLight("Mute the microphone", dim: false);
-                WaitForWords();
-            }
-            if (on && ready && !Busy && _shows == SheetShows.Live) _sheet.SetLive("Listening", "", theirs: true);
+            // Nothing came of what it thought it heard. An answer stays there to be read.
+            if (ready && !_sent && _theirs) _words = "";
             Refresh();
             return;
         }
@@ -514,7 +534,7 @@ internal sealed class Overlay : ICurtain
 
     public void SetLevel(double level)
     {
-        if (_shows is SheetShows.Listen or SheetShows.Live) _sheet.SetLevel(level);
+        if (_shows is SheetShows.Listen or SheetShows.Live) _sheet.SetLevel(level, heard: !_talking);
         else _pill.SetLevel(level);
     }
 
@@ -522,7 +542,11 @@ internal sealed class Overlay : ICurtain
     public void Echo(string text, bool finished)
     {
         if (_shows == SheetShows.Listen) _sheet.SetHeard(text);
-        else if (_shows == SheetShows.Live) _sheet.SetLive(finished ? "Thinking" : "Listening", text, theirs: true);
+        else if (_live && _shows == SheetShows.Live)
+        {
+            (_words, _theirs, _sent) = (text, true, finished || Busy);
+            Refresh();
+        }
         else Sky.Echo(text, finished);
         WaitForWords();
     }
@@ -565,7 +589,8 @@ internal sealed class Overlay : ICurtain
             }, wait);
         }
         if (_live && !_muted) After(_settings.LiveMuteSeconds * 1000L, () => Quieted?.Invoke());
-        After(_live ? _settings.LiveEndsAfterMinutes * 60_000L : _settings.MicrophoneSeconds * 1000L, () => VoiceChanged?.Invoke(false));
+        // Muted, there's no hurry, but the strip at the top would keep the phone's screen on.
+        After(_live ? _settings.LiveEndsAfterMinutes * 60_000L : _muted ? Math.Max(60, _settings.MicrophoneSeconds) * 1000L : _settings.MicrophoneSeconds * 1000L, () => VoiceChanged?.Invoke(false));
     }
 
     // ----- showing it
@@ -587,8 +612,14 @@ internal sealed class Overlay : ICurtain
                 SheetShows.Circle => _note,
                 _ => "",
             }, Busy, _look);
-            if (_shows == SheetShows.Listen && !_ready) _sheet.SetHeard("Getting ready…");
-            else if (_shows == SheetShows.Listen && !_speaking) _sheet.SetHeard("");
+            if (_shows == SheetShows.Listen)
+            {
+                if (_muted) _sheet.SetHeard("", "Muted");
+                else if (!_ready) _sheet.SetHeard("", "Getting ready…");
+                else if (!_speaking) _sheet.SetHeard("");
+                _sheet.SetMicrophone(!_muted, _muted, _muted ? "Muted" : "Microphone on", _muted ? "I can't hear you." : _settings.ListensOnce ? "Until you've given me one task." : "It stays on while I work.");
+            }
+            else if (_shows == SheetShows.Live) ShowLive();
             var typing = _shows == SheetShows.Compose;
             // Back closes it only while it has the focus. A question leaves that with the app it's about.
             _sheetLayer.Flag(WindowManagerFlags.NotFocusable, _shows == SheetShows.Question);
@@ -611,7 +642,8 @@ internal sealed class Overlay : ICurtain
         }
 
         var going = !open && (Busy || _listening || _leaving) && !(_inApp && !_listening && _phase is (AgentPhase.Idle or AgentPhase.Thinking));
-        var text = Busy ? _status : _leaving ? "Done" : _ready ? "Listening" : "Getting ready";
+        var text = Busy ? _status : _leaving ? "Done" : _muted ? "Muted" : _ready ? "Listening" : "Getting ready";
+        bool? microphone = _listening ? !_muted : null;
         // The island is told even while it has no room, because it may have some again before this is over.
         _island.Show(!going ? IslandPhase.Nothing : _phase switch
         {
@@ -620,13 +652,14 @@ internal sealed class Overlay : ICurtain
             AgentPhase.TakenOver => IslandPhase.Paused,
             AgentPhase.YourTurn => IslandPhase.YourTurn,
             _ => IslandPhase.Acting,
-        }, going ? text : "", going && _speaking);
+            // The island has no sign of its own for it during a task.
+        }, !going ? "" : Busy && microphone == true ? $"Mic on · {text}" : text, going && _speaking);
         if (going && _island.HasRoom) _watchLayer.Come();
         else _watchLayer.Drop();
 
         if (going && !_island.HasRoom)
         {
-            _pill.Show(_leaving && !Busy ? null : _phase, text, _listening && !_muted, _speaking);
+            _pill.Show(_leaving && !Busy ? null : _phase, text, microphone, _speaking);
             if (!_dragging) PlacePill();
             if (_pillLayer.Come())
             {

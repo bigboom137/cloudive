@@ -13,7 +13,7 @@ namespace Cloudive;
 
 public enum OpensAs { Typing, Listening, Circle, Live }
 
-/// <summary>Which answers are read out loud without being asked to, outside of Live, where all of them are.</summary>
+/// <summary>Which answers are read out loud without being asked to, outside of Live.</summary>
 public enum ReadsAloud { WhenAsked, WhenSpokenTo, Always }
 
 public sealed class PhoneSettings
@@ -44,6 +44,10 @@ public sealed class PhoneSettings
     public int KeepChatsDays { get; set; } = (int)Phone.ChatLog.Usual.TotalDays;
     /// <summary>Minutes without a word after which opening the panel starts a new chat. 0 never does.</summary>
     public int NewChatAfterMinutes { get; set; } = 30;
+    /// <summary>Whether Live says its answers out loud, rather than only showing them.</summary>
+    public bool LiveTalks { get; set; } = true;
+    /// <summary>Whether Live also listens while it talks, so that talking interrupts it.</summary>
+    public bool LiveInterrupts { get; set; }
     /// <summary>Seconds without a word after which Live mutes the microphone. 0 never does.</summary>
     public int LiveMuteSeconds { get; set; }
     /// <summary>Whether Live also mutes the microphone after each answer, until the light is tapped.</summary>
@@ -54,6 +58,8 @@ public sealed class PhoneSettings
     public bool LivePausesSounds { get; set; }
     /// <summary>Seconds without a word after which the microphone turns off, outside of Live.</summary>
     public int MicrophoneSeconds { get; set; } = 20;
+    /// <summary>Whether the microphone turns off once it has heard one task, outside of Live. Otherwise it stays on during the task.</summary>
+    public bool ListensOnce { get; set; }
     public ReadsAloud ReadsAloud { get; set; }
     /// <summary>How fast it talks, as a percentage of the usual speed of the phone's voice.</summary>
     public int TalkingSpeed { get; set; } = 100;

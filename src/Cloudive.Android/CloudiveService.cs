@@ -8,6 +8,7 @@ using Cloudive.Agent;
 using Cloudive.Native;
 using Cloudive.Phone;
 using Cloudive.UI;
+using Cloudive.Voice;
 
 namespace Cloudive;
 
@@ -39,6 +40,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <summary>When something was last said, so that an old chat isn't gone on with by accident.</summary>
     private long _usedAt;
     private string _lastAnswer = "";
+    /// <summary>What it's saying in Live, or was when the microphone last started to listen for something new.</summary>
+    private string _saying = "";
     private bool _rebuild;
     /// <summary>When a finger last came down on the island, and when one last got in the way of the agent's own touch.</summary>
     private long _islandTouched = -Together, _interrupted = -Together;
@@ -74,18 +77,33 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
             _main.PostDelayed(() => { if (_speaker.Talking) _overlay.SetLevel(0.2); }, 130);
         };
         _speaker.Failed += message => Android.Widget.Toast.MakeText(this, message, Android.Widget.ToastLength.Long)!.Show();
-        _voice.Heard += text => { _overlay.Echo(text, finished: true); Submit(text); _spoken = true; };
-        _voice.Hearing += text => _overlay.Echo(text, finished: false);
+        _voice.IsOwnVoice = text => _live && _speaker.Talking && !TalkingOver.IsPerson(text, _saying);
+        _voice.Heard += OnHeard;
+        _voice.Hearing += text =>
+        {
+            if (Theirs(text) is { Length: > 0 } theirs) _overlay.Echo(theirs, finished: false);
+        };
         _voice.StopHeard += () =>
         {
             _overlay.Sky.ClearCaption();
+            if (_live && _speaker.Talking)
+            {
+                Interrupt();
+                return;
+            }
             // With nothing to stop, it's the conversation that's over.
             if (_live && !_session.Running) SetLive(false);
             else _session.Stop();
         };
-        _voice.Ready += () => _overlay.SetVoice(true, ready: true);
-        _voice.SpeakingChanged += on => _overlay.SetHearing(on);
-        _voice.Level += level => _overlay.SetLevel(level);
+        _voice.Ready += () =>
+        {
+            // What it hears from here on is after that.
+            if (!_speaker.Talking) _saying = "";
+            _overlay.SetVoice(true, ready: true);
+        };
+        // While Cloudive talks, that's what it would mostly be hearing.
+        _voice.SpeakingChanged += on => { if (!_live || !_speaker.Talking) _overlay.SetHearing(on); };
+        _voice.Level += level => { if (!_live || !_speaker.Talking) _overlay.SetLevel(level); };
         _voice.Failed += message => { SetVoice(false); _overlay.Sky.Warn(message); };
 
         _style = StyleOf(Resources!.Configuration!);
@@ -145,10 +163,11 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.PictureDropped += () => SetPicture(null);
         _overlay.OrbClicked += () =>
         {
-            if (_speaker.Talking || _muted) ListenLive();
-            else if (!_session.Running) MuteLive();
+            if (_speaker.Talking) Interrupt();
+            else SetMuted(!_muted);
         };
-        _overlay.Quieted += MuteLive;
+        _overlay.MuteClicked += () => SetMuted(!_muted);
+        _overlay.Quieted += () => SetMuted(true);
         _overlay.ReadAloudChanged += on => { if (on) _speaker.Say(AnswerText.Plain(_lastAnswer)); else _speaker.Hush(); };
         _overlay.Left += () => { if (!_live && !ChatActivity.Visible) _speaker.Hush(); };
         _overlay.Raised += GrowIntoChat;
@@ -407,7 +426,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         else
         {
             _voice.Stop();
-            _live = true;
+            (_live, _muted, _saying) = (true, false, "");
             _speaker.PauseOthers(_settings.LivePausesSounds);
             _overlay.SetLive(true);
             ListenLive();
@@ -417,35 +436,86 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private void ListenLive()
     {
         if (!_live) return;
-        _muted = false;
-        _speaker.Hush();
-        _overlay.SetLevel(0);
         _overlay.BackToLive();
-        _overlay.SetVoice(true, ready: false);
+        // Whoever muted it did so to not be heard, until they say otherwise.
+        if (_muted) return;
+        _overlay.SetVoice(true, ready: _voice.Active);
         _voice.Start();
     }
 
-    /// <summary>Stops listening until the light is tapped. What was said so far stays part of the conversation.</summary>
-    private void MuteLive()
+    /// <summary>Turns the microphone off without ending what it's on for, or on again.</summary>
+    private void SetMuted(bool on)
     {
-        if (!_live || _muted) return;
-        _muted = true;
-        _voice.Stop();
-        _overlay.Mute();
+        if (_muted == on) return;
+        _muted = on;
+        if (on) _voice.Stop();
+        _overlay.SetMuted(on);
+        // It would hear itself, so it listens once it has finished.
+        if (on || _live && _speaker.Talking && !_settings.LiveInterrupts) return;
+        _overlay.SetVoice(true, ready: false, aside: true);
+        _voice.Start();
     }
 
     private void SayLive(string text)
     {
+        var (aloud, open) = (_settings.LiveTalks, _settings.LiveInterrupts);
         // Otherwise it would hear itself.
-        _voice.Stop();
-        _muted = false;
+        if (aloud && !open) _voice.Stop();
         _overlay.BackToLive();
-        _overlay.LiveSays("Tap the light to interrupt", text, theirs: false);
-        _speaker.Say(text, () =>
+        _overlay.LiveSays(text, aloud, open);
+        if (!aloud)
         {
-            if (_settings.LiveMutesAfterAnswer) MuteLive();
-            else ListenLive();
-        });
+            Answered();
+            return;
+        }
+        _saying = text;
+        if (open && !_muted) _voice.Start();
+        _speaker.Say(text, () => { StopTalking(); Answered(); });
+    }
+
+    private void Answered()
+    {
+        if (_settings.LiveMutesAfterAnswer) SetMuted(true);
+        ListenLive();
+    }
+
+    /// <summary>Whatever was heard up to now may have been Cloudive itself, so listening starts over after this.</summary>
+    private void StopTalking()
+    {
+        _speaker.Hush();
+        _voice.Stop();
+        _saying = "";
+        _overlay.LiveSaid();
+    }
+
+    private void Interrupt()
+    {
+        StopTalking();
+        ListenLive();
+    }
+
+    /// <summary>What the person said, if Cloudive may have been talking as well. In that case it stops.</summary>
+    private string Theirs(string heard)
+    {
+        if (!_live || _saying.Length == 0) return heard;
+        if (_speaker.Talking)
+        {
+            // They're still talking, so it goes on listening to the same sentence.
+            _speaker.Hush();
+            _overlay.LiveSaid();
+            _overlay.SetHearing(true);
+        }
+        return TalkingOver.Without(heard, _saying);
+    }
+
+    private void OnHeard(string heard)
+    {
+        // What's left may only have been meant to have it stop talking, which it has.
+        if (Theirs(heard) is not { Length: > 0 } text || text != heard && Spoken.IsStop(text)) return;
+        _overlay.Echo(text, finished: true);
+        if (!_live && _settings.ListensOnce) SetVoice(false);
+        Submit(text);
+        _spoken = true;
     }
 
     /// <param name="aside">What the AI is told as well, but nobody has to read again.</param>
@@ -464,7 +534,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
             Send(text, $"{text}\n\n(The picture is one I'm sending you, not my screen. If this needs something done on the phone, take a screenshot first.)", shot, picture);
             return;
         }
-        Send(text, _live ? $"{text}\n\n(We're talking out loud. Say your answer the way you'd say it to someone, in one to three short sentences without any formatting.)" : aside.Length > 0 ? $"{text} {aside}" : text);
+        Send(text, _live ? $"{text}\n\n({(_settings.LiveTalks ? "We're talking out loud. Say your answer the way you'd say it to someone," : "I'm talking to you, and reading your answers. Answer the way you'd say it to someone,")} in one to three short sentences without any formatting.)" : aside.Length > 0 ? $"{text} {aside}" : text);
     }
 
     /// <param name="said">What the person sees of it in the chat.</param>
@@ -496,6 +566,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <param name="aside">Whether to listen without opening the panel.</param>
     private void SetVoice(bool on, bool aside = false)
     {
+        _muted = false;
         if (!on)
         {
             if (_live)
@@ -516,6 +587,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         {
             // Otherwise it would hear itself.
             _speaker.Hush();
+            _overlay.SetMuted(false);
             _overlay.SetVoice(true, ready: false, aside);
             _voice.Start();
         }
@@ -622,6 +694,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         BuildOverlay();
         _overlay.Remember(answer);
         if (_voice.Active) _overlay.SetVoice(true, ready: true, aside: true);
+        else _muted = false;
     }
 
     public override bool OnUnbind(Intent? intent)

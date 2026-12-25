@@ -28,6 +28,9 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
     public event Action<double>? Level;
     public event Action<string>? Failed;
 
+    /// <summary>Whether what it heard was only Cloudive itself, talking. That's left out, as if it had been quiet.</summary>
+    public Func<string, bool> IsOwnVoice { get; set; } = _ => false;
+
     public static bool Allowed(Context context) => context.CheckSelfPermission(Android.Manifest.Permission.RecordAudio) == Permission.Granted;
 
     private static bool WorksOnPhone(Context context) => OperatingSystem.IsAndroidVersionAtLeast(31) && SpeechRecognizer.IsOnDeviceRecognitionAvailable(context);
@@ -84,23 +87,30 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
 
     private static string Best(Bundle? results) => results?.GetStringArrayList(SpeechRecognizer.ResultsRecognition)?.FirstOrDefault()?.Trim() ?? "";
 
-    public void OnReadyForSpeech(Bundle? @params) => Ready?.Invoke();
+    public void OnReadyForSpeech(Bundle? @params)
+    {
+        // It can still be on its way when this has just been told to stop.
+        if (Active) Ready?.Invoke();
+    }
 
     public void OnBeginningOfSpeech()
     {
         _failures = 0;
-        SpeakingChanged?.Invoke(true);
+        if (Active) SpeakingChanged?.Invoke(true);
     }
 
     // About -2 for a quiet room to 10 for speaking up.
-    public void OnRmsChanged(float rmsdB) => Level?.Invoke(Math.Clamp((rmsdB + 2) / 12, 0, 1));
+    public void OnRmsChanged(float rmsdB)
+    {
+        if (Active) Level?.Invoke(Math.Clamp((rmsdB + 2) / 12, 0, 1));
+    }
 
     public void OnEndOfSpeech() => SpeakingChanged?.Invoke(false);
 
     public void OnPartialResults(Bundle? partialResults)
     {
         var text = Best(partialResults);
-        if (text.Length == 0 || !Active || _stopped) return;
+        if (text.Length == 0 || !Active || _stopped || IsOwnVoice(text)) return;
         // Stopping shouldn't wait for the pause after the word.
         if (Spoken.IsStop(text))
         {
@@ -115,7 +125,8 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
         if (!Active) return;
         _failures = 0;
         var text = Best(results);
-        if (Spoken.IsStop(text))
+        if (IsOwnVoice(text)) { }
+        else if (Spoken.IsStop(text))
         {
             if (!_stopped) StopHeard?.Invoke();
         }
