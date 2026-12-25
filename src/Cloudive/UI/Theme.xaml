@@ -337,10 +337,26 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
-                    <Border x:Name="Body" Background="Transparent" CornerRadius="10" Padding="12,7,24,7">
-                        <ContentPresenter ContentSource="Header" />
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Body" Background="Transparent" CornerRadius="10" Padding="12,7,24,7">
+                            <ContentPresenter ContentSource="Header" />
+                        </Border>
+                        <!-- Only for one that opens a menu of its own. -->
+                        <TextBlock x:Name="Arrow" Visibility="Collapsed" Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="{DynamicResource TextQuiet}"
+                                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" IsHitTestVisible="False" />
+                        <Popup x:Name="PART_Popup" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}" Placement="Right" HorizontalOffset="6" VerticalOffset="-6"
+                               AllowsTransparency="True" Focusable="False">
+                            <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource FieldLine}" BorderThickness="1" CornerRadius="14" Padding="5">
+                                <ScrollViewer MaxHeight="420" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="Role" Value="SubmenuHeader">
+                            <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
+                        </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Body" Property="Background" Value="{DynamicResource SurfaceHover}" />
                         </Trigger>

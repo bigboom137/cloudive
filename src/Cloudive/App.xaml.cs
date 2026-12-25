@@ -1,10 +1,13 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using Cloudive.Agent;
 using Cloudive.Link;
 using Cloudive.Native;
 using Cloudive.Providers;
 using Cloudive.UI;
 using Cloudive.Voice;
+using Microsoft.Win32;
 
 namespace Cloudive;
 
@@ -22,12 +25,15 @@ public partial class App : Application, IAgentUi
     private IDesktop _desktop = null!;
     private SettingsWindow? _settingsWindow;
     private AnswerWindow? _answerWindow;
+    private HistoryWindow? _historyWindow;
+    private History _history = null!;
     private ForegroundTracker _foreground = null!;
     private UserInputMonitor _monitor = null!;
     private VoiceListener _voice = null!;
     private PhoneLink _phones = null!;
     private HotKey _talkKey = null!, _typeKey = null!;
     private System.Windows.Forms.NotifyIcon _tray = null!;
+    private bool _paused;
 
     /// <summary>For tests that only want its resources. Otherwise it opens as soon as messages are handled, even without Run.</summary>
     internal bool Idle { get; init; }
@@ -50,6 +56,7 @@ public partial class App : Application, IAgentUi
         _settings = AppSettings.Load();
         Skin.Apply(_settings.Appearance);
         _options = new AgentOptions();
+        _history = new History(Path.Combine(AppSettings.Folder, "history"), () => _settings.KeepHistoryDays);
         _foreground = new ForegroundTracker();
         _monitor = new UserInputMonitor();
         _voice = new VoiceListener();
@@ -75,7 +82,12 @@ public partial class App : Application, IAgentUi
         _monitor.Activity += _session.OnUserActivity;
         _monitor.StopRequested += _session.Stop;
 
-        _bar.Submitted += text => { _captions.Clear(); Submit(text); };
+        _bar.Submitted += (text, picture) => { _captions.Clear(); Submit(text, picture); };
+        _bar.SavedTaskChosen += text => { _captions.Clear(); Submit(text); };
+        _bar.Troubled += _captions.Warn;
+        _bar.HistoryClicked += () => OpenHistory(saved: false);
+        _bar.SavedTasksClicked += () => OpenHistory(saved: true);
+        _history.Deleted += chat => _bar.Forget(chat?.Turns.Select(turn => turn.Text));
         _bar.StopClicked += _session.Stop;
         _bar.ResumeClicked += Resume;
         _bar.SettingsClicked += OpenSettings;
@@ -112,6 +124,7 @@ public partial class App : Application, IAgentUi
             ContextMenuStrip = new System.Windows.Forms.ContextMenuStrip(),
         };
         _tray.ContextMenuStrip.Items.Add("Open", null, (_, _) => _bar.Summon());
+        _tray.ContextMenuStrip.Items.Add("History", null, (_, _) => OpenHistory(saved: false));
         _tray.ContextMenuStrip.Items.Add("Settings", null, (_, _) => OpenSettings());
         _tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => Shutdown());
         _tray.MouseClick += (_, args) => { if (args.Button == System.Windows.Forms.MouseButtons.Left) _bar.Summon(); };
@@ -119,6 +132,13 @@ public partial class App : Application, IAgentUi
         _bar.Summon();
         ThreadPool.RegisterWaitForSingleObject(_summon, (_, _) => Dispatcher.InvokeAsync(_bar.Summon), null, Timeout.Infinite, executeOnlyOnce: false);
         ApplySettings();
+        _ = RecallAsync();
+        // A monitor that was unplugged, turned or rescaled, or a taskbar that moved, could otherwise leave the bar out of sight.
+        SystemEvents.DisplaySettingsChanged += (_, _) => PlaceAgain();
+        SystemEvents.UserPreferenceChanged += (_, args) => { if (args.Category == UserPreferenceCategory.Desktop) PlaceAgain(); };
+        // Nobody can see that the microphone is on once the screen is locked, or the lid is shut.
+        SystemEvents.SessionSwitch += (_, args) => { if (args.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) Dispatcher.InvokeAsync(_bar.StopListening); };
+        SystemEvents.PowerModeChanged += (_, args) => { if (args.Mode == PowerModes.Suspend) Dispatcher.InvokeAsync(_bar.StopListening); };
         if (!_settings.Ready) _bar.ShowSetup();
         // Saving happens here, because the rest of the settings belong to this thread.
         _phones = new PhoneLink(_settings.PhoneLink, () => Dispatcher.InvokeAsync(_settings.Save));
@@ -126,8 +146,15 @@ public partial class App : Application, IAgentUi
         catch (ProviderException problem) { _captions.Warn(problem.Message); }
     }
 
+    // Later, because WPF has to notice the change first.
+    private void PlaceAgain() => Dispatcher.InvokeAsync(() => { _bar.Place(); _captions.Reposition(); }, System.Windows.Threading.DispatcherPriority.Background);
+
+    /// <summary>Lets the Up key bring back messages from before Cloudive was opened.</summary>
+    private async Task RecallAsync() => _bar.SaidBefore((await _history.AllAsync()).SelectMany(chat => chat.Turns).Where(turn => turn.From == From.Person).OrderBy(turn => turn.At).Select(turn => turn.Text));
+
     private void ApplySettings()
     {
+        if (!_history.Keeps) _bar.Forget();
         _options.Speed = _settings.Speed;
         _options.Guard = new RiskGuard(_settings.AskBefore.Split(','));
         _options.ResumeAfter = _settings.ResumeAfterSeconds > 0 ? TimeSpan.FromSeconds(_settings.ResumeAfterSeconds) : null;
@@ -143,7 +170,15 @@ public partial class App : Application, IAgentUi
     private void Toggle(bool talk)
     {
         _bar.Toggle(talk);
-        if (!_bar.Shown) _captions.Clear();
+        if (_bar.Shown) return;
+        _captions.Clear();
+        TellIfPaused();
+    }
+
+    /// <summary>Without the bar, nothing would show that it's waiting for the person to hand back control.</summary>
+    private void TellIfPaused()
+    {
+        if (_paused && !_bar.Shown && _options.ResumeAfter is null) _captions.Say($"Paused, because you're using your PC. Press {_settings.TypeShortcut} to hand back control.");
     }
 
     /// <summary>Hides everything. If a task is running it carries on, and so do its captions.</summary>
@@ -151,9 +186,11 @@ public partial class App : Application, IAgentUi
     {
         _bar.Dismiss();
         _captions.Clear();
+        TellIfPaused();
     }
 
-    private void Submit(string text)
+    /// <param name="picture">What it's about, if the person sent one along.</param>
+    private void Submit(string text, BitmapSource? picture = null)
     {
         if (!_settings.Ready)
         {
@@ -161,11 +198,16 @@ public partial class App : Application, IAgentUi
             return;
         }
         _bar.CloseCard();
-        // It would be in the way of what's to be done next.
+        // They would be in the way of what's to be done next.
         _answerWindow?.Close();
+        if (_historyWindow is not null) _historyWindow.WindowState = WindowState.Minimized;
         // The app being worked on needs the keyboard back before the first screenshot.
         _foreground.Restore();
-        _ = _session.SubmitAsync(text);
+        var message = _history.Frame(picture is null ? text : $"{text}\n\n(The picture is one I'm sending you, not my screen. If this needs something done on the PC, take a screenshot first.)");
+        _history.Add(From.Person, text, picture is not null);
+        _bar.Said(text);
+        _bar.GoOnAbout("");
+        _ = _session.SubmitAsync(message, picture is null ? null : Pictures.Encode(picture, _settings.Provider.MaxImageEdge));
     }
 
     private void Resume()
@@ -191,10 +233,38 @@ public partial class App : Application, IAgentUi
     private void NewTask()
     {
         _session.Reset();
+        _history.Begin();
+        _bar.GoOnAbout("");
         _bar.Remember("");
         _bar.CloseCard();
         _answerWindow?.Close();
         _captions.Clear();
+    }
+
+    private void OpenHistory(bool saved)
+    {
+        if (_historyWindow is null)
+        {
+            _historyWindow = new HistoryWindow(_settings, _history);
+            _historyWindow.Closed += (_, _) => _historyWindow = null;
+            _historyWindow.SettingsClicked += OpenSettings;
+            _historyWindow.WriteClicked += _bar.Write;
+            // With something to do, there has to be a way to stop it.
+            _historyWindow.RunClicked += text => { _bar.Appear(); _captions.Clear(); Submit(text); };
+            _historyWindow.AskClicked += text => { _bar.Appear(); NewTask(); Submit(text); };
+            _historyWindow.GoOnClicked += chat =>
+            {
+                NewTask();
+                _history.GoOn(chat);
+                _bar.GoOnAbout(chat.Title);
+                _bar.Write();
+            };
+        }
+        if (saved) _historyWindow.ShowSaved();
+        else _historyWindow.ShowAsked();
+        _historyWindow.Show();
+        if (_historyWindow.WindowState == WindowState.Minimized) _historyWindow.WindowState = WindowState.Normal;
+        _historyWindow.Activate();
     }
 
     /// <param name="focus">Whether the person asked for it. Otherwise it leaves the keyboard to whatever they're using.</param>
@@ -248,6 +318,8 @@ public partial class App : Application, IAgentUi
         {
             // A conversation belongs to the model it started with.
             _session.Reset();
+            _history.Begin();
+            _bar.GoOnAbout("");
             _bar.Remember("");
             _bar.CloseCard();
             Skin.Apply(_settings.Appearance);
@@ -261,6 +333,8 @@ public partial class App : Application, IAgentUi
     protected override void OnExit(ExitEventArgs e)
     {
         _session?.Reset();
+        _historyWindow?.Close();
+        _history?.Finish();
         if (_glow is not null) BlueCursor.Restore();
         _phones?.Dispose();
         _voice?.Dispose();
@@ -279,11 +353,14 @@ public partial class App : Application, IAgentUi
         _bar.SetStatus(status);
         ShowControl(status.Phase is AgentPhase.Thinking or AgentPhase.Acting && !_options.ShowMe);
         if (status.Phase == AgentPhase.Idle) _bar.SetHearing(false);
+        _paused = status.Phase == AgentPhase.TakenOver;
+        TellIfPaused();
     });
     void IAgentUi.Say(string text) => Dispatcher.InvokeAsync(() => { _bar.Remember(text); _captions.Say(text); });
     void IAgentUi.Answer(string text) => Dispatcher.InvokeAsync(() =>
     {
         _bar.Remember(text);
+        _history.Add(From.Cloudive, text);
         // The person can get another message in just before this.
         if (_session.Running)
         {
@@ -293,7 +370,7 @@ public partial class App : Application, IAgentUi
         _captions.Clear();
         ShowAnswer(text);
     });
-    void IAgentUi.Fail(string message) => Dispatcher.InvokeAsync(() => _captions.Warn(message));
+    void IAgentUi.Fail(string message) => Dispatcher.InvokeAsync(() => { _history.Add(From.Trouble, message); _captions.Warn(message); });
     Task<bool> IAgentUi.ConfirmAsync(string question, CancellationToken ct) => Dispatcher.InvokeAsync(() => _bar.ConfirmAsync(question, ct)).Task.Unwrap();
     void IAgentUi.Point(Px screenPosition, string label) => Dispatcher.InvokeAsync(() => _pointer.Pin(screenPosition, label));
     void IAgentUi.ClearPointer() => Dispatcher.InvokeAsync(_pointer.Clear);

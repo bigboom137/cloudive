@@ -21,6 +21,9 @@ public class WindowTests
     private struct IconInfo { public bool Icon; public int X, Y; public nint Mask, Color; }
     [DllImport("user32.dll")] private static extern bool GetIconInfo(nint icon, out IconInfo info);
     [DllImport("user32.dll")] private static extern bool DestroyCursor(nint cursor);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Edges { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Edges at);
 
     [Fact]
     public void Every_window_lays_out()
@@ -33,7 +36,8 @@ public class WindowTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)));
+        // The pictures take a while longer to draw.
+        Assert.True(thread.Join(TimeSpan.FromSeconds(Folder is null ? 60 : 180)));
         Assert.Null(failure);
     }
 
@@ -123,6 +127,10 @@ public class WindowTests
 
         bar = new BarWindow(settings);
         WriteAnswers(settings);
+        ShowPictures(settings);
+        ShowHistory(settings);
+        GoThroughEarlier();
+        PlaceOnMonitors();
 
         Save(new SettingsWindow(settings), "settings");
         // Tall enough to show everything without scrolling, with a provider that needs a key.
@@ -152,6 +160,14 @@ public class WindowTests
         open.Height = 760;
         Save(open, "settings-night-top");
         WriteAnswers(settings, "-night");
+        ShowPictures(settings, "-night");
+        ShowHistory(settings, "-night");
+        Skin.Use(Skin.Contrast(Colors.Black, Colors.White, Color.FromRgb(0x8E, 0xE3, 0xF0), Colors.Black, Color.FromRgb(0xFF, 0xFF, 0x00)));
+        Save(bar, "contrast-confirm");
+        ShowPictures(settings, "-contrast");
+        ShowHistory(settings, "-contrast");
+        Save(open, "settings-contrast");
+        Skin.Use(Skin.Load("Night"));
         var captions = new CaptionWindow(settings, () => Rect.Empty);
         const string Words = "I found three flights. The cheapest is $412 on TAP, leaving at 10:40 with one stop in Porto.";
         SaveScene(circleByNight, Caption(captions, Words, "caption"), "scene-night");
@@ -173,6 +189,222 @@ public class WindowTests
             ShowAnswers();
         }
         FilmWeather();
+    }
+
+    /// <summary>A picture that goes with a message, and the menu.</summary>
+    private static void ShowPictures(AppSettings settings, string suffix = "")
+    {
+        var bar = new BarWindow(settings);
+        bar.SetPicture(PicturesTests.Photo(1600, 900));
+        Save(bar, "type-picture" + suffix);
+        Assert.Equal("Ask about this picture", bar.Placeholder.Text);
+        Assert.False(bar.SendButton.IsEnabled);
+        Assert.InRange(bar.Shell.ActualHeight, 90, 115);
+        bar.Input.Text = "What kind of cloud is this, and does it mean rain?";
+        Save(bar, "type-picture-typed" + suffix);
+        Assert.True(bar.SendButton.IsEnabled);
+        // Whatever is in the bar, the answers to a question have to fit in the window.
+        bar.Input.Text = string.Join("\n", Enumerable.Repeat("A message with many lines", 9));
+        bar.SetStatus(new AgentStatus(AgentPhase.Confirming, "Needs your OK"));
+        bar.ShowQuestion(string.Join(" ", Enumerable.Repeat("A long question that goes on for quite a while.", 60)));
+        Save(bar, "type-picture-confirm" + suffix);
+        AssertCardFits(bar, bar.DeclineButton);
+        Assert.InRange(bar.Shell.ActualHeight, 100, bar.Height - 40);
+        Assert.Equal(Visibility.Collapsed, bar.Chip.Visibility);
+
+        // Which answer has the keyboard, as it looks when it does.
+        bar = new BarWindow(settings);
+        bar.SetStatus(new AgentStatus(AgentPhase.Confirming, "Needs your OK"));
+        bar.ShowQuestion("Send \"Running 10 minutes late, sorry!\" to Priya Shah?");
+        ((Grid)bar.DeclineButton.Parent).Children[1].Visibility = Visibility.Visible;
+        Save(bar, "type-confirm-keyboard" + suffix);
+
+        // Without an AI to send it to, what was typed isn't lost.
+        bar = new BarWindow(new AppSettings { ActiveProvider = "custom" });
+        bar.Submitted += (_, _) => Assert.Fail("There's nothing to send it to.");
+        bar.Input.Text = "Open the clock";
+        bar.SendButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Save(bar, "type-setup-typed" + suffix);
+        Assert.Equal(("Open the clock", Visibility.Visible), (bar.Input.Text, bar.SetupButton.Visibility));
+
+        bar = new BarWindow(settings);
+        bar.GoOnAbout("Find the cheapest flight to Lisbon in March, but not one that leaves before nine");
+        Save(bar, "type-go-on" + suffix);
+        Assert.StartsWith("Go on: Find", bar.Placeholder.Text);
+
+        // Without any, the item goes to where they're made. With some, it opens a menu of its own.
+        var had = settings.SavedTasks;
+        settings.SavedTasks = [];
+        Assert.Empty(Assert.Single(bar.NewMenu().Items.OfType<MenuItem>(), item => (string)item.Header == "Saved tasks").Items);
+        settings.SavedTasks = [new SavedTask { Name = "Tidy_up downloads", Text = "Tidy up" }, new SavedTask { Text = "Read me today's calendar" }, new SavedTask()];
+        bar.Remember("Done.");
+        var menu = bar.NewMenu();
+        Render(menu, null, 260, 330, 2, "menu" + suffix);
+        var saved = Assert.Single(menu.Items.OfType<MenuItem>(), item => (string)item.Header == "Saved tasks");
+        Assert.Equal(["Tidy_up downloads", "Read me today's calendar", "Change these"], saved.Items.OfType<MenuItem>().Select(item => (string)item.Header));
+        var chosen = new List<string>();
+        bar.SavedTaskChosen += chosen.Add;
+        ((MenuItem)saved.Items[0]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(["Tidy up"], chosen);
+        settings.SavedTasks = had;
+    }
+
+    private static void ShowHistory(AppSettings settings, string suffix = "")
+    {
+        // The app has this while it runs. Without it, what was read would arrive on the wrong thread.
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        var folder = Directory.CreateTempSubdirectory("cloudive-history");
+        var (tasks, days) = (settings.SavedTasks, settings.KeepHistoryDays);
+        void Load(HistoryWindow window, Func<bool> until)
+        {
+            for (var i = 0; i < 200 && !until(); i++) Wait(10);
+            Assert.True(until());
+        }
+        try
+        {
+            settings.SavedTasks = [];
+            var now = DateTimeOffset.Now;
+            var history = new History(folder.FullName, () => settings.KeepHistoryDays);
+            var window = new HistoryWindow(settings, history);
+            Load(window, () => window.Empty.Visibility == Visibility.Visible);
+            Save(window, "history-empty" + suffix);
+            window.ShowSaved();
+            Save(window, "saved-empty" + suffix);
+            settings.KeepHistoryDays = 0;
+            window.ShowAsked();
+            Save(window, "history-off" + suffix);
+            Assert.Equal("Open settings", window.EmptyButton.Content);
+            settings.KeepHistoryDays = 30;
+
+            var log = new ChatLog(folder.FullName, () => now, () => ChatLog.Usual);
+            Chat Said(double daysAgo, string asked, string answer, From from = From.Cloudive)
+            {
+                var chat = new Chat { Turns = { new Turn(From.Person, asked, now.AddDays(-daysAgo)), new Turn(from, answer, now.AddDays(-daysAgo)) } };
+                log.Save(chat);
+                return chat;
+            }
+            var flights = Said(0, "Find the cheapest flight to Lisbon in March, but not one that leaves before nine in the morning", LongAnswer);
+            flights.Turns.Add(new Turn(From.Person, "And is this the right airport?", now, Picture: []));
+            flights.Turns.Add(new Turn(From.Trouble, "Couldn't reach the AI. Check your internet connection.", now));
+            log.Save(flights);
+            Said(0.0001, "What's on my calendar?", "Nothing until three.");
+            Said(1, "Set the volume to 30%", "Done.");
+            Said(3, "Rename the screenshots on my desktop by date", "I renamed 14 files.");
+            Said(20, "Book a table for four on Friday", "Which restaurant?");
+
+            window.LoadAsync();
+            Load(window, () => window.Asked.Items.Count == 5);
+            Save(window, "history" + suffix);
+            Assert.Equal(Visibility.Collapsed, window.Empty.Visibility);
+            var text = new System.Windows.Documents.TextRange(window.Entry.Document.ContentStart, window.Entry.Document.ContentEnd).Text;
+            Assert.Contains("TAP is the cheapest, and", text);
+            Assert.Contains("with a picture", text);
+            Assert.Contains("It didn't work", text);
+            // The buttons all have to fit, even in the smallest window.
+            (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+            Save(window, "history-small" + suffix);
+            var content = (FrameworkElement)window.ReadPanel;
+            Rect At(FrameworkElement e) => e.TransformToAncestor(content).TransformBounds(new Rect(e.RenderSize));
+            Assert.True(At(window.DeleteButton).Right <= At(window.SaveButton).Left && At(window.GoOnButton).Right <= content.ActualWidth);
+            (window.Width, window.Height) = (920, 640);
+
+            window.Search.Text = "LISBON cheapest";
+            Assert.Single(window.Asked.Items);
+            window.Search.Text = "zebra";
+            Save(window, "history-no-match" + suffix);
+            Assert.Equal((Visibility.Visible, Visibility.Collapsed), (window.NoMatch.Visibility, window.ReadPanel.Visibility));
+            window.Search.Clear();
+
+            window.ClearButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Save(window, "history-sure" + suffix);
+            // Nothing happens before the answer.
+            Assert.Equal(5, Directory.GetFiles(folder.FullName).Length);
+            window.KeepButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(Visibility.Collapsed, window.Sure.Visibility);
+
+            // What's wanted often can be kept, named and used again.
+            window.SaveButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(flights.Turns[0].Text, Assert.Single(settings.SavedTasks).Text);
+            window.TaskName.Text = "Lisbon flights";
+            Assert.Equal("Lisbon flights", settings.SavedTasks[0].Name);
+            settings.SavedTasks.Add(new SavedTask { Name = "Tidy up downloads", Text = "Put what's in my Downloads folder into folders by kind" });
+            window.ShowAsked();
+            window.ShowSaved();
+            window.TaskName.Text = "Lisbon flights in March";
+            Save(window, "saved" + suffix);
+            Assert.Equal(2, window.Saved.Items.Count);
+
+            // Deleting one takes it off the disk, and it's gone from the list.
+            window.ShowAsked();
+            window.DeleteButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            window.SureButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Load(window, () => window.Asked.Items.Count == 4);
+            Assert.Equal(4, Directory.GetFiles(folder.FullName).Length);
+        }
+        finally
+        {
+            (settings.SavedTasks, settings.KeepHistoryDays) = (tasks, days);
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Up and Down in the field, where the lines are as wide as it is.</summary>
+    private static void GoThroughEarlier()
+    {
+        var bar = new BarWindow(new AppSettings());
+        const string Long = "An earlier message that's long enough to need more than one line in the bar, and then some more";
+        bar.Said("first");
+        bar.Said(Long);
+        void Type(string text, int at)
+        {
+            bar.Input.Text = text;
+            Measure(bar, "type-earlier");
+            bar.Input.CaretIndex = at;
+        }
+        bool Go(int by)
+        {
+            var went = bar.GoThrough(by);
+            Measure(bar, "type-earlier");
+            return went;
+        }
+        Type("half a mess", 4);
+        Assert.False(Go(1));
+        Assert.True(Go(-1));
+        Assert.Equal(Long, bar.Input.Text);
+        // Having just come back, it isn't in the way of going on.
+        Assert.True(Go(-1));
+        Assert.Equal("first", bar.Input.Text);
+        Assert.False(Go(-1));
+        Assert.True(Go(1));
+        // Once the caret has been moved, it goes through the lines first.
+        bar.Input.CaretIndex = 3;
+        Assert.False(Go(1));
+        bar.Input.CaretIndex = Long.Length;
+        Assert.True(Go(1));
+        Assert.Equal("half a mess", bar.Input.Text);
+    }
+
+    /// <summary>Puts the bar on each monitor there is, without showing it, and asks Windows where it went.</summary>
+    private static void PlaceOnMonitors()
+    {
+        foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+        {
+            var settings = new AppSettings { BarPlace = BarPlace.TopLeft, BarX = screen.Bounds.X + 200, BarY = screen.Bounds.Y + 100, BarScale = 1 };
+            var bar = new BarWindow(settings);
+            var handle = new System.Windows.Interop.WindowInteropHelper(bar).EnsureHandle();
+            bar.Place();
+            Assert.True(GetWindowRect(handle, out var at));
+            Assert.False(bar.IsVisible);
+            var scale = VisualTreeHelper.GetDpi(bar).DpiScaleX;
+            Assert.Equal(screen.Bounds.X + 200, at.Left + 20 * scale, 2.0);
+            Assert.Equal(screen.Bounds.Y + 100, at.Top + 20 * scale, 2.0);
+            bar.Close();
+        }
+
+        // What it says about a spot has to be on the screen, however close to its side that is.
+        Assert.Equal(0, PointerWindow.Shift(300, 900, 900));
+        Assert.Equal(146, PointerWindow.Shift(300, 10, 1900));
+        Assert.Equal(-146, PointerWindow.Shift(300, 1900, 10));
     }
 
     private static BitmapSource Caption(CaptionWindow window, string text, string name)
@@ -293,11 +525,11 @@ public class WindowTests
                     var bar = new BarWindow(new AppSettings { BarPlace = place, BarSize = size });
                     bar.SetVoice(talking);
                     var name = $"place-{place}-{size}{(talking ? "-talk" : "")}";
-                    Save(bar, name);
+                    Measure(bar, name);
                     var small = OnScreen(bar, bar.Row);
                     bar.SetStatus(new AgentStatus(AgentPhase.Confirming, "Needs your OK"));
                     bar.ShowQuestion(string.Join(" ", Enumerable.Repeat("A long question that goes on for quite a while.", 30)));
-                    Save(bar, name + "-card");
+                    Measure(bar, name + "-card");
                     // All of it has to be on the screen, with the card open as far as it goes.
                     var whole = OnScreen(bar, bar.Shell);
                     Assert.True(area.Contains(whole), $"{name} is at {whole}, outside {area}.");
@@ -316,14 +548,14 @@ public class WindowTests
         {
             var bar = new BarWindow(new AppSettings { BarPlace = place, BarX = area.Left + x, BarY = area.Top + y });
             bar.SetVoice(true);
-            Save(bar, "place-dragged");
+            Measure(bar, "place-dragged");
             var row = OnScreen(bar, bar.Row);
             Assert.Equal(area.Left + x, place == BarPlace.TopLeft ? row.Left : place == BarPlace.TopRight ? row.Right : row.Left + row.Width / 2, 1.0);
             Assert.Equal(area.Top + y, place == BarPlace.BottomMiddle ? row.Bottom : row.Top, 1.0);
         }
         // Dragged somewhere that's gone since, such as another monitor, it comes back into view.
         var lost = new BarWindow(new AppSettings { BarPlace = BarPlace.BottomRight, BarX = 99999, BarY = 99999 });
-        Save(lost, "place-lost");
+        Measure(lost, "place-lost");
         var everywhere = new Rect(SystemParameters.VirtualScreenLeft - 1, SystemParameters.VirtualScreenTop - 1, SystemParameters.VirtualScreenWidth + 2, SystemParameters.VirtualScreenHeight + 2);
         Assert.True(everywhere.Contains(OnScreen(lost, lost.Shell)));
     }
@@ -542,9 +774,15 @@ public class WindowTests
     private static BitmapSource Save(Window window, string name) =>
         Render((FrameworkElement)window.Content, window.Background, window.Width, window.Height, 2, name);
 
-    private static BitmapSource Render(FrameworkElement content, Brush? background, double width, double height, int scale, string name)
+    /// <summary>For when only where things end up matters. Drawing them takes far longer, so that's only done for somebody who wants to look.</summary>
+    private static void Measure(Window window, string name)
     {
-        var area = new Rect(0, 0, width, height);
+        if (Folder is not null) Save(window, name);
+        else Arrange((FrameworkElement)window.Content, new Rect(0, 0, window.Width, window.Height));
+    }
+
+    private static void Arrange(FrameworkElement content, Rect area)
+    {
         // Twice, because some bindings only have a size to work with after the first pass.
         for (var pass = 0; pass < 2; pass++)
         {
@@ -553,6 +791,12 @@ public class WindowTests
             content.Arrange(area);
             content.UpdateLayout();
         }
+    }
+
+    private static BitmapSource Render(FrameworkElement content, Brush? background, double width, double height, int scale, string name)
+    {
+        var area = new Rect(0, 0, width, height);
+        Arrange(content, area);
         var backdrop = new DrawingVisual();
         using (var context = backdrop.RenderOpen()) context.DrawRectangle(background, null, area);
         var bitmap = new RenderTargetBitmap((int)width * scale, (int)height * scale, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
