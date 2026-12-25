@@ -69,7 +69,8 @@ internal sealed class SheetView : FrameLayout
         _shade = new View(context) { ContentDescription = "Close Cloudive" };
         // Darker towards the bottom, where the panel is.
         _shade.Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, [Color.Argb(40, 6, 18, 32), Color.Argb(150, 6, 18, 32)]);
-        _shade.Click += (_, _) => { if (Shows != SheetShows.Question) Dismissed?.Invoke(); };
+        // Not in a conversation, which somebody holding the phone would keep ending by accident.
+        _shade.Click += (_, _) => { if (Shows is not (SheetShows.Question or SheetShows.Live)) Dismissed?.Invoke(); };
         _shade.Touch += (_, e) =>
         {
             e.Handled = false;
@@ -144,7 +145,8 @@ internal sealed class SheetView : FrameLayout
 
         _live = new LinearLayout(context) { Orientation = Orientation.Vertical };
         _live.SetGravity(GravityFlags.CenterHorizontal);
-        _live.AddView(_orb = new Orb(context) { ContentDescription = "Tap to interrupt" }, new LinearLayout.LayoutParams(context.Dp(210), context.Dp(210)));
+        // At the top of the screen, away from the thumb of the hand that holds the phone.
+        AddView(_orb = new Orb(context) { ContentDescription = "Tap to interrupt", Visibility = ViewStates.Gone }, new LayoutParams(context.Dp(210), context.Dp(210), GravityFlags.Top | GravityFlags.CenterHorizontal));
         _orb.Click += (_, _) => OrbClicked?.Invoke();
         _orb.Yields(0.92f);
         _live.AddView(_liveState = context.Words("", 14, Resource.Color.text_quiet, bold: true));
@@ -288,6 +290,7 @@ internal sealed class SheetView : FrameLayout
         _heading.Text = asking ? "Is this OK?" : answering ? "Answer" : _waiting ? "Taking a look…" : circling ? "Circle or tap anything" : "Welcome to Cloudive";
         ((View)_icon.Parent!).Show(!living);
         _live.Show(living);
+        ShowOrb(living);
         _shimmer.Show(_waiting);
         _attached.Show(composing && _picture.Drawable is not null);
         _heard.Show(listening);
@@ -476,6 +479,29 @@ internal sealed class SheetView : FrameLayout
         return base.DispatchTouchEvent(e);
     }
 
+    /// <summary>Drops in from above, and goes back up when the conversation is over.</summary>
+    private void ShowOrb(bool on)
+    {
+        if (on == _orbThere) return;
+        _orbThere = on;
+        if (on)
+        {
+            _orb.Show(true);
+            _orb.Put(Moves.Y, -Context!.Dp(120));
+            _orb.Put(Moves.Scale, 0.5f);
+            _orb.Put(Moves.Alpha, 0);
+            _orb.Go(Moves.Y, 0, 220, 0.7f, 60);
+            _orb.Go(Moves.Scale, 1, 220, 0.66f, 60);
+            _orb.Go(Moves.Alpha, 1, 300, 1, 60);
+            return;
+        }
+        _orb.Go(Moves.Y, -Context!.Dp(120), 420, 1);
+        _orb.Go(Moves.Scale, 0.6f, 420, 1);
+        _orb.Go(Moves.Alpha, 0, 600, 1, done: () => { if (!_orbThere) _orb.Show(false); });
+    }
+
+    private bool _orbThere;
+
     // ----- growing into the app
 
     private bool _growing;
@@ -508,6 +534,12 @@ internal sealed class SheetView : FrameLayout
         _partScroll.ScrollTo(0, 0);
         _shade.Put(Moves.Alpha, 0);
         _shade.Go(Moves.Alpha, 1, 170, 1);
+        // It can still be there if the panel went at once, as when the phone is locked.
+        if (!_orbThere)
+        {
+            _orb.Halt();
+            _orb.Show(false);
+        }
         _panel.Put(Moves.Y, Context!.Dp(170));
         _panel.Put(Moves.Alpha, 0);
         _panel.Put(Moves.Scale, 0.92f);
@@ -522,6 +554,7 @@ internal sealed class SheetView : FrameLayout
     {
         _leaving = true;
         _surge.Fall();
+        ShowOrb(false);
         if (_growing)
         {
             // The app is behind it by now, and looks much the same.
@@ -549,6 +582,11 @@ internal sealed class SheetView : FrameLayout
         // Only the panel makes room for them. The rest has to fit the screen exactly.
         (place.LeftMargin, place.TopMargin, place.RightMargin, place.BottomMargin) = (kept.Left + wide, kept.Top, kept.Right + wide, kept.Bottom);
         _panel.LayoutParameters = place;
+        var above = (LayoutParams)_orb.LayoutParameters!;
+        above.TopMargin = kept.Top + Context!.Dp(8);
+        // Turned sideways, there has to be space left for the panel.
+        above.Width = above.Height = Math.Min(Context!.Dp(210), (int)(Resources!.DisplayMetrics!.HeightPixels * 0.42));
+        _orb.LayoutParameters = above;
         var moved = kept.Bottom - _under;
         _under = kept.Bottom;
         // It rides up and down with the keyboard, rather than being somewhere else all of a sudden.

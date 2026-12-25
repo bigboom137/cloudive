@@ -43,7 +43,7 @@ Cloudive stays off your screen until you use the shortcut or hold the power butt
 The buttons in the panel do more:
 
 - **Circle to search** freezes the screen. Circle, underline or tap something, and drag the corners to adjust. You don't need the button when the panel opens to type or listen: just draw on the screen above it. You'll be drawing on the screen as it was when the panel opened. Then ask about it, translate it, copy its text or open it in Google Lens. To start it from anywhere, add its tile to Quick Settings.
-- **Live** is a spoken conversation. Cloudive answers out loud with your phone's own voice, and then listens again. Tap the light to interrupt it. While it talks it can't hear you, and it ends after a minute without a word.
+- **Live** is a spoken conversation. Cloudive answers out loud with your phone's own voice, and then listens again. Tap the light at the top of the screen to interrupt it. While it talks it can't hear you, and it ends after a minute without a word.
 - **Photo** and **Camera** add a picture to your next message. From other apps, share a picture or some text to **Ask Cloudive**.
 - **Explain this screen**, **Summarize it** and **Translate it** are about whatever is on the screen.
 
