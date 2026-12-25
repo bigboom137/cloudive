@@ -11,9 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>app.cloudive.android</ApplicationId>
     <!-- Goes up by one with every release, or phones refuse the update. -->
-    <ApplicationVersion>13</ApplicationVersion>
+    <ApplicationVersion>14</ApplicationVersion>
     <!-- Kept the same as Version in Cloudive.csproj. -->
-    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>1.1.0</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <!-- The providers read and write JSON by reflection. -->
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
