@@ -50,7 +50,7 @@ public class PcToolsTests(ITestOutputHelper output)
         Exe("Excel", "EXCEL"), Exe("Uninstall Foo", "unins000"), Exe("Foo", "foo"), Exe("Python 3.12 (64-bit)", "python"),
         Exe("Microsoft Teams", "ms-teams"), Exe("Microsoft Teams (work or school)", "ms-teams"),
         new("VLC media player - reset preferences and cache files", "vlc-reset", "vlc"), Exe("VLC media player", "vlc"),
-        new("Terraria", "steam://rungameid/105600", IsApp: false), new("Node.js documentation", "https://nodejs.org/docs", IsApp: false),
+        new("Terraria", "steam://rungameid/105600"), new("Node.js documentation", "https://nodejs.org/docs", IsApp: false),
     ];
 
     private readonly FakePc _pc = new();
@@ -113,7 +113,7 @@ public class PcToolsTests(ITestOutputHelper output)
     [InlineData("teams", "Several apps", "Microsoft Teams (work or school)")]
     [InlineData("spotfy", "no app called", "Spotify")]
     [InlineData("zzzzzz", "no app called", "ask the user")]
-    [InlineData("terraria", "Windows key", "Terraria")]
+    [InlineData("node.js documentation", "Windows key", "Node.js documentation")]
     [InlineData("  ", "Give", "name")]
     [InlineData("cmd /c del x", "just the app's name", "commands")]
     [InlineData("C:\\Windows\\notepad.exe", "just the app's name", "Files")]
@@ -124,6 +124,15 @@ public class PcToolsTests(ITestOutputHelper output)
         Assert.Contains(expected, said);
         Assert.Contains(also, said);
     }
+
+    [Theory]
+    [InlineData("steam://rungameid/105600", true)]
+    [InlineData("steam://rungameid/105600/extra", false)]
+    [InlineData("steam://rungameid/105600\n", false)]
+    [InlineData("steam://run/105600//-dev", false)]
+    [InlineData("steam://uninstall/105600", false)]
+    [InlineData("https://store.steampowered.com/app/105600", false)]
+    public void Only_starting_a_game_counts_as_one(string target, bool game) => Assert.Equal(game, PcTools.IsGame(target));
 
     [Theory]
     [InlineData("https://example.com/a?b=c", true)]
@@ -316,7 +325,7 @@ public class PcToolsTests(ITestOutputHelper output)
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var apps = await pc.AppsAsync(fresh: false);
         output.WriteLine($"{apps.Count} things, {apps.Count(app => app.IsApp)} of them apps, in {clock.ElapsedMilliseconds} ms");
-        Assert.All(apps, app => Assert.False(app.IsApp && app.Id.Contains("://")));
+        Assert.All(apps, app => Assert.False(app.IsApp && app.Id.Contains("://") && !PcTools.IsGame(app.Id)));
         if (apps.Count > 0) Assert.Contains(apps, app => app.IsApp);
         Assert.Same(apps, await pc.AppsAsync(fresh: true));
         if (pc.Volume is { } volume) Assert.InRange(volume.Percent, 0, 100);

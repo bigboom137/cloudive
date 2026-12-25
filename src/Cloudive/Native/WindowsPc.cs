@@ -53,7 +53,8 @@ internal sealed class WindowsPc(InputSender input, Func<Rectangle> screen) : IPc
             var target = packaged ? "" : item.ExtendedProperty("System.Link.TargetParsingPath") as string ?? "";
             var program = target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
             // The last are Windows' own, such as File Explorer.
-            apps.Add(new PcApp(name, id, program ? Path.GetFileNameWithoutExtension(target) : "", packaged || program || target.StartsWith("::{", StringComparison.Ordinal)));
+            apps.Add(new PcApp(name, id, program ? Path.GetFileNameWithoutExtension(target) : "",
+                packaged || program || PcTools.IsGame(id) || PcTools.IsGame(target) || target.StartsWith("::{", StringComparison.Ordinal)));
         }
         return apps;
     }

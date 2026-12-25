@@ -38,6 +38,12 @@ internal static partial class PcTools
         return link;
     }
 
+    /// <summary>
+    /// Whether a shortcut in the Start menu starts one of the person's Steam games, which are addresses rather than programs. Steam
+    /// takes many other addresses, some of which do things, so it has to be exactly this kind.
+    /// </summary>
+    public static bool IsGame(string target) => Game().IsMatch(target);
+
     /// <summary>The volume that's asked for, and whether it should be muted.</summary>
     public static (int Percent, bool Muted) ReadVolume(string level, int now, bool muted)
     {
@@ -141,6 +147,9 @@ internal static partial class PcTools
 
     [GeneratedRegex(@"\\|^\s*[a-z][a-z0-9+.-]*:\S|\s/\w\b", RegexOptions.IgnoreCase)]
     private static partial Regex LooksLikePath();
+
+    [GeneratedRegex(@"^steam://rungameid/[0-9]{1,20}\z")]
+    private static partial Regex Game();
 
     // Everything but letters and digits, and + and # because of names such as Notepad++.
     [GeneratedRegex(@"[^\p{L}\p{M}\p{N}+#]+")]
