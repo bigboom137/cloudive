@@ -29,11 +29,12 @@ Cloudive for Android works on the phone's own screen: tell it what to do, and it
    If Android says the setting is restricted, or that the app was denied access, tap **App info** in Cloudive, then **⋮** and **Allow restricted settings**, and try again.
 3. Pick an AI in the settings' **AI** tab, and save. **Claude (through your PC)** uses the Claude Code on your PC, so the phone needs no key. The others need an API key, or the address of a computer running Ollama.
 
-To connect it to your PC, open Settings in Cloudive for Windows, find **Your phone** and choose **Connect a phone**. Enter the address and code it shows into the phone. From then on:
+To connect it to your PC, open Settings in Cloudive for Windows, go to the **Phone** tab and choose **Connect a phone**. Enter the address and code it shows into the phone. From then on:
 
 - The PC has to be on, awake, and running Cloudive. It won't go to sleep in the middle of a task.
 - Both have to be on the same network. Away from home, a VPN such as [Tailscale](https://tailscale.com) on both works too.
 - If Windows asks whether Cloudive may use the network, allow it.
+- If the two lose each other between messages, the next one connects again, and Claude is told what was said.
 - The connection is encrypted, and each end checks that it has the right one. A connected phone can use Claude Code, web search included, but it can't see or control the PC or its files. Remove a lost phone from the same place.
 
 To open it by holding the power button, make it your phone's digital assistant: in Cloudive's settings, in the **General** tab under **Power button**, tap **Choose the digital assistant** and pick Cloudive. It takes the place of the one you have now, such as Gemini. If holding the button still does something else, look for the power or side button in your phone's settings. Cloudive has to be turned on in Accessibility settings for this too.
@@ -62,21 +63,28 @@ If you use the Material Island app, version 1.4 or later, Cloudive's status show
 - **Type or talk.** Once the microphone is on, it keeps listening until you turn it off or hide the bar. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings.
 - **It stays small.** Listening, it's a circle at the top of the screen, with a ring that moves with your voice. It widens to show what it's doing. For typing, it's a short bar. Point at the circle for more buttons.
 - **Read what it says** in captions at the bottom of the screen while it works. Clicks go straight through them. Your own spoken words show there too, so you can see what it heard.
-- **Get the whole answer** in a window of its own when it finishes. It stays until you close it or start something else, and doesn't take the keyboard from what you're doing. You can copy it, or choose **Reply** to go on. To read it again later, open the **…** menu and choose **Read the last answer**.
+- **Get the whole answer** in a window of its own when it finishes. It stays until you close it or start something else, and doesn't take the keyboard from what you're doing. You can copy it, open its links, or choose **Reply** to go on. **Listen** reads it out loud with Windows' own voice, and in the **Voice** tab of Settings you can have that happen by itself. Say "stop" to quiet it.
+- **Look back** with **History** in the **…** menu: read, search, ask again, or go on with an earlier task.
+- **Save what you ask for often** as a task, and run it from **Saved tasks** in the **…** menu.
+- **Send a picture** by pasting or dropping it into the typing bar. Press Up there for your earlier messages.
 - **Move it** by dragging, or pick a position and size in Settings. The captions change size with it.
+- **Open apps, play music and more.** For opening apps and web pages, the volume, music, and the date, time and battery, it asks Windows directly instead of using the mouse.
 - **Change course** at any time by sending another message.
 - **See what it's doing.** The icon is wind while the AI thinks, a racing cloud while it acts, and the sun when it's your turn. While the AI has the mouse, the pointer turns blue and the edge of the screen glows. It's a daytime sky or a night one, to match Windows, or whichever you pick in Settings.
 - **Take over** by using your mouse or keyboard. The AI pauses until you hand back control.
 - **Stop** with the stop button, by pressing Esc twice, or by saying "stop".
 - **Show me** (in the **…** menu) highlights where to click and leaves the clicking to you.
+- **Have it ready** whenever you sign in to Windows by turning that on in the **General** tab of Settings.
 
 ## What to know before you trust it
 
 - During a task, screenshots of the monitor you're using go to the AI you chose. Close anything private first. Speech is turned into text on your PC, and API keys are encrypted for your Windows account.
-- The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. It also asks before running each command in a terminal, but it can't spot a terminal that's built into another app, such as a code editor. Some apps don't tell Windows what their buttons are called, so this can miss things.
+- The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. It also asks before opening a terminal and before running each command in one, but it can't spot a terminal that's built into another app, such as a code editor. Some apps don't tell Windows what their buttons are called, so this can miss things.
 - Web pages and emails can contain text written to trick an AI. It's told to ignore such instructions, but no AI does so every time. Watch what it does, and don't use it for banking.
+- What you ask and the answers are saved on your PC, unencrypted, for 30 days. In the **General** tab of Settings, you can keep them for longer or shorter, or not at all. Going on with an earlier task sends what was said in it to the AI again.
+- Once a day, Cloudive asks GitHub whether there's a newer version, and tells you if there is. It sends nothing about you, and never downloads or installs anything by itself. You can turn this off in Settings.
 - If Cloudive is ended from Task Manager partway through a task, the pointer can stay blue. Open Cloudive again to put it back.
-- It can't control apps running as administrator, or Windows' own permission prompts.
+- It can't control apps running as administrator, Windows' own permission prompts, or its own windows. If a prompt comes up partway through a task, answer it within a minute and Cloudive carries on.
 
 - On a phone, some apps, such as banking ones, block screenshots, so it can't see them. It won't type into password fields or change its own settings.
 
@@ -91,8 +99,8 @@ It takes a screenshot, asks the model for the next few actions, carries them out
 | `src/Cloudive/Agent` | The loop, the instructions given to the model, and the safety checks |
 | `src/Cloudive/Providers` | One adapter each for Claude, OpenAI and OpenAI-compatible APIs |
 | `src/Cloudive/Native` | Screen capture, mouse and keyboard |
-| `src/Cloudive/Voice` | Speech recognition |
-| `src/Cloudive/UI` | The bar, the captions, the answer, the pointer and Settings |
+| `src/Cloudive/Voice` | Speech recognition, and reading answers out loud |
+| `src/Cloudive/UI` | The bar, the captions, the answer, the history, the pointer and Settings |
 | `src/Cloudive/Link` | Letting your phone use this PC's Claude Code |
 | `src/Cloudive.Android` | The Android app. It shares `Agent` and `Providers` with the Windows one, and has its own screen, touch, voice and UI |
 
@@ -116,7 +124,7 @@ The one to install ends in `-Signed.apk`. It's signed with a key made for your P
 
 To release a new version, change `Version` in `src/Cloudive/Cloudive.csproj`, describe it in `installer/notes/v<version>.md`, commit, and push a tag such as `v0.2.0`. GitHub tests it, builds the installer and publishes the release.
 
-The APK is signed on the maintainer's PC, because the key isn't on GitHub. Set `ApplicationDisplayVersion` to the same version and raise `ApplicationVersion` by one in `src/Cloudive.Android/Cloudive.Android.csproj`, publish it with that key, and add it to the release with `gh release upload`.
+The APK is signed on the maintainer's PC, because the key isn't on GitHub. Set `ApplicationDisplayVersion` to the same version and raise `ApplicationVersion` by one in `src/Cloudive.Android/Cloudive.Android.csproj`, publish it with that key, and add it to the release with `gh release upload` as `Cloudive-Android.apk`. The app only mentions a new version once that file is there.
 
 ## Test it
 
