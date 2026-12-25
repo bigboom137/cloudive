@@ -125,6 +125,9 @@ internal sealed partial class AnthropicConversation : IConversation
 #if ANDROID
                 Tool("open_app", Prompts.OpenApp, new() { ["name"] = new { type = "string", description = "The app's name, as it appears under its icon." } }),
 #endif
+                .. Device.Tools.Select(tool => Tool(tool.Name, tool.Description, tool.Inputs.ToDictionary(input => input.Name, input => input.Choices.Length > 0
+                    ? (object)new { type = input.Type, description = input.Description, @enum = input.Choices }
+                    : new { type = input.Type, description = input.Description }))),
             ],
             // Long tasks pile up screenshots. The API drops the oldest ones, which keeps the history we send
             // unchanged; editing it ourselves would invalidate Claude's earlier reasoning.

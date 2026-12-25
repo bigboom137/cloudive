@@ -77,6 +77,9 @@ internal sealed class FakeDesktop : IDesktop
     public Task<ActionTarget> InspectAsync(ComputerAction action) => Task.FromResult(Target);
     public void ReleaseAll() => Releases++;
 
+    public Func<ComputerAction, string>? OnSystem { get; set; }
+    public Task<string> UseSystemAsync(ComputerAction action, CancellationToken ct) => Task.FromResult(OnSystem!(action));
+
     public async Task PerformAsync(ComputerAction action, Speed speed, CancellationToken ct)
     {
         if (OnPerform is not null) await OnPerform(action, ct);
@@ -124,6 +127,8 @@ internal sealed class FakeConversation(params Func<CancellationToken, Task<Model
     public List<string> UserMessages { get; } = [];
     public List<Shot?> UserPictures { get; } = [];
     public List<IReadOnlyList<ToolOutcome>> Results { get; } = [];
+    /// <summary>The screen as it was sent along with each of those.</summary>
+    public List<Shot?> Screens { get; } = [];
 
     public void AddUser(string text, Shot? screenshot)
     {
@@ -131,7 +136,12 @@ internal sealed class FakeConversation(params Func<CancellationToken, Task<Model
         UserPictures.Add(screenshot);
     }
 
-    public void AddResults(IReadOnlyList<ToolOutcome> outcomes, Shot? current) => Results.Add(outcomes);
+    public void AddResults(IReadOnlyList<ToolOutcome> outcomes, Shot? current)
+    {
+        Results.Add(outcomes);
+        Screens.Add(current);
+    }
+
     public Task<ModelTurn> NextAsync(CancellationToken ct) => turns[_next++](ct);
 
     public static Func<CancellationToken, Task<ModelTurn>> Calls(params ComputerAction[] actions) =>

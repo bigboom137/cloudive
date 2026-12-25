@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- To set alarms and timers in the clock app. -->
+  <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+  <!-- These two do nothing until the person allows them, each on a page of Android's settings: silencing the phone, and brightness and auto-rotate. -->
+  <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+  <uses-permission android:name="android.permission.WRITE_SETTINGS" />
   <queries>
     <!-- To open apps by name. -->
     <intent>

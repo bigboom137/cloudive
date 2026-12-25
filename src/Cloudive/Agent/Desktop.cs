@@ -17,6 +17,8 @@ public interface IDesktop
     Task<Shot> CaptureCloseUpAsync(Px a, Px b, CancellationToken ct);
     Task<ActionTarget> InspectAsync(ComputerAction action);
     Task PerformAsync(ComputerAction action, Speed speed, CancellationToken ct);
+    /// <summary>Has the system do something without touching the screen, and returns what came of it. Only for a device that has <see cref="Device.Tools"/>.</summary>
+    Task<string> UseSystemAsync(ComputerAction action, CancellationToken ct) => throw new ArgumentException($"This {Device.Name} can't do that.");
     Px Cursor { get; }
     void ReleaseAll();
 }

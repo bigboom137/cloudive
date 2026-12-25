@@ -241,8 +241,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                     continue;
                 }
 
-                await ActAsync(conversation, turn.Calls, stop);
-                seen = true;
+                seen = await ActAsync(conversation, turn.Calls, stop);
 
                 if (step + 1 >= options.MaxSteps)
                 {
@@ -309,7 +308,8 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         catch (OperationCanceledException) when (!stop.IsCancellationRequested && redirect.IsCancellationRequested) { return null; }
     }
 
-    private async Task ActAsync(IConversation conversation, IReadOnlyList<ToolCall> calls, CancellationToken stop)
+    /// <summary>Does what the model asked for. Returns whether it then got to see the screen.</summary>
+    private async Task<bool> ActAsync(IConversation conversation, IReadOnlyList<ToolCall> calls, CancellationToken stop)
     {
         var outcomes = new List<ToolOutcome>();
         string? skip = null;
@@ -358,6 +358,13 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
             throw;
         }
 
+        // Setting the volume, say, leaves the screen as it was. After a failure, the screen is what's left to try.
+        if (outcomes.All(o => !o.IsError && o.Call.Actions.All(a => a.Tool is { Shows: false })))
+        {
+            conversation.AddResults(outcomes, null);
+            return false;
+        }
+
         Shot? current = null;
         if (outcomes[^1].Image is null)
         {
@@ -374,6 +381,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
             }
         }
         conversation.AddResults(outcomes, current);
+        return true;
     }
 
     private readonly record struct Done(string? Note, Shot? Shot, string? Failure, string? Skip);
@@ -410,6 +418,12 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 case ActionKind.PointAt:
                     ui.Point(desktop.View.ToScreen(action.At!.Value), action.Text);
                     return new Done("The user can see the highlight.", null, null, null);
+
+                case ActionKind.System:
+                    // Acting would clear the way to the screen, which this may not need.
+                    SetPhase(action.Tool!.Shows ? AgentPhase.Acting : AgentPhase.Thinking, action.Status);
+                    ui.ClearPointer();
+                    return new Done(await desktop.UseSystemAsync(action, either.Token), null, null, null);
 
                 case ActionKind.WaitForUser:
                     return await WaitForUserAsync(stop);

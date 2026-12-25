@@ -62,8 +62,16 @@ internal static class OpenAiTools
             })),
         ];
         if (Device.OpensApps) tools.Add(("open_app", Prompts.OpenApp, Schema(new JsonObject { ["name"] = Prop("string", "The app's name, as it appears under its icon.") })));
+        foreach (var tool in Device.Tools) tools.Add((tool.Name, tool.Description, Parameters(tool)));
         return tools;
     }
+
+    internal static JsonObject Parameters(SystemTool tool) => Schema(new JsonObject(tool.Inputs.Select(input =>
+    {
+        var prop = Prop(input.Type, input.Description);
+        if (input.Choices.Length > 0) prop["enum"] = new JsonArray(input.Choices.Select(c => (JsonNode)c).ToArray());
+        return KeyValuePair.Create(input.Name, (JsonNode?)prop);
+    })));
 
     private static JsonObject Prop(string type, string description) => new() { ["type"] = type, ["description"] = description };
 

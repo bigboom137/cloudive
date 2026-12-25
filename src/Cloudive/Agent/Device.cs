@@ -37,6 +37,8 @@ internal static class Device
     public static bool HasModifiers => true;
     public static bool HasSliders => false;
     public static bool OpensApps => false;
+    /// <summary>What it can do without the screen.</summary>
+    public static IReadOnlyList<SystemTool> Tools => [];
 
     public static string ClickStatus(ComputerAction action) => action.Clicks > 1 ? "Double-clicking" : "Clicking";
 }

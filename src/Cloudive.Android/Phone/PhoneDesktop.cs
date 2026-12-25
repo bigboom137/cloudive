@@ -39,6 +39,7 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
     private static readonly TimeSpan InspectLimit = TimeSpan.FromMilliseconds(2500), PeekLimit = TimeSpan.FromMilliseconds(350);
 
     private readonly ScreenReader _reader = new(service);
+    private readonly PhoneSystem _system = new(service);
     private readonly SemaphoreSlim _camera = new(1, 1);
     private long _lastShot = -10_000, _changedAt, _touchedUntil;
     private Px _last;
@@ -249,6 +250,8 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         try { return KeyNames.ParseChord(key).Contains((ushort)0x0D); }
         catch (ArgumentException) { return false; }
     }
+
+    public Task<string> UseSystemAsync(ComputerAction action, CancellationToken ct) => _system.UseAsync(action, ct);
 
     public async Task PerformAsync(ComputerAction action, Speed speed, CancellationToken ct)
     {

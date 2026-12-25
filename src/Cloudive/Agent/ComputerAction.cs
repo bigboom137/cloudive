@@ -6,7 +6,7 @@ namespace Cloudive.Agent;
 public enum ActionKind
 {
     Screenshot, Zoom, Click, Drag, Move, MouseDown, MouseUp, CursorPosition,
-    Scroll, Type, Key, HoldKey, Wait, PointAt, WaitForUser, Confirm, OpenApp,
+    Scroll, Type, Key, HoldKey, Wait, PointAt, WaitForUser, Confirm, OpenApp, System,
 }
 
 /// <summary>One thing the model asked for. All positions are in screenshot pixels.</summary>
@@ -26,9 +26,12 @@ public sealed record ComputerAction(ActionKind Kind)
     public string Direction { get; init; } = "down";
     public int Amount { get; init; } = 1;
     public double Seconds { get; init; }
+    /// <summary>For <see cref="ActionKind.System"/>, what the system is asked to do, and with what.</summary>
+    public SystemTool? Tool { get; init; }
+    public IReadOnlyDictionary<string, string> Input { get; init; } = new Dictionary<string, string>();
 
     public bool ChangesThings => Kind is ActionKind.Click or ActionKind.Drag or ActionKind.Move or ActionKind.MouseDown
-        or ActionKind.MouseUp or ActionKind.Scroll or ActionKind.Type or ActionKind.Key or ActionKind.HoldKey or ActionKind.OpenApp;
+        or ActionKind.MouseUp or ActionKind.Scroll or ActionKind.Type or ActionKind.Key or ActionKind.HoldKey or ActionKind.OpenApp || Tool is { Changes: true };
 
     /// <summary>A short status for the bar.</summary>
     public string Status => Kind switch
@@ -42,6 +45,7 @@ public sealed record ComputerAction(ActionKind Kind)
         ActionKind.Wait => "Waiting",
         ActionKind.OpenApp => $"Opening {Text}",
         ActionKind.WaitForUser => "Your turn",
+        ActionKind.System => Tool!.Status,
         _ => "Working",
     };
 }
@@ -50,7 +54,7 @@ public sealed record ComputerAction(ActionKind Kind)
 public static class ActionParser
 {
     /// <summary>Tools with the same name and input for every provider.</summary>
-    public static bool IsShared(string tool) => tool is "point_at" or "wait_for_user" or "confirm" || (tool == "open_app" && Device.OpensApps);
+    public static bool IsShared(string tool) => tool is "point_at" or "wait_for_user" or "confirm" || (tool == "open_app" && Device.OpensApps) || Device.Tools.Any(t => t.Name == tool);
 
     public static ComputerAction Shared(string tool, JsonElement input, Func<double, double, Px> toShot) => tool switch
     {
@@ -58,8 +62,33 @@ public static class ActionParser
         "wait_for_user" => new(ActionKind.WaitForUser),
         "confirm" => new(ActionKind.Confirm) { Text = Text(input, "question"), Control = Text(input, "control") },
         "open_app" => new(ActionKind.OpenApp) { Text = Text(input, "name") },
-        _ => throw new ArgumentException($"Unknown tool \"{tool}\"."),
+        _ => Use(Device.Tools.FirstOrDefault(t => t.Name == tool) ?? throw new ArgumentException($"Unknown tool \"{tool}\"."), input),
     };
+
+    public static ComputerAction Use(SystemTool tool, JsonElement input) => new(ActionKind.System) { Tool = tool, Input = tool.Inputs.ToDictionary(i => i.Name, i => Read(i, input)) };
+
+    private static string Read(SystemInput wanted, JsonElement input)
+    {
+        if (wanted.Whole)
+        {
+            var number = OptionalNumber(input, wanted.Name);
+            if (number is null) return wanted.Otherwise ?? throw Missing(wanted.Name);
+            if (number != Math.Floor(number.Value) || Math.Abs(number.Value) > int.MaxValue) throw new ArgumentException($"{wanted.Name} must be a whole number.");
+            return ((int)number).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        // Smaller models may give a level as a number.
+        var given = input.ValueKind == JsonValueKind.Object && input.TryGetProperty(wanted.Name, out var v) ? v.ValueKind switch
+        {
+            JsonValueKind.String => v.GetString()!.Trim(),
+            JsonValueKind.Number => v.GetRawText(),
+            JsonValueKind.True => "on",
+            JsonValueKind.False => "off",
+            _ => null,
+        } : null;
+        if (given is null) return wanted.Otherwise ?? throw Missing(wanted.Name);
+        if (wanted.Choices.Length == 0) return given;
+        return wanted.Choices.FirstOrDefault(c => c.Equals(given, StringComparison.OrdinalIgnoreCase)) ?? throw new ArgumentException($"{wanted.Name} must be one of {string.Join(", ", wanted.Choices)}.");
+    }
 
     /// <summary>A member of Claude's computer toolset, where the tool name is the action.</summary>
     public static ComputerAction ClaudeMember(string name, JsonElement input) => name switch

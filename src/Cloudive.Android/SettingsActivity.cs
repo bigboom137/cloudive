@@ -31,6 +31,7 @@ public sealed class SettingsActivity : Activity
     private readonly CancellationTokenSource _closed = new();
     private LinearLayout _setup = null!, _open = null!, _assist = null!, _floating = null!, _connection = null!, _next = null!, _keyPart = null!, _pcPart = null!, _pairing = null!;
     private TextView _state = null!, _assistNote = null!, _keyNote = null!, _modelNote = null!, _pcNote = null!;
+    private Button _allowDisplay = null!, _allowQuiet = null!;
     private Button _setAssist = null!, _getKey = null!, _loadModels = null!, _pair = null!, _unpair = null!, _save = null!;
     private Spinner _provider = null!, _coordinates = null!;
     private EditText _key = null!, _model = null!, _address = null!, _askBefore = null!, _instructions = null!, _pcAddress = null!, _pcCode = null!;
@@ -202,6 +203,10 @@ public sealed class SettingsActivity : Activity
         Pick(works, "When you touch the screen", [(0, "Pause until I tap Carry on"), (3, "Carry on after 3 seconds"), (10, "Carry on after 10 seconds")], () => _settings.ResumeAfterSeconds, value => _settings.ResumeAfterSeconds = value);
         Pick(works, "Stop and check with me", [(25, "After 25 steps"), (50, "After 50 steps"), (100, "After 100 steps"), (200, "After 200 steps")], () => _settings.MostSteps, value => _settings.MostSteps = value);
         works.AddView(Note("In a step, it looks at the screen and does the next thing. Fewer steps cost less if it gets stuck."), this.Wide(top: 6));
+        var controls = Card(tasks, "Phone controls");
+        controls.AddView(Note("Cloudive sets timers, alarms, volume, the flashlight and music directly, without tapping through menus. Android wants you to allow these two yourself. Without them, it uses the screen."), this.Wide());
+        controls.AddView(_allowDisplay = this.Push("", () => Open(new Intent(Android.Provider.Settings.ActionManageWriteSettings, Android.Net.Uri.FromParts("package", PackageName, null)))), this.Wide(top: 10));
+        controls.AddView(_allowQuiet = this.Push("", () => Open(new Intent(Android.Provider.Settings.ActionNotificationPolicyAccessSettings))), this.Wide(top: 8));
         var asks = Card(tasks, "Ask first");
         Label(asks, "Always ask before tapping buttons that say");
         asks.AddView(_askBefore = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine), this.Wide());
@@ -396,6 +401,8 @@ public sealed class SettingsActivity : Activity
     {
         base.OnResume();
         if (IsFinishing) return;
+        _allowDisplay.Text = PhoneSystem.ChangesDisplay(this) ? "Brightness and auto-rotate: allowed" : "Allow brightness and auto-rotate";
+        _allowQuiet.Text = PhoneSystem.ChangesQuiet(this) ? "Do Not Disturb and silent: allowed" : "Allow Do Not Disturb and silent";
         var on = CloudiveService.Current is not null;
         ShowSetup(on);
         // Android connects the service a moment after it's turned on.
