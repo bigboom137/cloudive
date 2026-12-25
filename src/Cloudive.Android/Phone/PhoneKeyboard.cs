@@ -71,7 +71,9 @@ internal sealed class PhoneKeyboard(AccessibilityService service, ScreenReader r
         if (chord is [var only] && Volume.TryGetValue(only, out var change))
         {
             var audio = (AudioManager)service.GetSystemService(Context.AudioService)!;
-            for (var i = 0; i < times; i++) audio.AdjustSuggestedStreamVolume(change, Android.Media.Stream.NotificationDefault, VolumeNotificationFlags.ShowUi);
+            try { for (var i = 0; i < times; i++) audio.AdjustSuggestedStreamVolume(change, Android.Media.Stream.NotificationDefault, VolumeNotificationFlags.ShowUi); }
+            // Such as muting the phone, which takes a permission.
+            catch (Java.Lang.SecurityException e) { throw new ArgumentException($"Android didn't allow that ({e.Message})."); }
             return;
         }
 
@@ -149,6 +151,8 @@ internal sealed class PhoneKeyboard(AccessibilityService service, ScreenReader r
     private async Task PressInFieldAsync(ushort code, Keycode keycode, bool ctrl, bool shift, bool alt, CancellationToken ct)
     {
         var connection = await ConnectionAsync(ct);
+        // One letter at a time is still typing.
+        if (code is >= '0' and <= 'Z' or 0x20 or >= 0xBA && (!ctrl || code == 'V') && service.InputMethod?.CurrentInputEditorInfo is { } kind && HoldsPassword(kind.InputType)) throw new ArgumentException(IsPassword);
         if (code == 0x0D && !shift && service.InputMethod?.CurrentInputEditorInfo is { } editor && ActionOf(editor) is not (ImeAction.None or ImeAction.ImeNull))
         {
             connection.PerformEditorAction((int)ActionOf(editor));
@@ -186,6 +190,8 @@ internal sealed class PhoneKeyboard(AccessibilityService service, ScreenReader r
     private async Task EditFieldAsync(string key, ushort code, bool ctrl, int times, CancellationToken ct)
     {
         var field = reader.FocusedField() ?? throw new ArgumentException(NeedsField);
+        // All there is to see of it are dots, and those would take the place of what's in it.
+        if (field.Password && !(code == 0x0D && !ctrl)) throw new ArgumentException(IsPassword);
         var (text, from, to) = Contents(field);
         switch (code)
         {

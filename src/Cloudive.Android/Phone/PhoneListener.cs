@@ -1,5 +1,6 @@
 using Android.Content;
 using Android.Content.PM;
+using Android.Media;
 using Android.OS;
 using Android.Speech;
 using Cloudive.Voice;
@@ -14,7 +15,7 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
 {
     private readonly Handler _main = new(Looper.MainLooper!);
     private SpeechRecognizer? _recognizer;
-    private bool _onPhone, _stopped;
+    private bool _onPhone, _stopped, _inCall;
     private int _failures;
 
     public bool Active { get; private set; }
@@ -33,6 +34,16 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
 
     public static bool Allowed(Context context) => context.CheckSelfPermission(Android.Manifest.Permission.RecordAudio) == Permission.Granted;
 
+    private bool InCall => context.GetSystemService(Context.AudioService) is AudioManager { Mode: Mode.InCall or Mode.InCommunication };
+
+    /// <summary>What's said to somebody on the phone isn't meant for Cloudive. During the call, the microphone can still be turned on again.</summary>
+    private bool EndsForCall()
+    {
+        if (_inCall || !InCall) return false;
+        Fail("The microphone is off, because you're in a call.");
+        return true;
+    }
+
     private static bool WorksOnPhone(Context context) => OperatingSystem.IsAndroidVersionAtLeast(31) && SpeechRecognizer.IsOnDeviceRecognitionAvailable(context);
 
     public void Start()
@@ -44,7 +55,7 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
             Failed?.Invoke("This phone has no speech recognition. Installing or turning on the Google app usually adds it.");
             return;
         }
-        (Active, _failures) = (true, 0);
+        (Active, _failures, _inCall) = (true, 0, InCall);
         Listen();
     }
 
@@ -65,7 +76,7 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
 
     private void Listen()
     {
-        if (!Active) return;
+        if (!Active || EndsForCall()) return;
         _stopped = false;
         if (_recognizer is null)
         {
@@ -122,7 +133,7 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
 
     public void OnResults(Bundle? results)
     {
-        if (!Active) return;
+        if (!Active || EndsForCall()) return;
         _failures = 0;
         var text = Best(results);
         if (IsOwnVoice(text)) { }
@@ -141,6 +152,8 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
         // Nothing was said, which is no reason to stop.
         if (error is SpeechRecognizerError.NoMatch or SpeechRecognizerError.SpeechTimeout)
         {
+            // It works, so whatever went wrong before this is over.
+            _failures = 0;
             ListenAgain(120);
             return;
         }

@@ -20,6 +20,20 @@ internal static class Chats
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Android.Util.Log.Warn("Cloudive", $"Couldn't save the chat: {e.Message}"); }
     }
 
+    /// <summary>Changes something about a chat, whether or not it's the one that's open.</summary>
+    /// <param name="chat">One from <see cref="All"/>. More may have been said in it since.</param>
+    public static void Change(Chat chat, Action<Chat> change)
+    {
+        if ((chat.Id == Current.Id ? Current : All().Find(c => c.Id == chat.Id)) is not { } now) return;
+        change(now);
+        Log.Trim(now);
+        if (PhoneSettings.Current.KeepsChats) Try(() => Log.Save(now));
+        Changed?.Invoke();
+    }
+
+    /// <summary>What unpinning it would throw away.</summary>
+    public static bool HasOld(Chat chat) => Log.HasOld(chat);
+
     public static void Add(From from, string text, string? look = null, Bitmap? picture = null)
     {
         Current.Turns.Add(new Turn(from, text, DateTimeOffset.Now, look, picture is null ? null : Small(picture)));

@@ -17,15 +17,20 @@ internal sealed class Chat
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public List<Turn> Turns { get; init; } = [];
+    /// <summary>What the person called it, if they did.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Name { get; set; }
+    /// <summary>Whether it stays on top, and is kept until the person deletes it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Pinned { get; set; }
 
     [JsonIgnore] public DateTimeOffset Last => Turns.Count == 0 ? DateTimeOffset.MinValue : Turns.Max(t => t.At);
 
-    /// <summary>What the person first asked, as far as it fits on a line.</summary>
+    /// <summary>What the person called it, or else what they first asked, as far as it fits on a line.</summary>
     [JsonIgnore]
     public string Title
     {
         get
         {
+            if (Name is { Length: > 0 }) return Name;
             var words = string.Join(' ', (Turns.FirstOrDefault(t => t.From == From.Person) ?? Turns.FirstOrDefault())?.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) ?? []);
             return words.Length <= 80 ? words : words[..79].TrimEnd() + "…";
         }
@@ -65,28 +70,39 @@ internal sealed class ChatLog(string folder, Func<DateTimeOffset> now, Func<Time
 
     /// <summary>Takes out what's too old. A clock that was wrong for a while mustn't keep something forever.</summary>
     /// <returns>Whether there was any.</returns>
-    public bool Trim(Chat chat) => keeps() is { } most && chat.Turns.RemoveAll(t => now() - t.At > most || t.At - now() > TimeSpan.FromDays(1)) > 0;
+    public bool Trim(Chat chat) => !chat.Pinned && chat.Turns.RemoveAll(IsOld) > 0;
 
-    /// <summary>Everything that's saved, the latest first. What's too old is thrown away on the way.</summary>
+    /// <summary>Whether something in it is too old, and only still there because it's pinned.</summary>
+    public bool HasOld(Chat chat) => chat.Turns.Exists(IsOld);
+
+    private bool IsOld(Turn turn) => keeps() is { } most && (now() - turn.At > most || turn.At - now() > TimeSpan.FromDays(1));
+
+    /// <summary>Everything that's saved, what's pinned and then the latest first. What's too old is thrown away on the way.</summary>
     public List<Chat> All()
     {
         var chats = new List<Chat>();
         if (!Directory.Exists(folder)) return chats;
-        foreach (var file in Directory.EnumerateFiles(folder))
+        // All of them at once, because saving one on the way could make it turn up again.
+        foreach (var file in Directory.GetFiles(folder))
         {
             Chat? chat = null;
             try { chat = file.EndsWith(".json") ? JsonSerializer.Deserialize<Chat>(File.ReadAllText(file), Json) : null; }
             catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { }
-            if (chat is null)
+            if (chat?.Turns?.TrueForAll(t => t?.Text is not null) != true)
             {
                 // Whatever it was, it can't be read, but it may still say something.
                 if (keeps() is { } most && now() - File.GetLastWriteTimeUtc(file) > most) Discard(file);
                 continue;
             }
-            if (Trim(chat)) Save(chat);
+            if (Trim(chat))
+            {
+                try { Save(chat); }
+                // Such as a full phone, which is no reason to show none of them. The next time, this is tried again.
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
             if (chat.Turns.Count > 0) chats.Add(chat);
         }
-        return [.. chats.OrderByDescending(c => c.Last)];
+        return [.. chats.OrderByDescending(c => c.Pinned).ThenByDescending(c => c.Last)];
     }
 
     public void Save(Chat chat)
@@ -98,8 +114,17 @@ internal sealed class ChatLog(string folder, Func<DateTimeOffset> now, Func<Time
         }
         Directory.CreateDirectory(folder);
         var temporary = PathOf(chat.Id) + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(chat, Json), new UTF8Encoding(false));
-        File.Move(temporary, PathOf(chat.Id), overwrite: true);
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(chat, Json), new UTF8Encoding(false));
+            File.Move(temporary, PathOf(chat.Id), overwrite: true);
+        }
+        catch
+        {
+            // Half of it would otherwise stay behind, even after the chat is deleted.
+            Discard(temporary);
+            throw;
+        }
     }
 
     public void Delete(Chat chat) => Discard(PathOf(chat.Id));

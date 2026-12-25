@@ -147,7 +147,7 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         {
             _camera.Release();
             // It would have the panel in it by now.
-            if (!seen) _ = taken.Task.ContinueWith(late => { if (late.IsCompletedSuccessfully) late.Result.Dispose(); else _ = late.Exception; });
+            if (!seen) taken.Discard();
         }
     }
 
@@ -162,7 +162,9 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
             _lastShot = SystemClock.UptimeMillis();
             var taken = new Taken();
             service.TakeScreenshotOfWindow(window, service.MainExecutor!, taken);
-            var screen = await taken.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+            Bitmap screen;
+            try { screen = await taken.Task.WaitAsync(TimeSpan.FromSeconds(3), ct); }
+            catch { taken.Discard(); throw; }
             if (screen.Width == View.Bounds.Width && screen.Height == View.Bounds.Height) return screen;
             screen.Dispose();
             return null;
@@ -189,6 +191,7 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
                     return await taken.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
                 }
                 catch (TooSoonException) when (attempt < 4) { }
+                catch (System.OperationCanceledException) { taken.Discard(); throw; }
                 catch (Exception e) when (e is TimeoutException or TooSoonException) { throw new InvalidOperationException("Couldn't take a screenshot. The phone may be locked.", e); }
                 finally { curtain.Drop(); }
             }
@@ -202,6 +205,8 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
     {
         private readonly TaskCompletionSource<Bitmap> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<Bitmap> Task => _done.Task;
+        /// <summary>Nobody waits for it any more. It may still come, and is large.</summary>
+        public void Discard() => _ = _done.Task.ContinueWith(late => { if (late.IsCompletedSuccessfully) late.Result.Dispose(); else _ = late.Exception; });
 
         public void OnSuccess(AccessibilityService.ScreenshotResult screenshot)
         {
@@ -315,6 +320,8 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
         var sideways = direction is "left" or "right";
         // A swipe over the on-screen keyboard would type something.
         var height = Math.Min(screen.Height, _reader.KeyboardTop() ?? screen.Height);
+        // Turned sideways, some apps have it cover everything. There'd be no end to scrolling in no space at all.
+        if (height < screen.Height / 5) throw new ArgumentException("The on-screen keyboard is in the way. Press back to close it, then scroll.");
         var length = sideways ? screen.Width : height;
         // Touches that start at the very edge belong to the phone: back, home and notifications.
         var (low, high) = ((int)(length * 0.14), (int)(length * 0.86));
@@ -407,8 +414,13 @@ internal sealed class PhoneDesktop(AccessibilityService service, ICurtain curtai
             throw new ArgumentException(close.Count > 0
                 ? $"Several apps are called something like that: {string.Join(", ", close.Select(app => app.Name))}. Use the exact name."
                 : $"There's no app called \"{name}\" on this phone. Try another name, or look in the app list.");
-        service.StartActivity(new Intent(Intent.ActionMain).AddCategory(Intent.CategoryLauncher)
-            .SetComponent(new ComponentName(found.PackageName!, found.Activity!)).AddFlags(ActivityFlags.NewTask | ActivityFlags.ResetTaskIfNeeded));
+        try
+        {
+            service.StartActivity(new Intent(Intent.ActionMain).AddCategory(Intent.CategoryLauncher)
+                .SetComponent(new ComponentName(found.PackageName!, found.Activity!)).AddFlags(ActivityFlags.NewTask | ActivityFlags.ResetTaskIfNeeded));
+        }
+        // It's just been updated or taken off the phone, or doesn't let itself be opened like this.
+        catch (Exception e) when (e is ActivityNotFoundException or Java.Lang.SecurityException) { throw new ArgumentException($"Android couldn't open {found.Name}. Try its icon in the app list."); }
         return found.PackageName!;
     }
 

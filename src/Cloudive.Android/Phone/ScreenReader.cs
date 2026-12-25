@@ -13,7 +13,8 @@ internal sealed class ScreenReader(AccessibilityService service)
 {
     // An app can put any number of things on its screen, and each one takes time to ask about.
     private const int MostNodes = 2500;
-    private readonly Dictionary<string, string> _names = [];
+    // One that took too long may still be at it when the next question comes.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _names = new();
 
     public string FrontPackage => service.RootInActiveWindow?.PackageName ?? "";
 
