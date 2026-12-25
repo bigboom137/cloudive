@@ -106,7 +106,7 @@ public class ProviderTests
     [InlineData("claude-opus-4-8", true, false, false)]
     [InlineData("something-else", true, false, false)]
     public void Claude_features_by_model(string model, bool effort, bool updates, bool fallbacks) =>
-        Assert.Equal(new AnthropicConversation.Features(effort, updates, fallbacks), AnthropicConversation.Features.For(model));
+        Assert.Equal(new AnthropicConversation.Features(effort, updates, fallbacks), AnthropicConversation.Features.For(model) with { Binds = false });
 
     [Fact]
     public async Task OpenAi_sends_reasoning_back_and_attaches_screenshots()
@@ -185,6 +185,104 @@ public class ProviderTests
         await RunAsync(new ChatCompletionsConversation(Settings(server, Protocol.ChatCompletions), "k", "sys"));
         Assert.Contains(expected, Assert.Single(_ui.Failures));
     }
+
+    [Theory]
+    [InlineData(400, """{"error":{"message":"This model's maximum context length is 128000 tokens."}}""", "New task")]
+    [InlineData(413, "", "New task")]
+    [InlineData(429, """{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}""", "out of credit. (You")]
+    [InlineData(429, """[{"error":{"message":"slow down","details":[{"retryDelay":"300s"}]}}]""", "Try again in 5 minutes")]
+    [InlineData(200, """{"error":{"code":401,"message":"No auth"}}""", "rejected the API key")]
+    [InlineData(200, """{"choices":[{"finish_reason":"content_filter","message":{"role":"assistant","content":null}}]}""", "declined")]
+    public async Task Other_errors_say_what_to_do(int status, string body, string expected)
+    {
+        using var server = new FakeServer();
+        server.Reply(body, status);
+        await RunAsync(new ChatCompletionsConversation(Settings(server, Protocol.ChatCompletions), "k", "sys"));
+        Assert.Contains(expected, Assert.Single(_ui.Failures));
+        Assert.Single(server.Requests);
+    }
+
+    [Fact]
+    public async Task Waits_as_long_as_its_asked_to()
+    {
+        using var server = new FakeServer();
+        server.Reply("""{"error":{"message":"slow down","details":[{"retryDelay":"0.2s"}]}}""", 429);
+        server.Reply("""{"choices":[{"message":{"role":"assistant","content":[{"type":"text","text":"In"},{"type":"text","text":"parts."}]}}]}""");
+        await RunAsync(new ChatCompletionsConversation(Settings(server, Protocol.ChatCompletions), "k", "sys"));
+        Assert.Equal("In\nparts.", Assert.Single(_ui.Answers));
+    }
+
+    [Fact]
+    public async Task Openai_failures_inside_a_reply_are_failures()
+    {
+        using var server = new FakeServer("""{"status":"failed","error":{"code":"server_error","message":"It broke."},"output":[]}""");
+        await RunAsync(new ResponsesConversation(Settings(server, Protocol.OpenAiResponses), "k", "sys", Speed.Balanced));
+        Assert.Contains("It broke.", Assert.Single(_ui.Failures));
+    }
+
+    [Fact]
+    public async Task An_empty_reply_isnt_sent_back()
+    {
+        using var server = new FakeServer("""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":""}}]}""", """{"choices":[{"message":{"role":"assistant","content":"ok"}}]}""");
+        var chat = new ChatCompletionsConversation(Settings(server, Protocol.ChatCompletions), "k", "sys");
+        await RunAsync(chat);
+        await RunAsync(chat, "again");
+        Assert.Equal(["system", "user", "user"], server.Requests[1].Body!["messages"]!.AsArray().Select(m => m!["role"]!.ToString()));
+
+        using var other = new FakeServer(Claude("", "end_turn"), Claude("""{"type":"text","text":"ok"}""", "end_turn"));
+        var claude = new AnthropicConversation(other.Url, "k", "claude-opus-5-6", "sys", Speed.Fast);
+        await RunAsync(claude);
+        await RunAsync(claude, "again");
+        Assert.Empty(_ui.Failures);
+        Assert.Equal(["user", "user"], other.Requests[1].Body!["messages"]!.AsArray().Select(m => m!["role"]!.ToString()));
+    }
+
+    [Fact]
+    public async Task Claude_asks_again_when_a_reply_breaks_off()
+    {
+        const string half = """{"type":"tool_use","id":"t1","name":"open_app","input":{}}""";
+        using var server = new FakeServer(Claude(half, "schema_enforcement_failed"), Claude("""{"type":"text","text":"ok"}""", "end_turn"));
+        await RunAsync(new AnthropicConversation(server.Url, "k", "claude-opus-5-6", "sys", Speed.Fast));
+        Assert.Equal("ok", Assert.Single(_ui.Answers));
+        Assert.Equal(server.Requests[0].Body!["messages"]!.ToJsonString(), server.Requests[1].Body!["messages"]!.ToJsonString());
+
+        using var worse = new FakeServer(Claude(half, "schema_enforcement_failed"), Claude(half, "schema_enforcement_failed"));
+        await RunAsync(new AnthropicConversation(worse.Url, "k", "claude-opus-5-6", "sys", Speed.Fast));
+        Assert.Single(_ui.Failures);
+        Assert.Empty(_desktop.Performed);
+    }
+
+    [Theory]
+    [InlineData("claude-opus-5-6", true)]
+    [InlineData("claude-haiku-4-5", false)]
+    public async Task Claude_long_tasks_shed_old_screenshots(string model, bool binds)
+    {
+        const string click = """{"type":"tool_use","id":"t","name":"left_click","toolset_name":"computer","input":{"coordinate":[1,1]}}""";
+        using var server = new FakeServer([.. Enumerable.Repeat(Claude(click), 95), Claude("""{"type":"text","text":"ok"}""", "end_turn")]);
+        await RunAsync(new AnthropicConversation(server.Url, "k", model, "sys", Speed.Fast));
+
+        Assert.Empty(_ui.Failures);
+        static int Images(JsonNode? body) => body!["messages"]!.ToJsonString().Split("\"type\":\"image\"").Length - 1;
+        Assert.Equal(90, server.Requests.Max(r => Images(r.Body)));
+        var pruned = server.Requests.First(r => r.Body!["messages"]!.ToJsonString().Contains("Old screenshot removed"));
+        Assert.Equal(5, Images(pruned.Body));
+        // The last message has the newest one.
+        Assert.Equal("image", pruned.Body!["messages"]!.AsArray()[^1]!["content"]![0]!["content"]![0]!["type"]!.ToString());
+        Assert.Equal("t", pruned.Body["messages"]![2]!["content"]![0]!["tool_use_id"]!.ToString());
+        // Newer models turn down reasoning from before a change like this unless they're told to let it go.
+        Assert.Equal(binds ? "drop_block" : null, server.Requests[^1].Body!["thinking"]?["block_binding"]?["prefix_mismatch_behavior"]?.ToString());
+        Assert.Equal(binds, server.Requests[^1].Headers["anthropic-beta"]!.Contains("thinking-binding-controls-2026-08-01"));
+        Assert.Null(server.Requests[0].Body!["thinking"]?["block_binding"]);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:11434", true)]
+    [InlineData("http://192.168.1.20:11434", true)]
+    [InlineData("http://100.101.102.103:1234", true)]
+    [InlineData("http://mypc:11434", true)]
+    [InlineData("https://api.openai.com", false)]
+    [InlineData("http://8.8.8.8", false)]
+    public void Knows_whats_on_this_network(string address, bool near) => Assert.Equal(near, JsonApi.IsNear(new Uri(address)));
 
     [Fact]
     public async Task Claude_errors_say_what_to_do_too()

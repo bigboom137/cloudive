@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Cloudive.Native;
 
 namespace Cloudive.Providers;
 
@@ -50,6 +52,8 @@ internal static class ClaudeCode
     {
         using var process = Process.Start(StartInfo(["auth", "status"])) ?? throw new ProviderException("Couldn't start Claude Code.");
         process.StandardInput.Close();
+        // Nobody reads this, but it would wait for somebody to once it has a lot to say.
+        process.BeginErrorReadLine();
         string output;
         try
         {
@@ -105,6 +109,31 @@ internal static class ClaudeCode
         return info;
     }
 
+    /// <summary>
+    /// Has Windows end Claude Code when Cloudive ends, even if that's from Task Manager. Otherwise it would go on for a while
+    /// by itself, using up the plan on finding out that its tools are gone.
+    /// </summary>
+    private static class EndWithUs
+    {
+        // Never closed, because closing it is what ends them.
+        private static readonly nint Job = Create();
+
+        private static nint Create()
+        {
+            var job = Win32.CreateJobObjectW(0, null);
+            var limits = new Win32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION { LimitFlags = Win32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
+            Win32.SetInformationJobObject(job, 9 /* JobObjectExtendedLimitInformation */, ref limits, Marshal.SizeOf(limits));
+            return job;
+        }
+
+        public static void Add(Process process)
+        {
+            // It may have ended already.
+            try { Win32.AssignProcessToJobObject(Job, process.Handle); }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
+    }
+
     private sealed class Running : ILineProcess
     {
         private readonly Process _process;
@@ -113,6 +142,7 @@ internal static class ClaudeCode
         public Running(Process process)
         {
             _process = process;
+            EndWithUs.Add(process);
             process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) LastError = e.Data.Trim(); };
             process.BeginErrorReadLine();
         }

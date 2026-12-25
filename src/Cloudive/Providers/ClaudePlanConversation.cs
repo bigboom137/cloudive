@@ -31,7 +31,8 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
     private readonly string _model, _system;
     private readonly Speed _speed;
     private readonly Func<IEnumerable<string>, IReadOnlyDictionary<string, string>, ILineProcess> _start;
-    private readonly Channel<Event> _events = Channel.CreateUnbounded<Event>();
+    /// <summary>Each run of Claude Code gets a new one, so that nothing is taken to come from the next when an earlier one ends.</summary>
+    private Channel<Event> _events = Channel.CreateUnbounded<Event>();
     private readonly ConcurrentDictionary<string, string> _messageOfCall = new();
     private readonly Dictionary<string, ToolServer.Call> _open = [];
     private readonly List<(ToolServer.Call Call, ToolOutcome Outcome, Shot? Image)> _results = [];
@@ -40,6 +41,8 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
     private ILineProcess? _process;
     private (int Width, int Height) _shot = (1, 1);
     private bool _busy, _interrupted;
+    private readonly object _ending = new();
+    private bool _disposed;
     private string? _failedMessage;
 
     public ClaudePlanConversation(string model, string system, Speed speed, Func<IEnumerable<string>, IReadOnlyDictionary<string, string>, ILineProcess>? start = null) =>
@@ -81,6 +84,8 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
 
     public async Task<ModelTurn> NextAsync(CancellationToken ct)
     {
+        // Otherwise it would start working on something that has already been called off.
+        ct.ThrowIfCancellationRequested();
         try
         {
             if (_process is null) Launch();
@@ -137,8 +142,26 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
 
     private void Launch()
     {
-        _tools = new ToolServer(Tools, call => _events.Writer.TryWrite(new Called(call)));
-        _process = _start(
+        var events = _events = Channel.CreateUnbounded<Event>();
+        var tools = new ToolServer(Tools, call => events.Writer.TryWrite(new Called(call)));
+        ILineProcess process;
+        try { process = _start(Arguments(tools), Surroundings(tools)); }
+        catch
+        {
+            tools.Dispose();
+            throw;
+        }
+        bool late;
+        lock (_ending) (_tools, _process, late) = (tools, process, _disposed);
+        if (late)
+        {
+            Dispose();
+            throw new OperationCanceledException();
+        }
+        _ = ReadAsync(process, events.Writer);
+    }
+
+    private string[] Arguments(ToolServer tools) =>
         [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--model", _model,
@@ -155,7 +178,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                     [Server] = new JsonObject
                     {
                         ["type"] = "http",
-                        ["url"] = _tools.Url,
+                        ["url"] = tools.Url,
                         // Passed in the environment, because other programs can read a command line.
                         ["headers"] = new JsonObject { ["Authorization"] = "Bearer ${CLOUDIVE_TOKEN}" },
                     },
@@ -167,19 +190,18 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
             "--disable-slash-commands",
             // Otherwise every screenshot would be saved in Claude Code's history.
             "--no-session-persistence",
-        ],
-        new Dictionary<string, string>
-        {
-            ["CLOUDIVE_TOKEN"] = _tools.Token,
-            // Waiting for an approval, or for someone to finish with the mouse, can take a while.
-            ["MCP_TOOL_TIMEOUT"] = "86400000",
-            ["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] = "86400000",
-            ["MAX_MCP_OUTPUT_TOKENS"] = "200000",
-            ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1",
-            ["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1",
-        });
-        _ = ReadAsync(_process);
-    }
+        ];
+
+    private static Dictionary<string, string> Surroundings(ToolServer tools) => new()
+    {
+        ["CLOUDIVE_TOKEN"] = tools.Token,
+        // Waiting for an approval, or for someone to finish with the mouse, can take a while.
+        ["MCP_TOOL_TIMEOUT"] = "86400000",
+        ["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] = "86400000",
+        ["MAX_MCP_OUTPUT_TOKENS"] = "200000",
+        ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1",
+        ["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1",
+    };
 
     private async Task FlushAsync(CancellationToken ct)
     {
@@ -247,7 +269,15 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
     private bool IsStale(ToolServer.Call call) =>
         _failedMessage is not null && call.ToolUseId is { } id && _messageOfCall.TryGetValue(id, out var message) && message == _failedMessage;
 
-    private async Task ReadAsync(ILineProcess process)
+    private static readonly string[] SignInTrouble = ["/login", "Invalid API key", "OAuth token", "authentication_error"];
+
+    /// <summary>Claude Code words these for people sitting at its own prompt.</summary>
+    internal static string Explain(string error) =>
+        SignInTrouble.Any(sign => error.Contains(sign, StringComparison.OrdinalIgnoreCase)) ? $"Claude Code couldn't sign in. Open a terminal, run claude, and sign in there. ({error})"
+        : ProviderException.IsTooLong(error) ? ProviderException.TooLong("Claude")
+        : error;
+
+    private async Task ReadAsync(ILineProcess process, ChannelWriter<Event> events)
     {
         try
         {
@@ -262,9 +292,9 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                     case "assistant":
                         foreach (var block in message["message"]?["content"] as JsonArray ?? [])
                         {
-                            if (block?["type"]?.ToString() == "text" && block["text"]!.ToString().Trim() is { Length: > 0 } text) _events.Writer.TryWrite(new Said(text));
+                            if (block?["type"]?.ToString() == "text" && block["text"]!.ToString().Trim() is { Length: > 0 } text) events.TryWrite(new Said(text));
                             if (block?["type"]?.ToString() == "tool_use") _messageOfCall[block["id"]!.ToString()] = message["message"]!["id"]?.ToString() ?? "";
-                            if (block?["type"]?.ToString() == "tool_use" && block["name"]?.ToString() == Search) _events.Writer.TryWrite(new Searched());
+                            if (block?["type"]?.ToString() == "tool_use" && block["name"]?.ToString() == Search) events.TryWrite(new Searched());
                         }
                         break;
 
@@ -272,13 +302,13 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
                         // Hitting the plan's limit arrives here too, with a message saying when it resets.
                         var failed = (bool?)message["is_error"] == true;
                         var detail = message["result"]?.ToString() is { Length: > 0 } r ? r : (message["errors"] as JsonArray)?.FirstOrDefault()?.ToString();
-                        _events.Writer.TryWrite(new Ended(failed ? detail ?? "Claude Code couldn't finish that." : null));
+                        events.TryWrite(new Ended(failed ? Explain(detail ?? "Claude Code couldn't finish that.") : null));
                         break;
                 }
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
-        _events.Writer.TryWrite(new Exited());
+        events.TryWrite(new Exited());
     }
 
     /// <summary>Ends Claude Code. The next message starts a new one, without the earlier conversation.</summary>
@@ -287,7 +317,6 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
         _process?.Dispose();
         _tools?.Dispose();
         (_process, _tools, _busy, _interrupted) = (null, null, false, false);
-        while (_events.Reader.TryRead(out _)) { }
         _open.Clear();
         _results.Clear();
         _messageOfCall.Clear();
@@ -295,6 +324,7 @@ internal sealed class ClaudePlanConversation : IConversation, IDisposable
 
     public void Dispose()
     {
+        lock (_ending) _disposed = true;
         _process?.Dispose();
         _tools?.Dispose();
     }

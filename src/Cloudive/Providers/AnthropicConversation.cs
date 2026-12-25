@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Anthropic;
 using Anthropic.Core;
@@ -21,6 +22,13 @@ internal sealed partial class AnthropicConversation : IConversation
     private readonly Speed _speed;
     private readonly Limits? _limits;
     private readonly List<BetaMessageParam> _messages = [];
+    // The API takes more than this, but all of it is uploaded again with every step, and by then it has long stopped showing the
+    // oldest ones to Claude. Throwing out many at once, and rarely, costs the least of its cache and its earlier reasoning.
+    private const int MostImages = 90, KeepImages = 5, MostImageBytes = 24_000_000;
+    /// <summary>Where in the messages each screenshot is, and how big.</summary>
+    private readonly List<(int Message, int Size)> _images = [];
+    private bool _pruned;
+
     // Dropped for the rest of the conversation if the chosen model turns out not to support them.
     private bool _extras = true;
 
@@ -67,24 +75,20 @@ internal sealed partial class AnthropicConversation : IConversation
 
     public async Task<ModelTurn> NextAsync(CancellationToken ct)
     {
-        BetaMessage response;
-        try
-        {
-            try { response = await _client.Beta.Messages.Create(Request(), ct); }
-            catch (AnthropicBadRequestException) when (_extras && Features.For(_model).HasExtras)
-            {
-                _extras = false;
-                response = await _client.Beta.Messages.Create(Request(), ct);
-            }
-        }
-        catch (AnthropicApiException e) { throw ProviderException.FromStatus("Claude", (int)e.StatusCode, Detail(e.ResponseBody)); }
-        catch (AnthropicIOException e) { throw new ProviderException("Couldn't reach Claude. Check your internet connection.", e); }
+        if (_images.Count > MostImages || _images.Sum(image => (long)image.Size) > MostImageBytes) Prune();
+
+        var response = await SendAsync(ct);
+        // Such a reply can be cut off anywhere, so none of it is of use, but asking again often works.
+        if (response.StopReason == "schema_enforcement_failed") response = await SendAsync(ct);
+        if (response.StopReason == "schema_enforcement_failed") throw new ProviderException("Claude's reply didn't come out right. Try again.");
 
         // A refusal can cut a tool call off partway, so nothing from that turn is safe to run or keep.
         if (response.StopReason == "refusal") throw new ProviderException(response.StopDetails?.Explanation is { Length: > 0 } why ? $"Claude declined this request. {why}" : "Claude declined this request.");
+        if (response.StopReason == "model_context_window_exceeded") throw new ProviderException(ProviderException.TooLong("Claude"));
         if (response.StopReason == "max_tokens") throw new ProviderException("Claude's reply was cut off before it finished. Try a smaller step.");
 
-        _messages.Add(new BetaAssistantMessageParam { Content = response.Content.Select(Echo).ToList() });
+        // The API doesn't take an empty one back.
+        if (response.Content.Count > 0) _messages.Add(new BetaAssistantMessageParam { Content = response.Content.Select(Echo).ToList() });
 
         var said = new List<string>();
         var calls = new List<ToolCall>();
@@ -95,6 +99,46 @@ internal sealed partial class AnthropicConversation : IConversation
             else if (AsJson(block) is var json && json.GetProperty("type").GetString() == "tool_use") calls.Add(Parse(json));
         }
         return new ModelTurn(string.Join("\n", said.Select(s => s.Trim()).Where(s => s.Length > 0)), calls);
+    }
+
+    private async Task<BetaMessage> SendAsync(CancellationToken ct)
+    {
+        try
+        {
+            try { return await _client.Beta.Messages.Create(Request(), ct); }
+            catch (AnthropicBadRequestException e) when (_extras && Features.For(_model).HasExtras && !ProviderException.IsTooLong(Detail(e.ResponseBody)))
+            {
+                _extras = false;
+                return await _client.Beta.Messages.Create(Request(), ct);
+            }
+        }
+        catch (AnthropicApiException e) { throw ProviderException.FromStatus("Claude", (int)e.StatusCode, Detail(e.ResponseBody)); }
+        catch (AnthropicIOException e) { throw new ProviderException("Couldn't reach Claude. Check your internet connection.", e); }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested) { throw new ProviderException("Claude took too long to reply.", e); }
+    }
+
+    /// <summary>Takes all but the last few screenshots out of the conversation.</summary>
+    private void Prune()
+    {
+        var from = _images[^KeepImages].Message;
+        foreach (var message in _images.Select(image => image.Message).Where(message => message < from).Distinct())
+        {
+            var node = JsonSerializer.SerializeToNode(_messages[message])!;
+            Strip(node["content"]);
+            _messages[message] = node.Deserialize<BetaMessageParam>()!;
+        }
+        _images.RemoveAll(image => image.Message < from);
+        _pruned = true;
+
+        static void Strip(JsonNode? content)
+        {
+            if (content is not JsonArray blocks) return;
+            for (var i = 0; i < blocks.Count; i++)
+            {
+                if (blocks[i]?["type"]?.ToString() == "image") blocks[i] = new JsonObject { ["type"] = "text", ["text"] = "(Old screenshot removed.)" };
+                else Strip(blocks[i]?["content"]);
+            }
+        }
     }
 
     private MessageCreateParams Request()
@@ -158,6 +202,13 @@ internal sealed partial class AnthropicConversation : IConversation
         {
             betas.Add("thinking-display-updates-2026-08-18");
             request = request with { Thinking = new BetaThinkingConfigAdaptive { Display = "updates" } };
+        }
+        if (_pruned && features.Binds)
+        {
+            // Claude's reasoning from before that no longer fits what's sent, and would be turned down.
+            betas.Add("thinking-binding-controls-2026-08-01");
+            var thinking = new BetaThinkingConfigAdaptive { BlockBinding = new BetaThinkingBlockBinding { PrefixMismatchBehavior = "drop_block" } };
+            request = request with { Thinking = _extras && features.Updates ? thinking with { Display = "updates" } : thinking };
         }
         if (_extras && features.Fallbacks)
         {
@@ -227,10 +278,13 @@ internal sealed partial class AnthropicConversation : IConversation
     /// <summary>Turns a response block into a request block without losing any of its fields.</summary>
     private static BetaContentBlockParam Echo(BetaContentBlock block) => AsJson(block).Deserialize<BetaContentBlockParam>()!;
 
-    private static BetaImageBlockParam Image(Shot shot) => new()
+    /// <summary>For the message that's about to be added.</summary>
+    private BetaImageBlockParam Image(Shot shot)
     {
-        Source = new BetaBase64ImageSource { Data = shot.Base64, MediaType = shot.MediaType },
-    };
+        var data = shot.Base64;
+        _images.Add((_messages.Count, data.Length));
+        return new() { Source = new BetaBase64ImageSource { Data = data, MediaType = shot.MediaType } };
+    }
 
     private static string Detail(string? body)
     {
@@ -242,6 +296,8 @@ internal sealed partial class AnthropicConversation : IConversation
     internal readonly partial record struct Features(bool Effort, bool Updates, bool Fallbacks)
     {
         public bool HasExtras => Updates || Fallbacks;
+        /// <summary>Whether its reasoning only counts in the very conversation it was written in.</summary>
+        public bool Binds { get; init; }
 
         public static Features For(string model)
         {
@@ -256,8 +312,8 @@ internal sealed partial class AnthropicConversation : IConversation
                 "haiku" => new(true, false, false),
                 "opus" => new(true, minor >= 5, true),
                 "sonnet" => new(true, minor >= 5, minor >= 5),
-                _ => new(true, true, minor >= 1),
-            };
+                _ => new Features(true, true, minor >= 1),
+            } with { Binds = true };
         }
 
         [GeneratedRegex(@"claude-([a-z]+)-(\d+)(?:-(\d+))?")]

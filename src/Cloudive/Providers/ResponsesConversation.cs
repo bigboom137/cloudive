@@ -53,6 +53,7 @@ internal sealed class ResponsesConversation(ProviderSettings settings, string ke
             ["include"] = new JsonArray("reasoning.encrypted_content"),
         }, ct);
 
+        if (response["error"] is JsonObject error) throw new ProviderException($"{Settings.Name} couldn't process the request. ({error["message"]})");
         if (response["status"]?.ToString() == "incomplete")
             throw new ProviderException($"{Settings.Name}'s reply was cut off before it finished ({response["incomplete_details"]?["reason"]}).");
 
