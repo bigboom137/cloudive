@@ -86,7 +86,8 @@ internal sealed class WindowsPc(InputSender input, Func<Rectangle> screen) : IPc
             var front = Win32.GetForegroundWindow();
             if (front == 0 || Win32.IsOwnWindow(front)) continue;
             // It may have been in front all along, or be a browser that only got another tab.
-            if (front == before && Win32.Title(front) == title && !(program.Length > 0 && Win32.ProcessName(front).Equals(program, StringComparison.OrdinalIgnoreCase))) continue;
+            // A new title only says so if there's no telling which program it is. A music app's changes with every song.
+            if (front == before && !(program.Length > 0 ? Win32.ProcessName(front).Equals(program, StringComparison.OrdinalIgnoreCase) : Win32.Title(front) != title)) continue;
             // It may still be on its way to where it was last time.
             await Task.Delay(300, ct);
             return System.Windows.Forms.Screen.FromHandle(Win32.GetForegroundWindow()).Bounds.IntersectsWith(screen()) ? Arrival.Here : Arrival.OtherMonitor;

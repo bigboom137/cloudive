@@ -253,6 +253,43 @@ public class UnitTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => WindowsDesktop.PatientlyAsync<string>(() => throw new InvalidOperationException("hidden"), TimeSpan.FromMinutes(1), stop.Token));
     }
 
+    [Theory]
+    [InlineData("https://learn.microsoft.com/en-us/powershell/scripting/overview", false)]
+    [InlineData("https://hub.docker.com/_/bash/", false)]
+    [InlineData("https://learn.microsoft.com/powershell scripting", false)]
+    [InlineData("cmd/c del x", true)]
+    [InlineData("C:\\Windows\\System32\\cmd.exe /c dir", true)]
+    [InlineData("powershell -c ls", true)]
+    public void Tells_a_shell_from_a_web_address(string text, bool asks) =>
+        Assert.Equal(asks, new RiskGuard(RiskGuard.DefaultAskBefore.Split(',')).Check(Typing(text), new ActionTarget("chrome", "")) is not null);
+
+    [Theory]
+    [InlineData("Run \"npm run deploy\"?", true)]
+    [InlineData("Run npm  run\ndeploy?", true)]
+    [InlineData("Run `npm run deploy` in the app's folder?", true)]
+    [InlineData("Run npm run deploy.", true)]
+    [InlineData("Run npm run deploy:staging?", false)]
+    [InlineData("Run npm run deploy --dry-run?", false)]
+    [InlineData("Run npm run deploy | clip?", false)]
+    [InlineData("Run pnpm run deploy?", false)]
+    public void An_answer_only_covers_the_command_it_was_about(string question, bool covers) => Assert.Equal(covers, RiskGuard.Mentions(question, "npm run deploy"));
+
+    [Fact]
+    public void Stopping_a_program_in_a_terminal_leaves_an_empty_line()
+    {
+        var terminal = new ActionTarget("WindowsTerminal", "");
+        var guard = new RiskGuard(RiskGuard.DefaultAskBefore.Split(','));
+        guard.Check(Typing("npm run dev\n"), terminal);
+        guard.Check(Key("ctrl+c"), terminal);
+        guard.Check(Typing("npm test"), terminal);
+        Assert.Equal("Run this in the terminal?\nnpm test", guard.Check(Key("Enter"), terminal)!.Question);
+        // But not when there's no telling what's there.
+        guard.Check(Key("Up"), terminal);
+        guard.Check(Key("ctrl+c"), terminal);
+        guard.Check(Typing("x"), terminal);
+        Assert.StartsWith("Press Enter in the terminal?", guard.Check(Key("Enter"), terminal)!.Question);
+    }
+
     [Fact]
     public void Leaves_terminals_alone_when_taken_off_the_list()
     {

@@ -223,7 +223,19 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 lock (_sync) if (_redirect.IsCancellationRequested) _redirect = new CancellationTokenSource();
                 if (DrainInbox() is { } message)
                 {
-                    conversation.AddUser(Frame(message.Text), message.Picture ?? (seen || !message.Look || options.Limits is not null ? null : await desktop.CaptureAsync(stop)));
+                    var picture = message.Picture;
+                    if (picture is null && !seen && message.Look && options.Limits is null)
+                    {
+                        SetPhase(AgentPhase.Thinking, "Thinking");
+                        try { picture = await desktop.CaptureAsync(stop); }
+                        catch (InvalidOperationException)
+                        {
+                            // Then "continue" is enough to have it carry on with this.
+                            conversation.AddUser(Frame(message.Text), null);
+                            throw;
+                        }
+                    }
+                    conversation.AddUser(Frame(message.Text), picture);
                     // The next message may be about the screen again.
                     if (message.Picture is not null || !message.Look) seen = false;
                 }
@@ -400,10 +412,13 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         // Tab may move to a button, which the next space or Enter would press. So what comes after it gets checked by itself.
         if (action.AfterTabs is { Count: > 1 } parts)
         {
-            Done done = default;
-            foreach (var part in parts)
-                if ((done = await DoAsync(part, stop)).Failure is not null) break;
-            return done;
+            for (var i = 0; i < parts.Count; i++)
+            {
+                var done = await DoAsync(parts[i], stop);
+                // The model has to know what's already there, or it would type that again.
+                if (done.Failure is { } failure) return i == 0 ? done : done with { Failure = $"The first {i} of {parts.Count} parts were typed, up to and including \"{parts[i - 1].Text.Trim()}\" and the Tab after it. Then: {failure}" };
+            }
+            return default;
         }
 
         if (await WaitForGateAsync(stop)) return Failed(SkippedTakeover, SkippedTakeover);
@@ -463,6 +478,8 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
+            // It may have pressed something just after everything was let go of.
+            desktop.ReleaseAll();
             await WaitForGateAsync(stop);
             return Failed($"Interrupted partway: the user took control of {Device.Controls}, and has now handed it back.", SkippedTakeover);
         }

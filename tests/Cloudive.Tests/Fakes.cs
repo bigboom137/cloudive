@@ -68,7 +68,8 @@ internal sealed class FakeDesktop : IDesktop
     public Px Cursor => new(5, 6);
     public void SelectScreen() { }
     private static Shot Picture => new([1, 2, 3], "image/jpeg", 200, 100);
-    public Task<Shot> CaptureAsync(CancellationToken ct) => Task.FromResult(Picture);
+    public Func<Shot>? OnCapture { get; set; }
+    public Task<Shot> CaptureAsync(CancellationToken ct) => Task.FromResult(OnCapture?.Invoke() ?? Picture);
     public Task<Shot> CaptureCloseUpAsync(Px a, Px b, CancellationToken ct) => Task.FromResult(Picture);
     public async Task<Shot> CaptureSettledAsync(CancellationToken ct)
     {

@@ -369,6 +369,22 @@ public class AgentSessionTests
         Assert.Equal("Click \"Send\"?", Assert.Single(_ui.Questions));
         Assert.Equal("hello there\t", Assert.Single(_desktop.Performed).Text);
         Assert.True(model.Results[0][0].IsError);
+        // Or it would type that again.
+        Assert.StartsWith("The first 1 of 2 parts were typed, up to and including \"hello there\"", model.Results[0][0].Text);
+    }
+
+    [Fact]
+    public async Task A_message_is_not_lost_when_the_screen_cannot_be_seen()
+    {
+        _desktop.OnCapture = () => throw new InvalidOperationException("Couldn't see the screen.");
+        var model = new FakeConversation(Says("It's asking about the installer."));
+        var session = Session(model);
+        await session.SubmitAsync("What is this asking?").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Couldn't see the screen.", Assert.Single(_ui.Failures));
+        _desktop.OnCapture = null;
+        await session.SubmitAsync("continue").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["What is this asking?", "continue"], model.UserMessages);
+        Assert.Equal((true, false), (model.UserPictures[0] is null, model.UserPictures[1] is null));
     }
 
     [Fact]

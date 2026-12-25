@@ -133,6 +133,11 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
                 _line = null;
                 return null;
 
+            // This leaves an empty line, unless something was selected to copy. Then what's there was already in doubt.
+            case ActionKind.Key when Keys(action.Text) is [0x11, 0x43]:
+                if (_line is not null) _line = "";
+                return null;
+
             case ActionKind.Key or ActionKind.HoldKey:
                 // Arrows bring back old commands, Tab completes, Ctrl+V pastes and so on.
                 _line = null;
@@ -163,14 +168,16 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     {
         var name = target.ControlName;
         if (Uri.TryCreate(name, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
-            return _whole is not null && Parts(link).Any(_whole.IsMatch) ? new Risk(name, $"Open this page? Going to it may already do something.\n{Shorten(name, 300)}") : null;
+            return _words is not null && Parts(link).Any(LinkThatActs().IsMatch) ? new Risk(name, $"Open this page? Going to it may already do something.\n{Shorten(name, 300)}") : null;
         if (GuardsTerminals && (Terminals.Contains(target.Process) || Interpreters.Contains(target.Process) || Shell().IsMatch(name))) return new Risk(name, $"Open {name}? It can run commands.");
-        return _words?.IsMatch(name) == true ? new Risk(name, $"Open {name}?") : null;
+        // Only if it's on the list by its own name, or does something by being opened. A game with "call" in it doesn't call
+        // anyone, and what's inside gets checked by itself.
+        return _whole?.IsMatch(name) == true || _words is not null && AppThatActs().IsMatch(name) ? new Risk(name, $"Open {name}?") : null;
     }
 
-    /// <summary>The words of an address that say what a page does, such as /delete and ?action=unsubscribe. The rest is what it's about.</summary>
+    /// <summary>The parts of an address that can say what a page does, such as /delete and ?action=unsubscribe. The rest is what it's about.</summary>
     private static IEnumerable<string> Parts(Uri link) => link.AbsolutePath.Split('/')
-        .Concat(link.Query.TrimStart('?').Split('&').Select(pair => pair[(pair.IndexOf('=') + 1)..]))
+        .Concat(link.Query.TrimStart('?').Split('&').Select(pair => pair.Split('=', 2)).Where(pair => pair.Length == 1 || Doing().IsMatch(pair[0])).Select(pair => pair[^1]))
         .Select(part => Separators().Replace(Uri.UnescapeDataString(part), " ").Trim()).Where(part => part.Length > 0);
 
     private Risk? Named(string control)
@@ -187,11 +194,14 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
         return a.Length > 0 && b.Length > 0 && (a == b || Regex.IsMatch(b, $@"\b{Regex.Escape(a)}\b") || Regex.IsMatch(a, $@"\b{Regex.Escape(b)}\b"));
     }
 
-    /// <summary>Whether a question has these words in it, however they're spaced.</summary>
+    /// <summary>
+    /// Whether a question has these words in it, however they're spaced, and not as the start of something longer: a yes to
+    /// "npm run deploy:staging" or "npm run deploy --dry-run" isn't one to "npm run deploy".
+    /// </summary>
     public static bool Mentions(string question, string words)
     {
         static string Plain(string s) => Regex.Replace(s, @"\s+", " ").Trim().ToLowerInvariant();
-        return Plain(question).Contains(Plain(words), StringComparison.Ordinal);
+        return Regex.IsMatch(Plain(question), $@"(?<![\w-]){Regex.Escape(Plain(words))}(?=[""'`”’)\],.;!?]*(\s(?![-&|<>])|$))");
     }
 
     private static string Normalize(string s) => s.Trim().Trim('"').ToLowerInvariant().Replace("return", "enter");
@@ -214,11 +224,21 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     private static partial Regex DestructiveCommand();
 
     // Also with a folder in front, in quotes, or with its option stuck to it, as in cmd/c.
-    [GeneratedRegex(@"^\s*""?([^""\s]*[\\/])?(powershell|pwsh|cmd|wsl|bash|wt|mshta|wscript|cscript|rundll32|regsvr32|%comspec%)(\.exe)?""?(\s+\S|/)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*""?(?![a-z][a-z0-9+.-]*://)([^""\s]*[\\/])?((powershell|pwsh|cmd|wsl|bash|wt|mshta|wscript|cscript|rundll32|regsvr32|%comspec%)(\.exe)?""?\s+\S|(cmd(\.exe)?|%comspec%)""?/[a-z])", RegexOptions.IgnoreCase)]
     private static partial Regex ShellWithCommand();
 
     [GeneratedRegex(@"\b(terminal|command prompt|powershell|pwsh|bash|shell|console|wsl|ubuntu|debian|kali|cygwin|msys2?|anaconda prompt|miniforge prompt|git cmd|putty)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Shell();
+
+    // At the start of a few words. In a longer part it's more likely the title of an article.
+    [GeneratedRegex(@"^(delete|remove|unsubscribe|deactivate|confirm|authorize|log ?out|sign ?out)( [^ ]+){0,2}$", RegexOptions.IgnoreCase)]
+    private static partial Regex LinkThatActs();
+
+    [GeneratedRegex(@"\b(uninstall|uninstaller|reset|shut ?down|restart|log ?off|sign ?out)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AppThatActs();
+
+    [GeneratedRegex("^(do|op|cmd|act|action|command|operation|method)$", RegexOptions.IgnoreCase)]
+    private static partial Regex Doing();
 
     [GeneratedRegex(@"[\s+_-]+")]
     private static partial Regex Separators();

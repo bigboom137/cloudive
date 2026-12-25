@@ -38,7 +38,7 @@ internal static class Prompts
     public const string WaitForUser = "Wait until the user clicks, types or replies, then get a new screenshot. Use it after point_at in Show me mode, or when the user has to do something themselves, such as enter a password.";
     public const string Confirm = "Ask the user to approve one specific step before you take it. Returns whether they approved.";
     public const string ConfirmQuestion = "What will happen, with specifics, as a short yes-or-no question. Example: Send \"Running 10 minutes late\" to Priya?";
-    public const string ConfirmControl = "The exact label of the button, or the key, you will use to do it. Example: Send, or Enter. For open_app, the app's name.";
+    public const string ConfirmControl = "The exact label of the button, or the key, you will use to do it. Example: Send, or Enter. For open_app, the app's name. For open_link, the address.";
 
     public const string OpenApp = "Open an app by its name, wherever the phone is now. Quicker and surer than looking for its icon.";
 
