@@ -7,6 +7,7 @@ using Cloudive.Voice;
 
 namespace Cloudive.Tests;
 
+[Collection(SavesSettings.Name)]
 public class UnitTests
 {
     [Fact]
@@ -309,7 +310,7 @@ public class UnitTests
     public void Keeps_the_ask_first_list_through_updates(string saved, string? expected)
     {
         var folder = Directory.CreateTempSubdirectory("cloudive-settings");
-        Environment.SetEnvironmentVariable("CLOUDIVE_DATA", folder.FullName);
+        OwnData.Set(folder.FullName);
         try
         {
             File.WriteAllText(Path.Combine(folder.FullName, "settings.json"), saved);
@@ -328,16 +329,19 @@ public class UnitTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("CLOUDIVE_DATA", null);
+            OwnData.Set(OwnData.Folder);
             folder.Delete(recursive: true);
         }
     }
 
     [Fact]
+    public void Tests_stay_away_from_real_settings() => Assert.Equal(OwnData.Folder, AppSettings.Folder);
+
+    [Fact]
     public void Settings_that_cannot_be_written_are_not_the_end_of_it()
     {
         var folder = Directory.CreateTempSubdirectory("cloudive-settings");
-        Environment.SetEnvironmentVariable("CLOUDIVE_DATA", folder.FullName);
+        OwnData.Set(folder.FullName);
         try
         {
             var settings = new AppSettings { KeepHistoryDays = 90, CheckForUpdates = false, ReadAloud = ReadAloud.WhenSpoken };
@@ -353,7 +357,7 @@ public class UnitTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("CLOUDIVE_DATA", null);
+            OwnData.Set(OwnData.Folder);
             folder.Delete(recursive: true);
         }
     }

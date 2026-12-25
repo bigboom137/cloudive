@@ -14,6 +14,7 @@ namespace Cloudive.Tests;
 /// Lays out every window and state without showing any of them, which catches XAML that only fails at run time.
 /// Set CLOUDIVE_RENDER to a folder to save pictures, since the real windows are hidden from screen capture.
 /// </summary>
+[Collection(SavesSettings.Name)]
 public class WindowTests
 {
     private static readonly string? Folder = Environment.GetEnvironmentVariable("CLOUDIVE_RENDER") is { Length: > 0 } f ? f : null;
