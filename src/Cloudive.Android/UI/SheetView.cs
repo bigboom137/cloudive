@@ -31,12 +31,13 @@ internal sealed class SheetView : FrameLayout
     private readonly Wave _wave;
     private readonly ImageButton _mic, _send, _stop, _keyboard, _close, _expand;
     private readonly HorizontalScrollView _chipScroll;
-    private readonly LinearLayout _chips, _buttons, _partChips, _live;
+    private readonly LinearLayout _chips, _buttons, _partChips;
     private readonly HorizontalScrollView _partScroll;
     private readonly Button _newTask, _showMe, _search;
     private readonly Shimmer _shimmer;
     private readonly Orb _orb;
-    private readonly TextView _liveState, _liveWords;
+    private readonly TextView _liveWords;
+    private readonly LiveBar _liveBar;
     private readonly CappedScroll _liveScroll;
     private readonly FrameLayout _attached;
     private readonly ImageView _picture;
@@ -144,20 +145,18 @@ internal sealed class SheetView : FrameLayout
         column.AddView(_shimmer = new Shimmer(context) { ContentDescription = "Looking" }, context.Wide(top: 12, bottom: 4));
         column.AddView(_bodyScroll, context.Wide(top: 8));
 
-        _live = new LinearLayout(context) { Orientation = Orientation.Vertical };
-        _live.SetGravity(GravityFlags.CenterHorizontal);
         // At the top of the screen, away from the thumb of the hand that holds the phone.
         AddView(_orb = new Orb(context) { ContentDescription = "Tap to interrupt", Visibility = ViewStates.Gone }, new LayoutParams(context.Dp(210), context.Dp(210), GravityFlags.Top | GravityFlags.CenterHorizontal));
         _orb.Click += (_, _) => OrbClicked?.Invoke();
         _orb.Yields(0.92f);
-        _live.AddView(_liveState = context.Words("", 14, Resource.Color.text_quiet, bold: true));
-        _liveState.Gravity = GravityFlags.CenterHorizontal;
         _liveWords = context.Words("", 18);
         _liveWords.Gravity = GravityFlags.CenterHorizontal;
         _liveScroll = new CappedScroll(context) { Focusable = false, Share = 0.26 };
         _liveScroll.AddView(_liveWords, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-        _live.AddView(_liveScroll, context.Wide(top: 8));
-        column.AddView(_live, context.Wide());
+        column.AddView(_liveScroll, context.Wide(top: 4, bottom: 14));
+        column.AddView(_liveBar = new LiveBar(context), context.Wide());
+        _liveBar.MuteClicked += () => MuteClicked?.Invoke();
+        _liveBar.KeyboardClicked += () => VoiceChanged?.Invoke(false);
         column.AddView(_microphone = new MicrophoneBar(context), context.Wide(top: 12));
         _microphone.MuteClicked += () => MuteClicked?.Invoke();
 
@@ -292,8 +291,9 @@ internal sealed class SheetView : FrameLayout
         _heading.Show(asking || setup || answering || _waiting || circling && !picked);
         _heading.Text = asking ? "Is this OK?" : answering ? "Answer" : _waiting ? "Taking a look…" : circling ? "Circle or tap anything" : "Welcome to Cloudive";
         ((View)_icon.Parent!).Show(!living);
-        _live.Show(living);
-        ShowOrb(living);
+        _liveBar.Show(living);
+        _liveScroll.Show(living && _liveWords.Text?.Length > 0);
+        _orb.SetThere(living);
         _shimmer.Show(_waiting);
         _attached.Show(composing && _picture.Drawable is not null);
         _heard.Show(listening);
@@ -301,7 +301,7 @@ internal sealed class SheetView : FrameLayout
         _input.Show(composing || picked && !_waiting);
         _input.Hint = picked ? "Ask about this" : _picture.Drawable is not null ? "Ask about this picture" : CanDraw ? "Ask, or circle anything" : "What should I do?";
         _wave.Show(listening);
-        _microphone.Show(listening || living);
+        _microphone.Show(listening);
         _keyboard.Show(listening);
         _close.Show(listening || answering || circling);
         _expand.Show(Rising);
@@ -357,15 +357,10 @@ internal sealed class SheetView : FrameLayout
             _listen = Choice(_reading ? "Quiet" : "Listen", () => ReadAloudChanged?.Invoke(!_reading));
             Choice("Reply", () => ReplyClicked?.Invoke(), primary: true);
         }
-        else if (living)
-        {
-            Choice("Type instead", () => VoiceChanged?.Invoke(false));
-            Choice("End", () => Dismissed?.Invoke(), primary: true);
-        }
-        _buttons.Show(asking || setup || answering || living);
+        _buttons.Show(asking || setup || answering);
         ShowButtons();
         if (from == shows && waited == _waiting) return;
-        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _live, _microphone, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
+        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _liveScroll, _liveBar, _microphone, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
     }
 
     /// <summary>What goes along with the next message, or null for nothing.</summary>
@@ -383,25 +378,28 @@ internal sealed class SheetView : FrameLayout
         if (_listen is not null) _listen.Text = on ? "Quiet" : "Listen";
     }
 
-    /// <param name="state">Whose turn it is.</param>
-    /// <param name="words">What was said last.</param>
-    public void SetLive(string state, string words, bool theirs)
+    /// <param name="words">What there is to read, if it isn't said out loud.</param>
+    /// <param name="on">Whether it can hear anything now.</param>
+    /// <param name="muted">Whether that's because the person muted it.</param>
+    public void SetLive(string words, bool on, bool muted)
     {
-        _liveState.Text = state;
-        _liveWords.SetTextColor(Context!.Paint(theirs ? Resource.Color.text_quiet : Resource.Color.text));
+        _liveBar.Show(on, muted);
         if (_liveWords.Text != words)
         {
             _liveWords.Text = words;
             _liveScroll.ScrollTo(0, 0);
-            if (!theirs) _liveWords.Reveal();
+            _liveWords.Reveal();
         }
         _liveScroll.Show(words.Length > 0);
     }
 
-    /// <summary>What a tap on the light does now, for screen readers, and whether the light is dimmed because nobody is listening.</summary>
-    public void SetLight(string does, bool dim)
+    /// <summary>Has the light show whose turn it is, which screen readers are told in words.</summary>
+    /// <param name="does">What a tap on it does now.</param>
+    /// <param name="dim">Whether nobody is listening.</param>
+    public void SetLight(string state, string does, bool thinking, bool dim)
     {
-        _orb.ContentDescription = does;
+        (_orb.StateDescription, _orb.ContentDescription) = (state, does);
+        _orb.SetThinking(thinking);
         _orb.SetDim(dim);
     }
 
@@ -459,6 +457,7 @@ internal sealed class SheetView : FrameLayout
     {
         _wave.SetLevel(level);
         if (heard) _microphone.SetLevel(level);
+        if (heard) _liveBar.SetLevel(level);
         _icon.SetLevel(Shows == SheetShows.Listen ? level : 0);
         _orb.SetLevel(level);
     }
@@ -501,29 +500,6 @@ internal sealed class SheetView : FrameLayout
         return base.DispatchTouchEvent(e);
     }
 
-    /// <summary>Drops in from above, and goes back up when the conversation is over.</summary>
-    private void ShowOrb(bool on)
-    {
-        if (on == _orbThere) return;
-        _orbThere = on;
-        if (on)
-        {
-            _orb.Show(true);
-            _orb.Put(Moves.Y, -Context!.Dp(120));
-            _orb.Put(Moves.Scale, 0.5f);
-            _orb.Put(Moves.Alpha, 0);
-            _orb.Go(Moves.Y, 0, 220, 0.7f, 60);
-            _orb.Go(Moves.Scale, 1, 220, 0.66f, 60);
-            _orb.Go(Moves.Alpha, 1, 300, 1, 60);
-            return;
-        }
-        _orb.Go(Moves.Y, -Context!.Dp(120), 420, 1);
-        _orb.Go(Moves.Scale, 0.6f, 420, 1);
-        _orb.Go(Moves.Alpha, 0, 600, 1, done: () => { if (!_orbThere) _orb.Show(false); });
-    }
-
-    private bool _orbThere;
-
     // ----- growing into the app
 
     private bool _growing;
@@ -557,7 +533,7 @@ internal sealed class SheetView : FrameLayout
         _shade.Put(Moves.Alpha, 0);
         _shade.Go(Moves.Alpha, 1, 170, 1);
         // It can still be there if the panel went at once, as when the phone is locked.
-        if (!_orbThere)
+        if (!_orb.There)
         {
             _orb.Halt();
             _orb.Show(false);
@@ -576,7 +552,7 @@ internal sealed class SheetView : FrameLayout
     {
         _leaving = true;
         _surge.Fall();
-        ShowOrb(false);
+        _orb.SetThere(false);
         if (_growing)
         {
             // The app is behind it by now, and looks much the same.

@@ -10,13 +10,15 @@ using Cloudive.Agent;
 using Cloudive.Native;
 using Cloudive.Phone;
 using Cloudive.UI;
+using Cloudive.Voice;
 
 namespace Cloudive;
 
 /// <summary>
 /// What there is of Cloudive on a locked phone: a place to ask something, and the answer. It has a conversation of its own
 /// that's limited to <see cref="PhoneTools.WhenLocked"/>, knows nothing of the person's chats or instructions, isn't saved,
-/// and is forgotten when this closes. Everything else of Cloudive's stays hidden until the phone is unlocked.
+/// and is forgotten when this closes. Everything else of Cloudive's stays hidden until the phone is unlocked. Live is
+/// the same conversation out loud, and works as it does in <see cref="CloudiveService"/>.
 /// </summary>
 [Activity(Name = "app.cloudive.android.LockActivity", Label = "Cloudive", Exported = false, ShowWhenLocked = true, Theme = "@style/Cloudive.Unseen",
     TaskAffinity = "", LaunchMode = LaunchMode.SingleInstance, ExcludeFromRecents = true, WindowSoftInputMode = SoftInput.AdjustResize,
@@ -34,20 +36,28 @@ public sealed class LockActivity : Activity, IAgentUi
         return true;
     }
 
-    private readonly Handler _main = new(Looper.MainLooper!);
+    private readonly Handler _quiet = new(Looper.MainLooper!), _beat = new(Looper.MainLooper!);
     private readonly PhoneSettings _settings = PhoneSettings.Current;
     private AgentSession _session = null!;
     private PhoneListener _voice = null!;
     private Speaker _speaker = null!;
     private Away? _away;
+    private View _page = null!;
+    private Morph _panel = null!;
+    private Surge _surge = null!;
+    private SkyView _sky = null!;
+    private Orb _orb = null!;
+    private LiveBar _bar = null!;
     private SkyIcon _icon = null!;
+    private LinearLayout _top = null!, _row = null!;
     private TextView _state = null!, _asked = null!, _answer = null!;
     private ScrollView _answerScroll = null!;
     private EditText _input = null!;
-    private ImageButton _mic = null!, _send = null!, _stop = null!;
+    private Button _unlock = null!;
+    private ImageButton _mic = null!, _talk = null!, _send = null!, _stop = null!;
     private MicrophoneBar _microphone = null!;
-    private string _question = "";
-    private bool _spoken, _working;
+    private string _question = "", _doing = "", _saying = "";
+    private bool _spoken, _working, _live, _muted, _ready, _speaking, _there;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -57,30 +67,88 @@ public sealed class LockActivity : Activity, IAgentUi
             () => _settings.Provider.NewConversation(PhoneSettings.GetKey(_settings.Provider), "", _settings.Speed, PhoneTools.WhenLocked));
         _speaker = new Speaker(this) { Speed = _settings.TalkingSpeed / 100f };
         _voice = new PhoneListener(this);
-        _voice.Hearing += text => { _asked.Text = text; _asked.Show(true); WaitForWords(); };
-        _voice.Heard += text => { Ask(text); _spoken = true; };
-        _voice.StopHeard += () => { Listen(false); _session.Stop(); };
-        _voice.Level += level => { _microphone.SetLevel(level); _icon.SetLevel(level); };
-        _voice.Failed += message => { Listen(false); Say(message); };
+        _speaker.Word += () =>
+        {
+            if (!_live) return;
+            _orb.SetLevel(0.75);
+            _beat.PostDelayed(() => { if (_speaker.Talking) _orb.SetLevel(0.2); }, 130);
+        };
+        _speaker.Failed += message => Toast.MakeText(this, message, ToastLength.Long)!.Show();
+        _voice.IsOwnVoice = text => _live && _speaker.Talking && !TalkingOver.IsPerson(text, _saying);
+        _voice.Hearing += text =>
+        {
+            if (Theirs(text) is not { Length: > 0 } theirs) return;
+            _asked.Text = theirs;
+            WaitForWords();
+            Refresh();
+        };
+        _voice.Heard += text =>
+        {
+            // What's left may only have been meant to have it stop talking, which it has.
+            if (Theirs(text) is not { Length: > 0 } theirs || theirs != text && Spoken.IsStop(theirs)) return;
+            Ask(theirs);
+            _spoken = true;
+        };
+        _voice.StopHeard += () =>
+        {
+            if (_live && _speaker.Talking) Interrupt();
+            // With nothing to stop, it's the conversation that's over.
+            else if (_live && !_session.Running) Finish();
+            else
+            {
+                if (!_live) Listen(false);
+                _session.Stop();
+            }
+        };
+        _voice.Ready += () =>
+        {
+            // What it hears from here on is after that.
+            if (!_speaker.Talking) _saying = "";
+            _ready = true;
+            Refresh();
+        };
+        _voice.SpeakingChanged += on => _speaking = on;
+        _voice.Level += level =>
+        {
+            // While Cloudive talks, that's what it would mostly be hearing.
+            if (_live && _speaker.Talking) return;
+            foreach (var show in new Action<double>[] { _microphone.SetLevel, _bar.SetLevel, _icon.SetLevel, _orb.SetLevel }) show(level);
+        };
+        _voice.Failed += message => { if (_live) EndLive(); else Listen(false); Say(message); };
 
         Window!.SetDecorFitsSystemWindows(false);
         SetContentView(Page());
         // Whoever has the phone next shouldn't find what was asked before.
         RegisterReceiver(_away = new Away(this), new IntentFilter(Intent.ActionScreenOff));
-        if (_settings.Opens is OpensAs.Listening or OpensAs.Live && PhoneListener.Allowed(this)) Listen(true);
+        _page.Post(() => { _surge.Rise(); _page.Buzz(FeedbackConstants.ContextClick); });
+        if (_settings.Opens == OpensAs.Live && PhoneListener.Allowed(this)) StartLive();
+        else if (_settings.Opens == OpensAs.Listening && PhoneListener.Allowed(this)) Listen(true);
         else Type();
     }
 
     private View Page()
     {
+        var all = new FrameLayout(this);
+        all.SetBackgroundColor(Android.Graphics.Color.Argb(110, 6, 18, 32));
+        var fill = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+        all.AddView(_surge = new Surge(this), fill);
+        all.AddView(_sky = new SkyView(this), new FrameLayout.LayoutParams(fill));
         var page = new Fitted(this) { ContentDescription = "Close Cloudive" };
-        page.SetBackgroundColor(Android.Graphics.Color.Argb(110, 6, 18, 32));
         page.Click += (_, _) => Finish();
+        all.AddView(_page = page, new FrameLayout.LayoutParams(fill));
 
-        var panel = new LinearLayout(this) { Orientation = Orientation.Vertical, Clickable = true, Background = this.Rounded(Resource.Color.surface, 28, Resource.Color.line) };
-        panel.SetPadding(this.Dp(16), this.Dp(14), this.Dp(16), this.Dp(16));
+        // Turned sideways, there has to be space left for the panel.
+        var ball = Math.Min(this.Dp(210), (int)(Resources!.DisplayMetrics!.HeightPixels * 0.42));
+        page.AddView(_orb = new Orb(this) { Visibility = ViewStates.Gone }, new FrameLayout.LayoutParams(ball, ball, GravityFlags.Top | GravityFlags.CenterHorizontal) { TopMargin = this.Dp(8) });
+        _orb.Click += (_, _) => { if (_speaker.Talking) Interrupt(); else SetMuted(!_muted); };
+        _orb.Yields(0.92f);
 
-        var top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var panel = new LinearLayout(this) { Orientation = Orientation.Vertical, Clickable = true };
+        panel.SetPadding(this.Dp(14), this.Dp(8), this.Dp(14), this.Dp(14));
+        // Says that it can be pulled down.
+        panel.AddView(new View(this) { Background = this.Rounded(Resource.Color.line, 2) }, new LinearLayout.LayoutParams(this.Dp(34), this.Dp(4)) { Gravity = GravityFlags.CenterHorizontal, BottomMargin = this.Dp(8) });
+
+        var top = _top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         top.SetGravity(GravityFlags.CenterVertical);
         top.AddView(_icon = new SkyIcon(this), new LinearLayout.LayoutParams(this.Dp(42), this.Dp(42)) { RightMargin = this.Dp(10) });
         _state = this.Words("What would you like to know?", 17, bold: true);
@@ -103,7 +171,7 @@ public sealed class LockActivity : Activity, IAgentUi
         _microphone.Show(on: true, muted: false, "Microphone on", "Until you've asked something.");
         _microphone.Show(false);
 
-        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = this.Rounded(Resource.Color.haze, 24) };
+        var row = _row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = this.Rounded(Resource.Color.haze, 24) };
         row.SetGravity(GravityFlags.CenterVertical);
         row.SetPadding(this.Dp(16), this.Dp(3), this.Dp(4), this.Dp(3));
         _input = new EditText(this) { Hint = "Ask, or set a timer", Background = null, LongClickable = false, ImportantForAutofill = ImportantForAutofill.No };
@@ -121,27 +189,68 @@ public sealed class LockActivity : Activity, IAgentUi
             e.Handled = e.KeyCode is Keycode.Enter or Keycode.NumpadEnter;
             if (e.Handled) Send();
         };
-        _input.TextChanged += (_, _) => ShowButtons();
+        _input.TextChanged += (_, _) => Refresh();
         row.AddView(_input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
         row.AddView(_mic = this.Round(Resource.Drawable.ic_mic, "Talk instead", () => Listen(true), back: Resource.Color.haze));
+        row.AddView(_talk = this.Round(Resource.Drawable.ic_live, "Live: talk out loud", StartLive, back: Resource.Color.haze));
         row.AddView(_stop = this.Round(Resource.Drawable.ic_stop, "Stop", () => _session.Stop(), Resource.Color.coral, Resource.Color.haze));
         row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky));
         panel.AddView(row, this.Wide(top: 14));
-        panel.AddView(this.Push("Unlock for everything else", Unlock), this.Wide(top: 10));
-        ShowButtons();
+        panel.AddView(_unlock = this.Push("Unlock for everything else", Unlock), this.Wide(top: 10));
+        panel.AddView(_bar = new LiveBar(this), this.Wide());
+        _bar.MuteClicked += () => SetMuted(!_muted);
+        _bar.KeyboardClicked += () => { EndLive(); Type(); };
 
-        page.AddView(panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom)
-            { LeftMargin = this.Dp(8), RightMargin = this.Dp(8), BottomMargin = this.Dp(8) });
-        panel.Arrive(0, 60);
-        return page;
+        _panel = new Morph(this, panel, 28, fromBottom: true, full: true);
+        page.AddView(_panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom));
+        _panel.Pulled = down => _panel.Put(Moves.Y, Math.Max(0, down));
+        _panel.LetGo = speed =>
+        {
+            if (_panel.TranslationY > _panel.Height * 0.33f && speed > -300 || speed > 1400) Finish();
+            else _panel.Go(Moves.Y, 0, 420, 0.72f, speed: speed);
+        };
+        _panel.Put(Moves.Y, this.Dp(170));
+        _panel.Put(Moves.Alpha, 0);
+        _panel.Go(Moves.Y, 0, 300, 0.76f);
+        _panel.Go(Moves.Alpha, 1, 500, 1);
+        Refresh();
+        return all;
     }
 
-    private void ShowButtons()
+    /// <summary>Shows how things are now. In Live that's the light, two buttons, and what there is to read.</summary>
+    private void Refresh()
     {
-        var typed = _input.Text?.Trim().Length > 0;
+        var (typed, talking, listening) = (_input.Text?.Trim().Length > 0, _live && _speaker.Talking, !_live && _voice.Active);
+        _top.Show(!_live);
+        _state.Text = _working ? _doing : listening ? "I'm listening" : _question.Length > 0 ? "Answer" : "What would you like to know?";
+        _asked.Show(!_live && _asked.Text?.Length > 0);
+        // What's said out loud doesn't have to be read as well.
+        _answerScroll.Show(_answer.Text?.Length > 0 && !(_live && _settings.LiveTalks));
+        _answer.Gravity = _live ? GravityFlags.CenterHorizontal : GravityFlags.Start;
+        _answer.SetPadding(0, 0, 0, _live ? this.Dp(14) : 0);
+        _microphone.Show(listening);
+        _row.Show(!_live);
+        _unlock.Show(!_live);
         _send.Show(typed);
         _stop.Show(!typed && _working);
-        _mic.Show(!typed && !_working && !_voice.Active);
+        _mic.Show(!typed && !_working && !listening);
+        _talk.Show(!typed && !_working && !listening);
+
+        _bar.Show(_live);
+        _bar.Show(on: !_muted && (!talking || _settings.LiveInterrupts), _muted);
+        _orb.SetThere(_live);
+        _orb.StateDescription = talking ? "Talking" : _working ? "Thinking" : _muted ? "Muted" : _ready ? "Listening" : "Getting ready";
+        _orb.ContentDescription = talking ? "Interrupt" : _muted ? "Unmute the microphone" : "Mute the microphone";
+        _orb.SetThinking(_working && !talking);
+        _orb.SetDim(_muted && !talking);
+
+        _icon.Show(_working ? Weather.Windy : Weather.Calm);
+        _panel.SetLight(_live || listening || _working);
+        _sky.SetGlow(_settings.Glows && _working);
+        // Not in a conversation, which somebody holding the phone would keep ending by accident.
+        _page.Clickable = !_live;
+        if (_live || _working) Window!.AddFlags(WindowManagerFlags.KeepScreenOn);
+        else Window!.ClearFlags(WindowManagerFlags.KeepScreenOn);
     }
 
     // ----- asking
@@ -149,65 +258,186 @@ public sealed class LockActivity : Activity, IAgentUi
     private void Type()
     {
         _input.RequestFocus();
+        // That's for when this is only just opening. After Live, it has to be asked for.
         Window!.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateVisible);
+        _input.Post(() => { if (!_live) Window!.InsetsController?.Show(WindowInsets.Type.Ime()); });
     }
 
     private void Send()
     {
         if (_input.Text?.Trim() is not { Length: > 0 } text) return;
         _input.Text = "";
-        ((InputMethodManager)GetSystemService(InputMethodService)!).HideSoftInputFromWindow(_input.WindowToken, HideSoftInputFlags.None);
+        HideKeyboard();
         Ask(text);
     }
 
     private void Ask(string text)
     {
-        Listen(false);
+        if (!_live) Listen(false);
         _speaker.Hush();
         (_question, _spoken) = (text, false);
         _asked.Text = text;
-        _asked.Show(true);
-        _answerScroll.Show(false);
-        _ = _session.SubmitAsync(text, look: false);
+        _answer.Text = "";
+        Refresh();
+        _ = _session.SubmitAsync(_live ? CloudiveService.InLive(text, _settings.LiveTalks) : text, look: false);
     }
+
+    private void HideKeyboard() => ((InputMethodManager)GetSystemService(InputMethodService)!).HideSoftInputFromWindow(_input.WindowToken, HideSoftInputFlags.None);
 
     private void Listen(bool on)
     {
-        _main.RemoveCallbacksAndMessages(null);
         if (on && !PhoneListener.Allowed(this))
         {
-            Say("To talk to Cloudive, unlock the phone and allow the microphone first.");
+            Say(NoMicrophone);
             return;
         }
+        _ready = false;
         if (on)
         {
             // Otherwise it would hear itself.
             _speaker.Hush();
-            ((InputMethodManager)GetSystemService(InputMethodService)!).HideSoftInputFromWindow(_input.WindowToken, HideSoftInputFlags.None);
+            HideKeyboard();
             _voice.Start();
         }
         else _voice.Stop();
         _icon.SetLevel(0);
-        _microphone.Show(_voice.Active);
-        if (_voice.Active) _state.Text = "I'm listening";
-        else if (!_working) _state.Text = _question.Length > 0 ? "Answer" : "What would you like to know?";
-        ShowButtons();
-        if (_voice.Active) WaitForWords();
+        WaitForWords();
+        Refresh();
     }
+
+    private const string NoMicrophone = "To talk to Cloudive, unlock the phone and allow the microphone first.";
 
     /// <summary>A microphone that nobody is talking to shouldn't stay on.</summary>
     private void WaitForWords()
     {
-        _main.RemoveCallbacksAndMessages(null);
-        _main.PostDelayed(() => Listen(false), _settings.MicrophoneSeconds * 1000L);
+        _quiet.RemoveCallbacksAndMessages(null);
+        void After(long wait, Action then)
+        {
+            if (wait > 0) _quiet.PostDelayed(() =>
+            {
+                // Whoever is in the middle of a sentence gets to finish it.
+                if (_speaking) _quiet.PostDelayed(then, 5000);
+                else then();
+            }, wait);
+        }
+        if (!_live)
+        {
+            if (_voice.Active) After(_settings.MicrophoneSeconds * 1000L, () => Listen(false));
+            return;
+        }
+        // However long it takes to think or talk, that's not the person being quiet.
+        if (_working || _speaker.Talking) return;
+        if (!_muted) After(_settings.LiveMuteSeconds * 1000L, () => SetMuted(true));
+        After(_settings.LiveEndsAfterMinutes * 60_000L, Finish);
     }
 
     private void Say(string text)
     {
         _answer.TextFormatted = this.Written(text);
-        _answerScroll.Show(true);
         _answerScroll.ScrollTo(0, 0);
+        Refresh();
         _answer.Reveal();
+    }
+
+    // ----- a spoken conversation
+
+    private void StartLive()
+    {
+        if (_live) return;
+        if (!PhoneListener.Allowed(this))
+        {
+            Say(NoMicrophone);
+            return;
+        }
+        Listen(false);
+        _speaker.Hush();
+        HideKeyboard();
+        (_live, _muted, _saying) = (true, false, "");
+        _answer.Text = "";
+        _speaker.PauseOthers(_settings.LivePausesSounds);
+        ListenLive();
+    }
+
+    /// <summary>Goes back to the panel to type in, with what was said last.</summary>
+    private void EndLive()
+    {
+        (_live, _muted) = (false, false);
+        _speaker.Hush();
+        _speaker.PauseOthers(false);
+        Listen(false);
+    }
+
+    private void ListenLive()
+    {
+        if (!_live) return;
+        Hear();
+        WaitForWords();
+        Refresh();
+    }
+
+    /// <summary>Turns the microphone on, unless they muted it, it would hear itself, or something else is on the screen.</summary>
+    private void Hear()
+    {
+        if (!_live || !_there || _muted || _voice.Active || _speaker.Talking && !_settings.LiveInterrupts) return;
+        _ready = false;
+        _voice.Start();
+    }
+
+    private void SetMuted(bool on)
+    {
+        if (!_live || _muted == on) return;
+        _muted = on;
+        if (on)
+        {
+            _voice.Stop();
+            if (!_speaker.Talking) _orb.SetLevel(0);
+            // They weren't finished, so it won't be sent.
+            _asked.Text = _question;
+        }
+        ListenLive();
+    }
+
+    private void SayLive(string text)
+    {
+        // Otherwise it would hear itself.
+        if (_settings.LiveTalks && !_settings.LiveInterrupts) _voice.Stop();
+        if (_settings.LiveTalks)
+        {
+            _saying = text;
+            _speaker.Say(text, () => { StopTalking(); Answered(); });
+            ListenLive();
+        }
+        else Answered();
+    }
+
+    private void Answered()
+    {
+        if (_settings.LiveMutesAfterAnswer) SetMuted(true);
+        ListenLive();
+    }
+
+    /// <summary>Whatever was heard up to now may have been Cloudive itself, so listening starts over after this.</summary>
+    private void StopTalking()
+    {
+        _speaker.Hush();
+        _voice.Stop();
+        _saying = "";
+        _orb.SetLevel(0);
+    }
+
+    private void Interrupt()
+    {
+        StopTalking();
+        ListenLive();
+    }
+
+    /// <summary>What the person said, if Cloudive may have been talking as well. In that case it stops.</summary>
+    private string Theirs(string heard)
+    {
+        if (!_live || _saying.Length == 0) return heard;
+        // They're still talking, so it goes on listening to the same sentence.
+        if (_speaker.Talking) _speaker.Hush();
+        return TalkingOver.Without(heard, _saying);
     }
 
     private void Unlock() => (GetSystemService(KeyguardService) as KeyguardManager)?.RequestDismissKeyguard(this, new Unlocking(this));
@@ -232,16 +462,36 @@ public sealed class LockActivity : Activity, IAgentUi
         Finish();
     }
 
+    protected override void OnStart()
+    {
+        base.OnStart();
+        _there = true;
+        Hear();
+    }
+
     protected override void OnStop()
     {
         base.OnStop();
+        _there = false;
         // The clock app comes and goes when it's given a timer. Anything else means that they've moved on.
         if (!_working) Finish();
+        else _voice.Stop();
+    }
+
+    public override void Finish()
+    {
+        // This can take a while to go, and nobody should be heard until then.
+        _live = false;
+        _quiet.RemoveCallbacksAndMessages(null);
+        _voice?.Stop();
+        _speaker?.Hush();
+        base.Finish();
     }
 
     protected override void OnDestroy()
     {
-        _main.RemoveCallbacksAndMessages(null);
+        _quiet.RemoveCallbacksAndMessages(null);
+        _beat.RemoveCallbacksAndMessages(null);
         if (_away is not null) UnregisterReceiver(_away);
         _voice?.Stop();
         _speaker?.Dispose();
@@ -256,24 +506,28 @@ public sealed class LockActivity : Activity, IAgentUi
 
     // ----- what the agent has to say
 
-    private void OnMain(Action action) => RunOnUiThread(() => { if (!IsDestroyed) action(); });
+    private void OnMain(Action action) => RunOnUiThread(() => { if (!IsFinishing && !IsDestroyed) action(); });
 
     void IAgentUi.Status(AgentStatus status) => OnMain(() =>
     {
-        _working = status.Phase != AgentPhase.Idle;
-        _state.Text = _working ? status.Text : _question.Length > 0 ? "Answer" : "What would you like to know?";
-        _icon.Show(_working ? Weather.Windy : Weather.Calm);
-        if (_working) Window!.AddFlags(WindowManagerFlags.KeepScreenOn);
-        else Window!.ClearFlags(WindowManagerFlags.KeepScreenOn);
-        ShowButtons();
+        (_working, _doing) = (status.Phase != AgentPhase.Idle, status.Text);
+        WaitForWords();
+        Refresh();
     });
     void IAgentUi.Say(string text) => OnMain(() => Say(text));
     void IAgentUi.Answer(string text) => OnMain(() =>
     {
         Say(text);
-        if (_settings.ReadsAloud == ReadsAloud.Always || _spoken && (_settings.ReadsAloud == ReadsAloud.WhenSpokenTo || _settings.Opens == OpensAs.Live)) _speaker.Say(AnswerText.Plain(text));
+        // They can get another message in just before this.
+        if (_session.Running) return;
+        if (_live) SayLive(AnswerText.Plain(text));
+        else if (_settings.ReadsAloud == ReadsAloud.Always || _spoken && _settings.ReadsAloud == ReadsAloud.WhenSpokenTo) _speaker.Say(AnswerText.Plain(text));
     });
-    void IAgentUi.Fail(string message) => OnMain(() => Say(message));
+    void IAgentUi.Fail(string message) => OnMain(() =>
+    {
+        Say(message);
+        if (_live) SayLive(message);
+    });
     // Within the limits there's nothing to ask about or point at.
     Task<bool> IAgentUi.ConfirmAsync(string question, CancellationToken ct) => Task.FromResult(false);
     void IAgentUi.Point(Px screenPosition, string label) { }
