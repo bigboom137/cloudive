@@ -61,6 +61,12 @@ internal static class Motion
         return view;
     }
 
+    /// <summary>A small vibration, unless the person has turned those off.</summary>
+    public static void Buzz(this View view, FeedbackConstants kind)
+    {
+        if (PhoneSettings.Current.Vibrates) view.PerformHapticFeedback(kind);
+    }
+
     /// <summary>Draws a view again before long: for motion that never ends, where every frame the screen can show would waste the battery.</summary>
     public static void Again(this View view, int framesPerSecond = 30) => view.PostInvalidateDelayed(1000 / framesPerSecond);
 

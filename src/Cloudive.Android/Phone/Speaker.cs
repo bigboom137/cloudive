@@ -18,6 +18,8 @@ internal sealed class Speaker(Context context) : IDisposable
     private Action? _done;
 
     public bool Talking { get; private set; }
+    /// <summary>1 is the voice's usual speed.</summary>
+    public float Speed { get; set; } = 1;
     /// <summary>Raised with each word, for something on the screen to move along with.</summary>
     public event Action? Word;
     public event Action? Changed;
@@ -54,6 +56,7 @@ internal sealed class Speaker(Context context) : IDisposable
         if (_waiting.Length == 0) return;
         var use = new AudioAttributes.Builder().SetUsage(AudioUsageKind.Assistant)!.SetContentType(AudioContentType.Speech)!.Build()!;
         _voice!.SetAudioAttributes(use);
+        _voice.SetSpeechRate(Speed);
         // Music gets quieter in the meantime.
         _focus = new AudioFocusRequestClass.Builder(AudioFocus.GainTransientMayDuck).SetAudioAttributes(use)!.Build();
         if (_focus is not null) _audio.RequestAudioFocus(_focus);
@@ -75,6 +78,23 @@ internal sealed class Speaker(Context context) : IDisposable
             text = text[(end + 1)..];
         }
         yield return text;
+    }
+
+    private AudioFocusRequestClass? _quiet;
+
+    /// <summary>Has whatever else is playing wait, for as long as this is on.</summary>
+    public void PauseOthers(bool on)
+    {
+        if (on == _quiet is not null) return;
+        if (!on)
+        {
+            _audio.AbandonAudioFocusRequest(_quiet!);
+            _quiet = null;
+            return;
+        }
+        var use = new AudioAttributes.Builder().SetUsage(AudioUsageKind.Assistant)!.SetContentType(AudioContentType.Speech)!.Build()!;
+        _quiet = new AudioFocusRequestClass.Builder(AudioFocus.GainTransient).SetAudioAttributes(use)!.Build();
+        if (_quiet is not null) _audio.RequestAudioFocus(_quiet);
     }
 
     private void Release()
@@ -113,6 +133,7 @@ internal sealed class Speaker(Context context) : IDisposable
     public void Dispose()
     {
         Hush();
+        PauseOthers(false);
         _voice?.Shutdown();
         (_voice, _ready) = (null, false);
     }

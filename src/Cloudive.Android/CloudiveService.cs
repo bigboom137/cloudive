@@ -35,7 +35,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private Watcher? _watcher;
     private Speaker _speaker = null!;
     private Android.Graphics.Bitmap? _picture;
-    private bool _live, _wantsLive, _asked, _freezing, _summoning, _recap, _pictureForChat, _growing;
+    private bool _live, _muted, _spoken, _wantsLive, _asked, _freezing, _summoning, _recap, _pictureForChat, _growing;
     /// <summary>When something was last said, so that an old chat isn't gone on with by accident.</summary>
     private long _usedAt;
     private string _lastAnswer = "";
@@ -74,7 +74,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
             _main.PostDelayed(() => { if (_speaker.Talking) _overlay.SetLevel(0.2); }, 130);
         };
         _speaker.Failed += message => Android.Widget.Toast.MakeText(this, message, Android.Widget.ToastLength.Long)!.Show();
-        _voice.Heard += text => { _overlay.Echo(text, finished: true); Submit(text); };
+        _voice.Heard += text => { _overlay.Echo(text, finished: true); Submit(text); _spoken = true; };
         _voice.Hearing += text => _overlay.Echo(text, finished: false);
         _voice.StopHeard += () =>
         {
@@ -143,7 +143,12 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.Asked += AskAboutCircle;
         _overlay.SearchClicked += look => Open(new Intent(Intent.ActionView, Android.Net.Uri.Parse("https://www.google.com/search?q=" + Uri.EscapeDataString(look))));
         _overlay.PictureDropped += () => SetPicture(null);
-        _overlay.OrbClicked += () => { if (_speaker.Talking) ListenLive(); };
+        _overlay.OrbClicked += () =>
+        {
+            if (_speaker.Talking || _muted) ListenLive();
+            else if (!_session.Running) MuteLive();
+        };
+        _overlay.Quieted += MuteLive;
         _overlay.ReadAloudChanged += on => { if (on) _speaker.Say(AnswerText.Plain(_lastAnswer)); else _speaker.Hush(); };
         _overlay.Left += () => { if (!_live && !ChatActivity.Visible) _speaker.Hush(); };
         _overlay.Raised += GrowIntoChat;
@@ -365,7 +370,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         else Send(text, $"{text}\n\n(I'm in Cloudive's own app, so there's no screenshot with this. If you need to see or do something on the phone, open an app or take a screenshot.)", look: false);
     }
 
-    /// <summary>Throws away what's more than 30 days old, now and then for as long as this runs.</summary>
+    /// <summary>Throws away what's too old, now and then for as long as this runs.</summary>
     private void Tidy()
     {
         if (Current != this) return;
@@ -374,7 +379,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     }
 
     /// <summary>The light around the screen, except in the app, which says itself that it's thinking.</summary>
-    private void ShowGlow() => _overlay.Sky.SetGlow(!_options.ShowMe && (_phase == AgentPhase.Acting || _phase == AgentPhase.Thinking && !ChatActivity.Visible));
+    private void ShowGlow() => _overlay.Sky.SetGlow(_settings.Glows && !_options.ShowMe && (_phase == AgentPhase.Acting || _phase == AgentPhase.Thinking && !ChatActivity.Visible));
     private AgentPhase _phase = AgentPhase.Idle;
 
     // ----- a spoken conversation
@@ -384,8 +389,9 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         if (_live == on) return;
         if (!on)
         {
-            _live = false;
+            (_live, _muted) = (false, false);
             _speaker.Hush();
+            _speaker.PauseOthers(false);
             _voice.Stop();
             _overlay.SetLive(false);
             _overlay.SetVoice(false, false);
@@ -402,6 +408,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         {
             _voice.Stop();
             _live = true;
+            _speaker.PauseOthers(_settings.LivePausesSounds);
             _overlay.SetLive(true);
             ListenLive();
         }
@@ -410,6 +417,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private void ListenLive()
     {
         if (!_live) return;
+        _muted = false;
         _speaker.Hush();
         _overlay.SetLevel(0);
         _overlay.BackToLive();
@@ -417,13 +425,27 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _voice.Start();
     }
 
+    /// <summary>Stops listening until the light is tapped. What was said so far stays part of the conversation.</summary>
+    private void MuteLive()
+    {
+        if (!_live || _muted) return;
+        _muted = true;
+        _voice.Stop();
+        _overlay.Mute();
+    }
+
     private void SayLive(string text)
     {
         // Otherwise it would hear itself.
         _voice.Stop();
+        _muted = false;
         _overlay.BackToLive();
         _overlay.LiveSays("Tap the light to interrupt", text, theirs: false);
-        _speaker.Say(text, ListenLive);
+        _speaker.Say(text, () =>
+        {
+            if (_settings.LiveMutesAfterAnswer) MuteLive();
+            else ListenLive();
+        });
     }
 
     /// <param name="aside">What the AI is told as well, but nobody has to read again.</param>
@@ -449,7 +471,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     /// <param name="shown">What the picture is of, for the chat.</param>
     private void Send(string said, string text, Shot? picture = null, Android.Graphics.Bitmap? shown = null, bool look = true)
     {
-        _asked = picture is not null;
+        (_asked, _spoken) = (picture is not null, false);
         if (_recap && Chats.Current.Turns.Count > 0) text = $"(We talked before, but you can't see that any more. This is what was said:)\n\n{Chats.Current.Recap()}\n\n(And now:)\n\n{text}";
         _recap = false;
         _usedAt = SystemClock.ElapsedRealtime();
@@ -492,6 +514,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         }
         else
         {
+            // Otherwise it would hear itself.
+            _speaker.Hush();
             _overlay.SetVoice(true, ready: false, aside);
             _voice.Start();
         }
@@ -555,6 +579,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private void ApplySettings()
     {
         _options.Speed = _settings.Speed;
+        _options.MaxSteps = _settings.MostSteps;
+        _speaker.Speed = _settings.TalkingSpeed / 100f;
         _options.Guard = new RiskGuard(_settings.AskBefore.Split(','));
         _options.ResumeAfter = _settings.ResumeAfterSeconds > 0 ? TimeSpan.FromSeconds(_settings.ResumeAfterSeconds) : null;
     }
@@ -611,7 +637,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _session.Reset();
         _voice.Stop();
         _speaker.Dispose();
-        _live = false;
+        (_live, _muted) = (false, false);
         _overlay.Remove();
         _island.Dispose();
         if (_watcher is not null) UnregisterReceiver(_watcher);
@@ -637,7 +663,11 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         // The person can get another message in just before this.
         if (_session.Running) _overlay.Sky.Say(text);
         else if (_live && !Locked) SayLive(AnswerText.Plain(text));
-        else if (!ChatActivity.Visible || Locked) _overlay.ShowAnswer();
+        else if (!ChatActivity.Visible || Locked)
+        {
+            _overlay.ShowAnswer();
+            if (_overlay.ShowsAnswer && (_settings.ReadsAloud == ReadsAloud.Always || _settings.ReadsAloud == ReadsAloud.WhenSpokenTo && _spoken)) _speaker.Say(AnswerText.Plain(text));
+        }
     });
     void IAgentUi.Fail(string message)
     {

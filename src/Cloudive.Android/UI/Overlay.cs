@@ -16,8 +16,6 @@ namespace Cloudive.UI;
 /// </summary>
 internal sealed class Overlay : ICurtain
 {
-    /// <summary>How long the microphone stays on when nobody says anything.</summary>
-    private const long Patience = 20_000;
     /// <summary>How soon after a touch the shortcut follows, if that touch was part of the shortcut.</summary>
     private const long Moment = 1500;
 
@@ -36,7 +34,7 @@ internal sealed class Overlay : ICurtain
     private string _status = "", _lastAnswer = "", _question = "";
     private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed, _away;
     private int _lifted;
-    private bool _live, _circled;
+    private bool _live, _circled, _muted, _talking;
     private string _note = "";
     private string? _look;
     private long _takenOverAt = -Moment, _backAt = -Moment;
@@ -54,6 +52,8 @@ internal sealed class Overlay : ICurtain
     /// <summary>The panel has closed.</summary>
     public event Action? Left;
     public event Action? PictureDropped, OrbClicked, Raised;
+    /// <summary>In a conversation, nobody has said anything for as long as the microphone should wait.</summary>
+    public event Action? Quieted;
     /// <summary>Something other than the pill was touched, by the person or by the agent.</summary>
     /// <summary>Says whether it was certainly a finger. If not, it may have been the agent.</summary>
     public event Action<bool>? TouchedOutside;
@@ -116,6 +116,8 @@ internal sealed class Overlay : ICurtain
         _sheet.Dismissed += Dismiss;
         _sheet.ReplyClicked += () =>
         {
+            // The button to stop it goes away along with the answer.
+            ReadAloudChanged?.Invoke(false);
             if (!_circled) Compose();
             else
             {
@@ -193,6 +195,8 @@ internal sealed class Overlay : ICurtain
     private bool Aside => _pillLayer.There || _watchLayer.There;
     /// <summary>Whether the panel is up, and mustn't be replaced by one in other colors.</summary>
     public bool Open => _shows != SheetShows.Nothing;
+    /// <summary>Whether an answer is there to be read.</summary>
+    public bool ShowsAnswer => _shows == SheetShows.Answer && !_away;
 
     private bool Locked => _context.GetSystemService(Context.KeyguardService) is Android.App.KeyguardManager { IsKeyguardLocked: true };
 
@@ -317,10 +321,11 @@ internal sealed class Overlay : ICurtain
     public void SetLive(bool on)
     {
         if (_live == on) return;
-        _live = on;
+        (_live, _muted, _talking) = (on, false, false);
         if (on)
         {
             (_circled, _shows) = (false, SheetShows.Live);
+            _sheet.SetLight("Mute the microphone", dim: false);
             _sheet.SetLive("Getting ready", "", theirs: false);
         }
         else if (_shows == SheetShows.Live) _shows = SheetShows.Nothing;
@@ -331,7 +336,23 @@ internal sealed class Overlay : ICurtain
     public void LiveSays(string state, string words, bool theirs)
     {
         if (!_live) return;
+        // However long it takes to say it, that's not the person being quiet.
+        (_talking, _muted) = (!theirs, false);
         _sheet.SetLive(state, words, theirs);
+        _sheet.SetLight(theirs ? "Mute the microphone" : "Tap to interrupt", dim: false);
+        WaitForWords();
+    }
+
+    /// <summary>The conversation goes on, but nobody is listening until the light is tapped.</summary>
+    public void Mute()
+    {
+        if (!_live) return;
+        (_muted, _talking) = (true, false);
+        SetHearing(false);
+        SetLevel(0);
+        _sheet.SetLive("Muted. Tap the light to talk", "", theirs: true);
+        _sheet.SetLight("Unmute the microphone", dim: true);
+        BackToLive();
         WaitForWords();
     }
 
@@ -464,6 +485,15 @@ internal sealed class Overlay : ICurtain
         if (!on) _speaking = false;
         if (_live)
         {
+            // It was only just told to stop, so this comes from before that.
+            if (ready && (_muted || _talking)) return;
+            if (!ready && (_muted || _talking))
+            {
+                (_muted, _talking) = (false, false);
+                _sheet.SetLive("Getting ready", "", theirs: true);
+                _sheet.SetLight("Mute the microphone", dim: false);
+                WaitForWords();
+            }
             if (on && ready && !Busy && _shows == SheetShows.Live) _sheet.SetLive("Listening", "", theirs: true);
             Refresh();
             return;
@@ -523,14 +553,19 @@ internal sealed class Overlay : ICurtain
     private void WaitForWords()
     {
         _quiet.RemoveCallbacksAndMessages(null);
-        if (!_listening || Busy) return;
+        if (!_listening || Busy || _talking) return;
         // Only words count: speech recognition takes all kinds of sounds for someone starting to speak. But whoever is in
         // the middle of a sentence gets to finish it.
-        _quiet.PostDelayed(() =>
+        void After(long wait, Action then)
         {
-            if (_speaking) _quiet.PostDelayed(() => VoiceChanged?.Invoke(false), Patience / 4);
-            else VoiceChanged?.Invoke(false);
-        }, _live ? 3 * Patience : Patience);
+            if (wait > 0) _quiet.PostDelayed(() =>
+            {
+                if (_speaking) _quiet.PostDelayed(then, 5000);
+                else then();
+            }, wait);
+        }
+        if (_live && !_muted) After(_settings.LiveMuteSeconds * 1000L, () => Quieted?.Invoke());
+        After(_live ? _settings.LiveEndsAfterMinutes * 60_000L : _settings.MicrophoneSeconds * 1000L, () => VoiceChanged?.Invoke(false));
     }
 
     // ----- showing it
@@ -591,7 +626,7 @@ internal sealed class Overlay : ICurtain
 
         if (going && !_island.HasRoom)
         {
-            _pill.Show(_leaving && !Busy ? null : _phase, text, _listening, _speaking);
+            _pill.Show(_leaving && !Busy ? null : _phase, text, _listening && !_muted, _speaking);
             if (!_dragging) PlacePill();
             if (_pillLayer.Come())
             {

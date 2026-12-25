@@ -5,7 +5,8 @@ namespace Cloudive.Phone;
 /// <summary>The chat that's going on, and the ones before it. Everything here has to be called on the main thread.</summary>
 internal static class Chats
 {
-    private static readonly ChatLog Log = new(System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "chats"), () => DateTimeOffset.Now);
+    private static readonly ChatLog Log = new(System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "chats"), () => DateTimeOffset.Now,
+        () => PhoneSettings.Current.KeepChatsDays is > 0 and var days ? TimeSpan.FromDays(days) : null);
 
     /// <summary>Empty until something is said in it.</summary>
     public static Chat Current { get; private set; } = new();

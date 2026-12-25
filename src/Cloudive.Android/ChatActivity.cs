@@ -440,8 +440,7 @@ public sealed class ChatActivity : Activity
             _list.AddView(row, this.Wide(top: 2));
         }
         var note = this.Words(!PhoneSettings.Current.KeepsChats ? "Chats aren't being saved. You can change that in Cloudive's settings."
-            : chats.Count == 0 ? "Your chats will be here. They're saved on this phone, and each message is deleted after 30 days."
-            : "Saved on this phone. Each message is deleted after 30 days.", 13, Resource.Color.text_quiet);
+            : $"{(chats.Count == 0 ? "Your chats will be here. They're saved on this phone" : "Saved on this phone")}{(PhoneSettings.Current.KeepChatsDays is > 0 and var days ? $", and each message is deleted after {days} days." : " until you delete them.")}", 13, Resource.Color.text_quiet);
         note.SetPadding(this.Dp(10), this.Dp(18), this.Dp(10), this.Dp(8));
         _list.AddView(note);
         if (chats.Count > 0) _list.AddView(this.Push("Delete all chats", () => Confirm("Delete all chats?", "This can't be undone.", () =>

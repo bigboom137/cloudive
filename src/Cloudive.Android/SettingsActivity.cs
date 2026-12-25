@@ -16,7 +16,7 @@ using Cloudive.UI;
 
 namespace Cloudive;
 
-/// <summary>What opens from the app's icon: getting Cloudive turned on, and its settings.</summary>
+/// <summary>What opens from the app's icon: getting Cloudive turned on, and its settings, in tabs.</summary>
 [Activity(Name = "app.cloudive.android.SettingsActivity", Label = "Cloudive", MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTask,
     WindowSoftInputMode = SoftInput.AdjustResize, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden)]
 public sealed class SettingsActivity : Activity
@@ -29,10 +29,10 @@ public sealed class SettingsActivity : Activity
     private readonly Dictionary<string, string> _keys = [];
     private readonly Dictionary<string, ProviderSettings> _entered = [];
     private readonly CancellationTokenSource _closed = new();
-    private LinearLayout _setup = null!, _open = null!, _assist = null!, _floating = null!, _connection = null!, _keyPart = null!, _pcPart = null!, _pairing = null!;
+    private LinearLayout _setup = null!, _open = null!, _assist = null!, _floating = null!, _connection = null!, _next = null!, _keyPart = null!, _pcPart = null!, _pairing = null!;
     private TextView _state = null!, _assistNote = null!, _keyNote = null!, _modelNote = null!, _pcNote = null!;
     private Button _setAssist = null!, _getKey = null!, _loadModels = null!, _pair = null!, _unpair = null!, _save = null!;
-    private Spinner _provider = null!, _coordinates = null!, _speed = null!, _resume = null!, _opens = null!, _keeps = null!, _newChat = null!;
+    private Spinner _provider = null!, _coordinates = null!;
     private EditText _key = null!, _model = null!, _address = null!, _askBefore = null!, _instructions = null!, _pcAddress = null!, _pcCode = null!;
     private ProviderSettings _shown = null!;
 
@@ -41,8 +41,19 @@ public sealed class SettingsActivity : Activity
     private View _strip = null!;
     private bool _filled, _saveThere;
 
-    private static readonly int[] ResumeSeconds = [0, 3, 10];
-    private static readonly int[] NewChatMinutes = [5, 15, 30, 60, 180, 480, 0];
+    private enum Tab { General, AI, Voice, Tasks, Chats }
+
+    private readonly LinearLayout[] _pages = new LinearLayout[Enum.GetValues<Tab>().Length];
+    private readonly Button[] _tabs = new Button[Enum.GetValues<Tab>().Length];
+    private ScrollView _scroll = null!;
+    private FrameLayout _bar = null!;
+    private View _barBack = null!, _barPlace = null!;
+    private Tab _tab;
+    private Speaker? _sample;
+
+    /// <summary>A setting that's chosen from a list or switched on and off, by its place in the list.</summary>
+    private sealed record Setting(Func<int> Shown, Action<int> Show, Func<int> Saved, Action<int> Save);
+    private readonly List<Setting> _choices = [];
 
     /// <summary>Whether Cloudive is turned on, though Android may still be about to start it.</summary>
     private bool TurnedOn() => CloudiveService.Current is not null
@@ -75,10 +86,19 @@ public sealed class SettingsActivity : Activity
         name.AddView(this.Words("Cloudive", 32, bold: true));
         name.AddView(_state = this.Words("", 15));
         title.AddView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
-        page.AddView(title, this.Wide(top: 44, bottom: 26));
+        page.AddView(title, this.Wide(top: 44, bottom: 18));
+
+        // Its place in the page. The tabs themselves lie over that, so that they can stay when the rest is scrolled away.
+        page.AddView(_barPlace = new View(this), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, this.Dp(BarHeight)) { BottomMargin = this.Dp(10) });
+        foreach (var tab in Enum.GetValues<Tab>())
+        {
+            _pages[(int)tab] = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            page.AddView(_pages[(int)tab], this.Wide());
+        }
+        var (general, ai, voice, tasks, chats) = (_pages[0], _pages[1], _pages[2], _pages[3], _pages[4]);
 
         // Android turns Cloudive on along with its shortcut, so choosing one is all there is to do.
-        _setup = Card(page, "Turn it on");
+        _setup = Card(general, "Turn it on");
         Step(1, "Open Accessibility settings and choose Cloudive. It may be under Downloaded or Installed apps.");
         Step(2, "Tap the words Cloudive shortcut, rather than the switch beside them, and allow it.");
         Step(3, "Tick Volume keys or Accessibility gesture. That's how you'll open Cloudive.");
@@ -86,7 +106,11 @@ public sealed class SettingsActivity : Activity
         _setup.AddView(Note("If Android says this setting is restricted, or that the app was denied access: open App info below, tap ⋮ at the top, choose Allow restricted settings, then come back and try again."), this.Wide(top: 12));
         _setup.AddView(this.Push("App info", OpenAppInfo), this.Wide(top: 8));
 
-        _open = Card(page, "Open it from anywhere");
+        _next = Card(general, "Next, choose your AI");
+        _next.AddView(this.Words("Cloudive is on, but it has no AI to do the work yet."), this.Wide());
+        _next.AddView(this.Push("Choose an AI", () => Select(Tab.AI), primary: true), this.Wide(top: 14));
+
+        _open = Card(general, "Open it from anywhere");
         _open.AddView(this.Words("Cloudive stays off your screen until you use the shortcut you ticked in Accessibility settings, or hold the power button:"), this.Wide());
         Way("Volume keys", "Press and hold both.");
         Way("Accessibility gesture", "Swipe up from the bottom of the screen with two fingers.");
@@ -100,15 +124,19 @@ public sealed class SettingsActivity : Activity
         _floating.AddView(this.Words("Want the floating button gone?", 15, bold: true));
         _floating.AddView(Note("Android is keeping a Cloudive button on your screen. Change the shortcut: tick Volume keys or Accessibility gesture first, and then untick Accessibility button."));
         _open.AddView(_floating, this.Wide(top: 10));
-        Label(_open, "When it opens");
-        _open.AddView(_opens = Choice(["Ready to type", "Listening", "Circle to search", "Live: a spoken conversation"]), this.Wide());
+        Pick(_open, "When it opens", ["Ready to type", "Listening", "Circle to search", "Live: a spoken conversation"], () => (int)_settings.Opens, at => _settings.Opens = (OpensAs)at);
         _open.AddView(Note("Circle to search and Live are also buttons in the panel, and you can circle something as soon as it opens to type or listen. For Circle to search from anywhere, you can add its tile to Quick Settings too."), this.Wide(top: 6));
         _open.AddView(this.Push("Try it now", () => CloudiveService.Current?.Summon(), primary: true), this.Wide(top: 14));
         _open.AddView(this.Push("Change the shortcut", OpenAccessibility), this.Wide(top: 8));
 
-        var ai = Card(page, "Your AI");
-        ai.AddView(_provider = Choice(_settings.Providers.Select(p => p.Name)), this.Wide(top: 4));
-        ai.AddView(_pcPart = new LinearLayout(this) { Orientation = Orientation.Vertical }, this.Wide());
+        var feel = Card(general, "Look and feel");
+        Toggle(feel, "Light around the screen", "While it works. Without it, the strip at the top still shows that it's working.", () => _settings.Glows, on => _settings.Glows = on);
+        Toggle(feel, "Vibration", "A small one, such as when the panel opens.", () => _settings.Vibrates, on => _settings.Vibrates = on);
+        general.AddView(this.Words($"Version {PackageManager!.GetPackageInfo(PackageName!, (PackageInfoFlags)0)!.VersionName}", 13, Resource.Color.text_quiet), this.Wide(top: 4));
+
+        var your = Card(ai, "Your AI");
+        your.AddView(_provider = Choice(_settings.Providers.Select(p => p.Name)), this.Wide(top: 4));
+        your.AddView(_pcPart = new LinearLayout(this) { Orientation = Orientation.Vertical }, this.Wide());
         _pcPart.AddView(_pcNote = this.Words(""), this.Wide(top: 10));
         _pcPart.AddView(_pairing = new LinearLayout(this) { Orientation = Orientation.Vertical }, this.Wide());
         Label(_pairing, "Address");
@@ -119,48 +147,90 @@ public sealed class SettingsActivity : Activity
         _pcCode.Hint = "K7QM-2XPA";
         _pairing.AddView(_pair = this.Push("Connect", Pair, primary: true), this.Wide(top: 12));
         _pcPart.AddView(_unpair = this.Push("Disconnect", Unpair), this.Wide(top: 10));
-        ai.AddView(_keyPart = new LinearLayout(this) { Orientation = Orientation.Vertical }, this.Wide());
+        your.AddView(_keyPart = new LinearLayout(this) { Orientation = Orientation.Vertical }, this.Wide());
         Label(_keyPart, "API key");
         _keyPart.AddView(_key = Field(InputTypes.ClassText | InputTypes.TextVariationPassword), this.Wide());
         _keyPart.AddView(_keyNote = Note("Encrypted on this phone. The provider bills you for usage, separately from any chat subscription."), this.Wide(top: 6));
         _keyPart.AddView(_getKey = this.Push("Get a key", () => { if (_shown.KeyPage is { } page) Open(new Intent(Intent.ActionView, Android.Net.Uri.Parse(page))); }), this.Wide(top: 8));
-        Label(ai, "Model");
-        ai.AddView(_model = Field(InputTypes.ClassText | InputTypes.TextVariationVisiblePassword), this.Wide());
-        ai.AddView(_modelNote = Note("It has to be able to see images and use tools."), this.Wide(top: 6));
-        ai.AddView(_loadModels = this.Push("Check key and list models", LoadModels), this.Wide(top: 8));
-        ai.AddView(_connection = new LinearLayout(this) { Orientation = Orientation.Vertical }, this.Wide());
+        Label(your, "Model");
+        your.AddView(_model = Field(InputTypes.ClassText | InputTypes.TextVariationVisiblePassword), this.Wide());
+        your.AddView(_modelNote = Note("It has to be able to see images and use tools."), this.Wide(top: 6));
+        your.AddView(_loadModels = this.Push("Check key and list models", LoadModels), this.Wide(top: 8));
+        your.AddView(_connection = new LinearLayout(this) { Orientation = Orientation.Vertical }, this.Wide());
         Label(_connection, "Web address");
         _connection.AddView(_address = Field(InputTypes.ClassText | InputTypes.TextVariationUri), this.Wide());
         Label(_connection, "How the model gives positions");
         _connection.AddView(_coordinates = Choice(["Pixels (Claude, GPT and most others)", "0 to 1000 grid (Gemini, Qwen)"]), this.Wide());
         _connection.AddView(Note("If taps land in the wrong place, try the other one."), this.Wide(top: 6));
 
-        var works = Card(page, "How it works");
-        Label(works, "Speed");
-        works.AddView(_speed = Choice(["Deliberate: thinks more, easier to follow", "Balanced", "Fast: thinks less, moves quickly"]), this.Wide());
-        Label(works, "When you touch the screen");
-        works.AddView(_resume = Choice(["Pause until I tap Carry on", "Carry on after 3 seconds", "Carry on after 10 seconds"]), this.Wide());
-        Label(works, "Always ask before tapping buttons that say");
-        works.AddView(_askBefore = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine), this.Wide());
-        works.AddView(Note("Words or phrases, separated by commas. The AI is also told to ask before anything with lasting effects."), this.Wide(top: 6));
-        Label(works, "Standing instructions");
-        works.AddView(_instructions = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences), this.Wide());
-        works.AddView(Note("For example: use Firefox, not Chrome. Reply to messages in Spanish."), this.Wide(top: 6));
+        ai.AddView(this.Words("What gets sent", 14, bold: true), this.Wide(top: 10));
+        ai.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it. Chats are saved on this phone only. If you go on with an old one, the AI gets what was said in it again.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
 
-        Label(works, "Save your chats");
-        works.AddView(_keeps = Choice(["For 30 days, on this phone", "No, and delete the saved ones"]), this.Wide());
-        Label(works, "Start a new chat after");
-        works.AddView(_newChat = Choice(["5 quiet minutes", "15 quiet minutes", "30 quiet minutes", "1 quiet hour", "3 quiet hours", "8 quiet hours", "Only when I ask for one"]), this.Wide());
-        works.AddView(Note("When you open the panel after that long without a word. The old one stays in your chats, where you can go on with it."), this.Wide(top: 6));
-        works.AddView(this.Push("Open your chats", () => StartActivity(new Intent(this, typeof(ChatActivity)))), this.Wide(top: 10));
+        var live = Card(voice, "Live");
+        live.AddView(Note("A spoken conversation, which you start from the panel. When the microphone is muted, the light dims. Tap it to talk again, or tap it while Cloudive is listening to mute it yourself."), this.Wide());
+        Toggle(live, "Auto-mute after each answer", "It only listens again once you tap the light.", () => _settings.LiveMutesAfterAnswer, on => _settings.LiveMutesAfterAnswer = on);
+        Pick(live, "Auto-mute when nobody talks", [(0, "Never"), (5, "After 5 seconds"), (10, "After 10 seconds"), (20, "After 20 seconds"), (30, "After 30 seconds")], () => _settings.LiveMuteSeconds, value => _settings.LiveMuteSeconds = value);
+        Pick(live, "End Live", [(1, "After 1 quiet minute"), (3, "After 3 quiet minutes"), (10, "After 10 quiet minutes"), (0, "Only when I end it")], () => _settings.LiveEndsAfterMinutes, value => _settings.LiveEndsAfterMinutes = value);
+        live.AddView(Note("Your screen stays on until then, also while it's muted."), this.Wide(top: 6));
+        Toggle(live, "Pause music and videos", "For as long as Live is open.", () => _settings.LivePausesSounds, on => _settings.LivePausesSounds = on);
 
-        page.AddView(this.Words("What gets sent", 14, bold: true), this.Wide(top: 10));
-        page.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it. Chats are saved on this phone only. If you go on with an old one, the AI gets what was said in it again.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
-        page.AddView(this.Words($"Version {PackageManager!.GetPackageInfo(PackageName!, (PackageInfoFlags)0)!.VersionName}", 13, Resource.Color.text_quiet), this.Wide(top: 14));
+        var aloud = Card(voice, "Reading out loud");
+        Pick(aloud, "Read answers in the panel", ["When I tap Listen", "When I asked by talking", "Always"], () => (int)_settings.ReadsAloud, at => _settings.ReadsAloud = (ReadsAloud)at);
+        aloud.AddView(Note("In Live, every answer is read out loud."), this.Wide(top: 6));
+        (int Value, string Name)[] speeds = [(75, "Slower"), (100, "Usual"), (125, "Faster"), (150, "A lot faster")];
+        var speed = Pick(aloud, "Talking speed", speeds, () => _settings.TalkingSpeed, value => _settings.TalkingSpeed = value);
+        aloud.AddView(this.Push("Hear it", () =>
+        {
+            if (_sample is null)
+            {
+                _sample = new Speaker(this);
+                _sample.Failed += Tell;
+            }
+            _sample.Speed = speeds[speed.SelectedItemPosition].Value / 100f;
+            _sample.Say("This is how fast I'll talk to you.");
+        }), this.Wide(top: 8));
+
+        var microphone = Card(voice, "Microphone");
+        Pick(microphone, "Turn it off", [(10, "After 10 quiet seconds"), (20, "After 20 quiet seconds"), (40, "After 40 quiet seconds"), (60, "After 1 quiet minute")], () => _settings.MicrophoneSeconds, value => _settings.MicrophoneSeconds = value);
+        microphone.AddView(Note("This is for talking to it outside of Live."), this.Wide(top: 6));
+
+        var works = Card(tasks, "How it works");
+        Pick(works, "Speed", ["Deliberate: thinks more, easier to follow", "Balanced", "Fast: thinks less, moves quickly"], () => (int)_settings.Speed, at => _settings.Speed = (Speed)at);
+        Pick(works, "When you touch the screen", [(0, "Pause until I tap Carry on"), (3, "Carry on after 3 seconds"), (10, "Carry on after 10 seconds")], () => _settings.ResumeAfterSeconds, value => _settings.ResumeAfterSeconds = value);
+        Pick(works, "Stop and check with me", [(25, "After 25 steps"), (50, "After 50 steps"), (100, "After 100 steps"), (200, "After 200 steps")], () => _settings.MostSteps, value => _settings.MostSteps = value);
+        works.AddView(Note("In a step, it looks at the screen and does the next thing. Fewer steps cost less if it gets stuck."), this.Wide(top: 6));
+        var asks = Card(tasks, "Ask first");
+        Label(asks, "Always ask before tapping buttons that say");
+        asks.AddView(_askBefore = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine), this.Wide());
+        asks.AddView(Note("Words or phrases, separated by commas. The AI is also told to ask before anything with lasting effects."), this.Wide(top: 6));
+        var standing = Card(tasks, "Standing instructions");
+        standing.AddView(_instructions = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences), this.Wide(top: 6));
+        _instructions.ContentDescription = "Standing instructions";
+        standing.AddView(Note("For example: use Firefox, not Chrome. Reply to messages in Spanish."), this.Wide(top: 6));
+
+        var kept = Card(chats, "Your chats");
+        int[] days = [7, 30, 90, 0];
+        Pick(kept, "Save them on this phone", ["For 7 days", "For 30 days", "For 90 days", "Until I delete them", "No, and delete the saved ones"],
+            () => _settings.KeepsChats ? Closest(days, _settings.KeepChatsDays) : days.Length,
+            at =>
+            {
+                _settings.KeepsChats = at < days.Length;
+                if (!_settings.KeepsChats)
+                {
+                    Chats.Clear();
+                    return;
+                }
+                _settings.KeepChatsDays = days[at];
+                Chats.Tidy();
+            });
+        kept.AddView(Note("Each message is deleted that long after it was sent. If you choose fewer days, older ones are deleted as soon as you save."), this.Wide(top: 6));
+        Pick(kept, "Start a new chat after", [(5, "5 quiet minutes"), (15, "15 quiet minutes"), (30, "30 quiet minutes"), (60, "1 quiet hour"), (180, "3 quiet hours"), (480, "8 quiet hours"), (0, "Only when I ask for one")], () => _settings.NewChatAfterMinutes, value => _settings.NewChatAfterMinutes = value);
+        kept.AddView(Note("When you open the panel after that long without a word. The old one stays in your chats, where you can go on with it."), this.Wide(top: 6));
+        kept.AddView(this.Push("Open your chats", () => StartActivity(new Intent(this, typeof(ChatActivity)))), this.Wide(top: 10));
 
         var whole = new FrameLayout(this);
         whole.AddView(_sky = new SkyHeader(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, this.Dp(230)));
-        var scroll = new ScrollView(this) { FillViewport = true, VerticalScrollBarEnabled = false };
+        var scroll = _scroll = new ScrollView(this) { FillViewport = true, VerticalScrollBarEnabled = false };
         scroll.SetClipToPadding(false);
         scroll.AddView(page);
         whole.AddView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
@@ -168,6 +238,7 @@ public sealed class SettingsActivity : Activity
         _strip = new View(this) { Alpha = 0 };
         _strip.SetBackgroundColor(this.Paint(Resource.Color.haze));
         whole.AddView(_strip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0));
+        whole.AddView(_bar = TabBar(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, this.Dp(BarHeight)));
         _save = this.Push("Save changes", Save, primary: true);
         _save.Elevation = this.Dp(8);
         _save.OutlineProvider = ViewOutlineProvider.Background;
@@ -178,12 +249,14 @@ public sealed class SettingsActivity : Activity
             _sky.TranslationY = -e.ScrollY;
             _sky.SetScrolled(e.ScrollY);
             _strip.Alpha = Math.Clamp((e.ScrollY - this.Dp(20)) / (float)this.Dp(50), 0, 1);
+            PlaceBar();
         };
+        page.LayoutChange += (_, _) => PlaceBar();
         // From Android 15 on it always is.
         if (!OperatingSystem.IsAndroidVersionAtLeast(35)) Window!.SetDecorFitsSystemWindows(false);
-        whole.SetOnApplyWindowInsetsListener(new Insetter(scroll, _sky, _strip, _save));
+        whole.SetOnApplyWindowInsetsListener(new Insetter(scroll, _sky, _strip, _save, _bar, PlaceBar));
         SetContentView(whole);
-        for (var i = 0; i < page.ChildCount; i++) page.GetChildAt(i)!.Arrive(50 * Math.Min(i, 6), 30);
+        title.Arrive(0, 30);
 
         // The page starts over when the phone goes from day to night, and what's been entered shouldn't be lost.
         var before = LastNonConfigurationInstance as Unsaved;
@@ -199,18 +272,79 @@ public sealed class SettingsActivity : Activity
             ShowProvider(_settings.Providers[e.Position]);
             NoticeChanges();
         };
-        _speed.SetSelection(before?.Speed ?? (int)_settings.Speed);
-        _resume.SetSelection(before?.Resume ?? Math.Max(0, Array.IndexOf(ResumeSeconds, _settings.ResumeAfterSeconds)));
         _askBefore.Text = before?.AskBefore ?? _settings.AskBefore;
         _instructions.Text = before?.Instructions ?? _settings.CustomInstructions;
-        _newChat.SetSelection(before?.NewChat ?? NewChatChosen);
-        _keeps.SetSelection(before?.Keeps ?? (_settings.KeepsChats ? 0 : 1));
-        _opens.SetSelection(before?.Opens ?? (int)_settings.Opens);
+        for (var i = 0; i < _choices.Count; i++) _choices[i].Show(before?.Choices[i] ?? _choices[i].Saved());
         foreach (var field in new[] { _key, _model, _address, _askBefore, _instructions }) field.TextChanged += (_, _) => NoticeChanges();
-        foreach (var choice in new[] { _coordinates, _speed, _resume, _opens, _keeps, _newChat }) choice.ItemSelected += (_, _) => NoticeChanges();
+        _coordinates.ItemSelected += (_, _) => NoticeChanges();
         _filled = true;
         NoticeChanges();
+        Select(before?.Tab ?? FirstTab);
         AskIfWanted(Intent);
+    }
+
+    /// <summary>What there is to do, if it isn't all set up yet.</summary>
+    private Tab FirstTab => TurnedOn() && !_settings.Ready ? Tab.AI : Tab.General;
+
+    // ----- the tabs
+
+    private const int BarHeight = 56;
+
+    private FrameLayout TabBar()
+    {
+        var bar = new FrameLayout(this);
+        // Once it's at the top, the page scrolls away under it.
+        bar.AddView(_barBack = new View(this) { Alpha = 0 }, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        _barBack.SetBackgroundColor(this.Paint(Resource.Color.haze));
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetPadding(this.Dp(13), 0, this.Dp(13), 0);
+        foreach (var tab in Enum.GetValues<Tab>())
+        {
+            var button = _tabs[(int)tab] = this.Push(tab.ToString(), () => Select(tab));
+            button.SetTextSize(Android.Util.ComplexUnitType.Sp, 14);
+            button.SetPadding(this.Dp(10), 0, this.Dp(10), 0);
+            button.SetMinWidth(0);
+            button.SetMinimumWidth(0);
+            button.SetSingleLine(true);
+            // They share what's left of the width. With large text there may be none, and then they scroll.
+            row.AddView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, this.Dp(44), 1) { LeftMargin = this.Dp(3), RightMargin = this.Dp(3) });
+        }
+        var slide = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false, FillViewport = true };
+        slide.AddView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.MatchParent));
+        bar.AddView(slide, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        return bar;
+    }
+
+    private void Select(Tab tab)
+    {
+        _tab = tab;
+        if (CurrentFocus is EditText field)
+        {
+            ((Android.Views.InputMethods.InputMethodManager)GetSystemService(InputMethodService)!).HideSoftInputFromWindow(field.WindowToken, Android.Views.InputMethods.HideSoftInputFlags.None);
+            field.ClearFocus();
+        }
+        foreach (var each in Enum.GetValues<Tab>())
+        {
+            var (button, chosen) = (_tabs[(int)each], each == tab);
+            button.Selected = chosen;
+            button.SetTextColor(this.Paint(chosen ? Resource.Color.on_sky : Resource.Color.text));
+            button.Background = this.Pressable(this.Rounded(chosen ? Resource.Color.sky : Resource.Color.surface, 22), 22);
+            _pages[(int)each].Show(chosen);
+        }
+        var page = _pages[(int)tab];
+        for (var i = 0; i < page.ChildCount; i++) page.GetChildAt(i)!.Arrive(40 * Math.Min(i, 5), 24);
+        // From the top of it, without the tabs going anywhere if there's enough below them.
+        if (_scroll.ScrollY > _barPlace.Top) _scroll.ScrollTo(0, _barPlace.Top);
+        _tabs[(int)tab].Post(() => _tabs[(int)tab].RequestRectangleOnScreen(new Rect(0, 0, _tabs[(int)tab].Width, 1)));
+    }
+
+    /// <summary>Has the tabs go along with the page, but no further than the top of the screen.</summary>
+    private void PlaceBar()
+    {
+        var place = _scroll.PaddingTop + _barPlace.Top - _scroll.ScrollY;
+        _bar.TranslationY = Math.Max(_scroll.PaddingTop, place);
+        _barBack.Alpha = Math.Clamp((_scroll.PaddingTop + this.Dp(20) - place) / (float)this.Dp(20), 0, 1);
     }
 
     /// <summary>What's on the page and hasn't been saved, for the page that replaces this one.</summary>
@@ -221,11 +355,8 @@ public sealed class SettingsActivity : Activity
         public required string Shown { get; init; }
         public required string AskBefore { get; init; }
         public required string Instructions { get; init; }
-        public required int Speed { get; init; }
-        public required int Resume { get; init; }
-        public required int Opens { get; init; }
-        public required int Keeps { get; init; }
-        public required int NewChat { get; init; }
+        public required int[] Choices { get; init; }
+        public required Tab Tab { get; init; }
     }
 
     public override Java.Lang.Object OnRetainNonConfigurationInstance()
@@ -234,7 +365,7 @@ public sealed class SettingsActivity : Activity
         return new Unsaved
         {
             Keys = _keys, Entered = _entered, Shown = _shown.Id, AskBefore = _askBefore.Text ?? "", Instructions = _instructions.Text ?? "",
-            Speed = _speed.SelectedItemPosition, Resume = _resume.SelectedItemPosition, Opens = _opens.SelectedItemPosition, Keeps = _keeps.SelectedItemPosition, NewChat = _newChat.SelectedItemPosition,
+            Choices = [.. _choices.Select(c => c.Shown())], Tab = _tab,
         };
     }
 
@@ -247,7 +378,15 @@ public sealed class SettingsActivity : Activity
             Finish();
             return;
         }
+        // Such as from the panel, when it has no AI yet.
+        if (TurnedOn() && !_settings.Ready) Select(Tab.AI);
         AskIfWanted(intent);
+    }
+
+    protected override void OnPause()
+    {
+        _sample?.Hush();
+        base.OnPause();
     }
 
     protected override void OnResume()
@@ -263,6 +402,7 @@ public sealed class SettingsActivity : Activity
     protected override void OnDestroy()
     {
         _closed.Cancel();
+        _sample?.Dispose();
         base.OnDestroy();
     }
 
@@ -273,6 +413,7 @@ public sealed class SettingsActivity : Activity
         var was = _open.Visibility == ViewStates.Visible;
         _setup.Show(!on);
         _open.Show(on);
+        _next.Show(on && !_settings.Ready);
         _floating.Show(FloatingButton());
         var assistant = GetSystemService(RoleService) is RoleManager roles && roles.IsRoleAvailable(RoleManager.RoleAssistant) && roles.IsRoleHeld(RoleManager.RoleAssistant);
         _assistNote.Text = assistant
@@ -294,17 +435,13 @@ public sealed class SettingsActivity : Activity
         catch (Java.Lang.SecurityException) { return false; }
     }
 
-    private int NewChatChosen => Array.IndexOf(NewChatMinutes, _settings.NewChatAfterMinutes) is >= 0 and var found ? found : Array.IndexOf(NewChatMinutes, 30);
-
     private bool Changed()
     {
         return _shown.Id != _settings.Provider.Id
             || _settings.Providers.Any(p => (p == _shown ? Entered() : _entered.GetValueOrDefault(p.Id)) is { } e && (e.Model != p.Model || e.BaseUrl != p.BaseUrl || e.Coordinates != p.Coordinates))
             || _settings.Providers.Any(p => (p == _shown && !ThroughPc(p) ? _key.Text?.Trim() : _keys.GetValueOrDefault(p.Id)) is { } key && key != SavedKey(p))
-            || (int)_settings.Speed != _speed.SelectedItemPosition || _settings.ResumeAfterSeconds != ResumeSeconds[_resume.SelectedItemPosition]
             || _settings.AskBefore != (_askBefore.Text?.Trim() ?? "") || _settings.CustomInstructions != (_instructions.Text?.Trim() ?? "")
-            || (int)_settings.Opens != _opens.SelectedItemPosition || _settings.KeepsChats != (_keeps.SelectedItemPosition == 0)
-            || NewChatChosen != _newChat.SelectedItemPosition;
+            || _choices.Any(c => c.Shown() != c.Saved());
     }
 
     /// <summary>The Save button is only there while there's something to save.</summary>
@@ -391,6 +528,51 @@ public sealed class SettingsActivity : Activity
         spinner.DropDownVerticalOffset = this.Dp(50);
         spinner.SetMinimumHeight(this.Dp(48));
         return spinner;
+    }
+
+    /// <summary>A setting with a few options, with what it's about above it.</summary>
+    /// <param name="saved">The place of the one that's saved.</param>
+    private Spinner Pick(LinearLayout card, string label, string[] options, Func<int> saved, Action<int> save)
+    {
+        Label(card, label);
+        var spinner = Choice(options);
+        spinner.ContentDescription = label;
+        card.AddView(spinner, this.Wide());
+        spinner.ItemSelected += (_, _) => NoticeChanges();
+        _choices.Add(new Setting(() => spinner.SelectedItemPosition, at => spinner.SetSelection(at), saved, save));
+        return spinner;
+    }
+
+    /// <summary>The same for a number, such as of seconds.</summary>
+    private Spinner Pick(LinearLayout card, string label, (int Value, string Name)[] options, Func<int> saved, Action<int> save)
+    {
+        int[] values = [.. options.Select(o => o.Value)];
+        return Pick(card, label, [.. options.Select(o => o.Name)], () => Closest(values, saved()), at => save(values[at]));
+    }
+
+    /// <summary>The place of a number, or of the nearest there is. 0 stands for never, so nothing is near that.</summary>
+    private static int Closest(int[] values, int value) =>
+        Array.IndexOf(values, value) is >= 0 and var found ? found : Array.IndexOf(values, values.Where(v => v != 0).MinBy(v => Math.Abs(v - value)));
+
+    /// <summary>A setting that's on or off. All of it can be tapped.</summary>
+    private void Toggle(LinearLayout card, string title, string note, Func<bool> saved, Action<bool> save)
+    {
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetMinimumHeight(this.Dp(48));
+        var words = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        words.AddView(this.Words(title, 14, bold: true));
+        words.AddView(Note(note), this.Wide(top: 2));
+        row.AddView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1) { RightMargin = this.Dp(12) });
+        // Its state shouldn't be put back by Android, which tells views apart by an ID that these don't have.
+        var toggle = new Switch(this) { ContentDescription = title, SaveEnabled = false };
+        row.AddView(toggle);
+        row.Click += (_, _) => toggle.Toggle();
+        // Screen readers get to the switch itself.
+        row.ImportantForAccessibility = ImportantForAccessibility.No;
+        toggle.CheckedChange += (_, _) => NoticeChanges();
+        card.AddView(row, this.Wide(top: 14));
+        _choices.Add(new Setting(() => toggle.Checked ? 1 : 0, at => toggle.Checked = at == 1, () => saved() ? 1 : 0, at => save(at == 1)));
     }
 
     /// <summary>What a dropdown shows. The chosen one is marked in the list.</summary>
@@ -551,14 +733,10 @@ public sealed class SettingsActivity : Activity
                 _saved[provider.Id] = key;
             }
         _settings.ActiveProvider = _shown.Id;
-        _settings.Speed = (Speed)_speed.SelectedItemPosition;
-        _settings.ResumeAfterSeconds = ResumeSeconds[_resume.SelectedItemPosition];
         _settings.AskBefore = _askBefore.Text?.Trim() ?? "";
         _settings.CustomInstructions = _instructions.Text?.Trim() ?? "";
-        _settings.Opens = (OpensAs)_opens.SelectedItemPosition;
-        if (_settings.KeepsChats && _keeps.SelectedItemPosition == 1) Chats.Clear();
-        _settings.KeepsChats = _keeps.SelectedItemPosition == 0;
-        _settings.NewChatAfterMinutes = NewChatMinutes[_newChat.SelectedItemPosition];
+        foreach (var choice in _choices)
+            if (choice.Shown() != choice.Saved()) choice.Save(choice.Shown());
         _settings.Save();
         CloudiveService.Current?.OnSettingsSaved();
         NoticeChanges();
@@ -605,7 +783,7 @@ public sealed class SettingsActivity : Activity
     }
 
     /// <summary>Keeps the page clear of the status bar, the navigation bar and the on-screen keyboard.</summary>
-    private sealed class Insetter(View page, View sky, View strip, View save) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    private sealed class Insetter(View page, View sky, View strip, View save, View bar, Action placed) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
     {
         private static void Set(View view, Action<FrameLayout.LayoutParams> change)
         {
@@ -624,6 +802,8 @@ public sealed class SettingsActivity : Activity
             Set(strip, place => place.Height = kept.Top);
             var gap = v.Context!.Dp(16);
             Set(save, place => (place.LeftMargin, place.RightMargin, place.BottomMargin) = (kept.Left + gap, kept.Right + gap, kept.Bottom + v.Context!.Dp(12)));
+            bar.SetPadding(kept.Left, 0, kept.Right, 0);
+            placed();
             return WindowInsets.Consumed!;
         }
     }

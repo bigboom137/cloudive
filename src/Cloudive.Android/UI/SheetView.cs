@@ -394,6 +394,13 @@ internal sealed class SheetView : FrameLayout
         _liveScroll.Show(words.Length > 0);
     }
 
+    /// <summary>What a tap on the light does now, for screen readers, and whether the light is dimmed because nobody is listening.</summary>
+    public void SetLight(string does, bool dim)
+    {
+        _orb.ContentDescription = does;
+        _orb.SetDim(dim);
+    }
+
     private Button Choice(string label, Action clicked, bool primary = false)
     {
         var button = Context!.Push(label, clicked, primary);
@@ -518,7 +525,7 @@ internal sealed class SheetView : FrameLayout
         _buttons.Show(false);
         _bodyScroll.Fill = _panel.TopFirst = true;
         _panel.Go(Moves.Y, 0, 260, 1);
-        PerformHapticFeedback(FeedbackConstants.ContextClick);
+        this.Buzz(FeedbackConstants.ContextClick);
     }
 
     // ----- coming and going
@@ -547,7 +554,7 @@ internal sealed class SheetView : FrameLayout
         _panel.Go(Moves.Alpha, 1, 500, 1);
         _panel.Go(Moves.Scale, 1, 300, 0.74f);
         if (!_circling) _surge.Rise();
-        PerformHapticFeedback(FeedbackConstants.ContextClick);
+        this.Buzz(FeedbackConstants.ContextClick);
     }
 
     public void Leave(Action done)

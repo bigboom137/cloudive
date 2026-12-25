@@ -13,6 +13,9 @@ namespace Cloudive;
 
 public enum OpensAs { Typing, Listening, Circle, Live }
 
+/// <summary>Which answers are read out loud without being asked to, outside of Live, where all of them are.</summary>
+public enum ReadsAloud { WhenAsked, WhenSpokenTo, Always }
+
 public sealed class PhoneSettings
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
@@ -35,10 +38,30 @@ public sealed class PhoneSettings
     public double PillHeight { get; set; }
     /// <summary>What the shortcut and holding the power button open.</summary>
     public OpensAs Opens { get; set; }
-    /// <summary>Whether chats are saved on the phone, for as long as <see cref="Phone.ChatLog.Keeps"/>.</summary>
+    /// <summary>Whether chats are saved on the phone, for as long as <see cref="KeepChatsDays"/>.</summary>
     public bool KeepsChats { get; set; } = true;
+    /// <summary>Days after which what was said is deleted. 0 keeps it until the person deletes it.</summary>
+    public int KeepChatsDays { get; set; } = (int)Phone.ChatLog.Usual.TotalDays;
     /// <summary>Minutes without a word after which opening the panel starts a new chat. 0 never does.</summary>
     public int NewChatAfterMinutes { get; set; } = 30;
+    /// <summary>Seconds without a word after which Live mutes the microphone. 0 never does.</summary>
+    public int LiveMuteSeconds { get; set; }
+    /// <summary>Whether Live also mutes the microphone after each answer, until the light is tapped.</summary>
+    public bool LiveMutesAfterAnswer { get; set; }
+    /// <summary>Minutes without a word after which Live ends. 0 waits for the person to end it.</summary>
+    public int LiveEndsAfterMinutes { get; set; } = 1;
+    /// <summary>Whether music and videos stay paused for as long as Live is open.</summary>
+    public bool LivePausesSounds { get; set; }
+    /// <summary>Seconds without a word after which the microphone turns off, outside of Live.</summary>
+    public int MicrophoneSeconds { get; set; } = 20;
+    public ReadsAloud ReadsAloud { get; set; }
+    /// <summary>How fast it talks, as a percentage of the usual speed of the phone's voice.</summary>
+    public int TalkingSpeed { get; set; } = 100;
+    /// <summary>How many steps a task may take before it stops to ask.</summary>
+    public int MostSteps { get; set; } = 100;
+    /// <summary>Whether there's light around the screen while the agent works.</summary>
+    public bool Glows { get; set; } = true;
+    public bool Vibrates { get; set; } = true;
     /// <summary>What <see cref="Opens"/> was before 0.8.0. Only read.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool OpensListening { get; set; }
 

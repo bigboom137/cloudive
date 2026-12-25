@@ -8,8 +8,9 @@ public sealed class ChatLogTests : IDisposable
     private static readonly DateTimeOffset Noon = new(2026, 12, 24, 12, 0, 0, DateTimeOffset.Now.Offset);
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "cloudive-chats-" + Guid.NewGuid().ToString("N"));
     private DateTimeOffset _now = Noon;
+    private TimeSpan? _keeps = ChatLog.Usual;
 
-    private ChatLog Log => new(_folder, () => _now);
+    private ChatLog Log => new(_folder, () => _now, () => _keeps);
     public void Dispose() { if (Directory.Exists(_folder)) Directory.Delete(_folder, recursive: true); }
 
     private static Turn Said(string text, double daysAgo = 0, From from = From.Person) => new(from, text, Noon.AddDays(-daysAgo));
@@ -54,6 +55,18 @@ public sealed class ChatLogTests : IDisposable
     }
 
     [Fact]
+    public void Keeps_what_was_said_for_as_long_as_the_person_likes()
+    {
+        Log.Save(new Chat { Turns = { Said("old", 400), Said("last week", 8), Said("new", 1) } });
+        _keeps = null;
+        Assert.Equal(3, Assert.Single(Log.All()).Turns.Count);
+
+        _keeps = TimeSpan.FromDays(7);
+        Assert.Equal("new", Assert.Single(Assert.Single(Log.All()).Turns).Text);
+        Assert.DoesNotContain("last week", File.ReadAllText(Assert.Single(Directory.GetFiles(_folder))));
+    }
+
+    [Fact]
     public void A_wrong_clock_does_not_keep_something_forever()
     {
         Log.Save(new Chat { Turns = { Said("from the year 2040", -5000) } });
@@ -87,7 +100,7 @@ public sealed class ChatLogTests : IDisposable
         Log.Clear();
         Assert.Empty(Log.All());
         Log.Delete(one);
-        Assert.Empty(new ChatLog(_folder + "-never-made", () => _now).All());
+        Assert.Empty(new ChatLog(_folder + "-never-made", () => _now, () => _keeps).All());
     }
 
     [Fact]

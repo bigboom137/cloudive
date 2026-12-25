@@ -52,10 +52,12 @@ internal sealed class Chat
     }
 }
 
-/// <summary>Chats, each in a file of its own on the phone and nowhere else. Everything in them is thrown away 30 days after it was said.</summary>
-internal sealed class ChatLog(string folder, Func<DateTimeOffset> now)
+/// <summary>Chats, each in a file of its own on the phone and nowhere else. Everything in them is thrown away some time after it was said.</summary>
+/// <param name="keeps">How long that is, or null for never.</param>
+internal sealed class ChatLog(string folder, Func<DateTimeOffset> now, Func<TimeSpan?> keeps)
 {
-    public static readonly TimeSpan Keeps = TimeSpan.FromDays(30);
+    /// <summary>How long that is, unless the person chooses something else.</summary>
+    public static readonly TimeSpan Usual = TimeSpan.FromDays(30);
 
     private static readonly JsonSerializerOptions Json = new() { Converters = { new JsonStringEnumConverter() }, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -63,7 +65,7 @@ internal sealed class ChatLog(string folder, Func<DateTimeOffset> now)
 
     /// <summary>Takes out what's too old. A clock that was wrong for a while mustn't keep something forever.</summary>
     /// <returns>Whether there was any.</returns>
-    public bool Trim(Chat chat) => chat.Turns.RemoveAll(t => now() - t.At > Keeps || t.At - now() > TimeSpan.FromDays(1)) > 0;
+    public bool Trim(Chat chat) => keeps() is { } most && chat.Turns.RemoveAll(t => now() - t.At > most || t.At - now() > TimeSpan.FromDays(1)) > 0;
 
     /// <summary>Everything that's saved, the latest first. What's too old is thrown away on the way.</summary>
     public List<Chat> All()
@@ -78,7 +80,7 @@ internal sealed class ChatLog(string folder, Func<DateTimeOffset> now)
             if (chat is null)
             {
                 // Whatever it was, it can't be read, but it may still say something.
-                if (now() - File.GetLastWriteTimeUtc(file) > Keeps) Discard(file);
+                if (keeps() is { } most && now() - File.GetLastWriteTimeUtc(file) > most) Discard(file);
                 continue;
             }
             if (Trim(chat)) Save(chat);

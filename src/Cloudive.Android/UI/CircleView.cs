@@ -103,7 +103,7 @@ internal sealed class CircleView : View
         // It grows out of what was drawn.
         if (_part is null || _picked == 0) _shown.Set(part);
         _part = new RectF(Math.Max(0, x - wide), Math.Max(0, y - high), Math.Min(screen.Width, x + wide), Math.Min(screen.Height, y + high));
-        PerformHapticFeedback(OperatingSystem.IsAndroidVersionAtLeast(30) ? FeedbackConstants.Confirm : FeedbackConstants.LongPress);
+        this.Buzz(OperatingSystem.IsAndroidVersionAtLeast(30) ? FeedbackConstants.Confirm : FeedbackConstants.LongPress);
         Aim();
         Picked?.Invoke(Part);
     }
@@ -119,7 +119,7 @@ internal sealed class CircleView : View
                 if (_part is { } held && Math.Min(Math.Abs(x - held.Left), Math.Abs(x - held.Right)) < 30 * unit && Math.Min(Math.Abs(y - held.Top), Math.Abs(y - held.Bottom)) < 30 * unit)
                 {
                     (_doing, _left, _top) = (Doing.Corner, Math.Abs(x - held.Left) < Math.Abs(x - held.Right), Math.Abs(y - held.Top) < Math.Abs(y - held.Bottom));
-                    PerformHapticFeedback(FeedbackConstants.ClockTick);
+                    this.Buzz(FeedbackConstants.ClockTick);
                     break;
                 }
                 _doing = Doing.Drawing;

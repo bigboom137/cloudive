@@ -116,18 +116,28 @@ internal sealed class Aurora
 internal sealed class Orb(Context context) : View(context)
 {
     private readonly Aurora _light = new(Light.Orb);
-    private float _level, _wanted;
+    private float _level, _wanted, _lit = 1;
+    private bool _dim;
     private long _last;
 
     /// <param name="level">From 0 to 1.</param>
     public void SetLevel(double level) => _wanted = (float)level;
 
+    /// <summary>Whether it only glimmers, as while the microphone is muted.</summary>
+    public void SetDim(bool on)
+    {
+        _dim = on;
+        Invalidate();
+    }
+
     protected override void OnDraw(Canvas canvas)
     {
         var now = SystemClock.UptimeMillis();
         _level = Motion.Mix(_level, _wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 12));
+        _lit = Motion.On ? Motion.Mix(_lit, _dim ? 0.38f : 1, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 9)) : _dim ? 0.38f : 1;
         _last = now;
         var paint = _light.At(Width, Height, _level);
+        paint.Alpha = (int)(255 * _lit);
         if (Aurora.Flows) canvas.DrawRect(0, 0, Width, Height, paint);
         else canvas.DrawCircle(Width / 2f, Height / 2f, Math.Min(Width, Height) * (0.3f + 0.07f * _level), paint);
         if (Motion.On) this.Again(60);
