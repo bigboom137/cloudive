@@ -11,6 +11,8 @@ AppId={{6E0B7C52-3D0F-4B7B-9C59-5F0E1C0C1D1E}
 AppName=Cloudive
 AppVersion={#Version}
 AppVerName=Cloudive {#Version}
+AppPublisherURL=https://github.com/bigboom137/cloudive
+AppUpdatesURL=https://github.com/bigboom137/cloudive/releases
 VersionInfoVersion={#Version}
 ; Installs for the current user only, so there's no administrator prompt.
 PrivilegesRequired=lowest
@@ -29,6 +31,11 @@ Compression=lzma2/max
 SolidCompression=yes
 OutputDir=..\dist
 OutputBaseFilename=CloudiveSetup
+
+[Messages]
+; Cloudive has no window to close, so say where to quit it. Setup is what shows these, also for uninstalling.
+SetupAppRunningError=Cloudive is running.%n%nRight-click its cloud icon next to the clock and choose Quit. The icon may be behind the small arrow there. Then click OK to continue, or Cancel to exit.
+UninstallAppRunningError=Cloudive is running.%n%nRight-click its cloud icon next to the clock and choose Quit. The icon may be behind the small arrow there. Then click OK to continue, or Cancel to exit.
 
 [Tasks]
 Name: startup; Description: "Start Cloudive when I sign in to Windows (Ctrl+Space only works while it's running)"; Flags: unchecked
