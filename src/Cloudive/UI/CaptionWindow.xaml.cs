@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Cloudive.Agent;
 using Cloudive.Native;
 
 namespace Cloudive.UI;
@@ -75,6 +76,8 @@ public partial class CaptionWindow : Window
         var ticking = hold && _held;
         (_pages, _page, _held) = (pages, 0, hold);
         Words.Foreground = color;
+        // All of it at once, because a screen reader keeps its own pace.
+        if (!ticking) Words.Announce(string.Join(" ", pages));
         Turn(jump: ticking);
     }
 
@@ -107,11 +110,17 @@ public partial class CaptionWindow : Window
     internal void SetWords(string text)
     {
         Words.Text = text;
+        Words.FlowDirection = AnswerText.RightToLeft(text) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         // Its size is needed right away, and without this it would still be the size of what was there before.
         Box.InvalidateMeasure();
     }
 
-    internal static TimeSpan TimeToRead(string text, bool last) => TimeSpan.FromSeconds(1.4 + text.Length * 0.06 + (last ? 1.8 : 0));
+    internal static TimeSpan TimeToRead(string text, bool last) => TimeSpan.FromSeconds(1.4 + text.Sum(ReadingTime) + (last ? 1.8 : 0));
+
+    /// <summary>Chinese, Japanese and Korean say in one letter what takes others several.</summary>
+    private static double ReadingTime(char letter) => IsWide(letter) ? 0.15 : 0.06;
+
+    private static bool IsWide(char letter) => letter is >= '\u3040' and <= '\u9FFF' or >= '\uAC00' and <= '\uD7A3';
 
     /// <summary>Moves it out of the bar's way, if it's showing.</summary>
     public void Reposition()
@@ -148,7 +157,7 @@ public partial class CaptionWindow : Window
     internal static List<string> Pages(string text)
     {
         // It's asked not to use Markdown, but some models do anyway.
-        text = Marks().Replace(text, "");
+        text = Marks().Replace(Link().Replace(text, "${label}"), "");
         var pages = new List<string>();
         foreach (var sentence in Sentences().Split(text).Select(part => Spaces().Replace(part, " ").Trim()).Where(part => part.Length > 0))
         {
@@ -168,6 +177,8 @@ public partial class CaptionWindow : Window
         {
             var at = sentence.LastIndexOf(' ', Math.Min(PageLength, length + 12));
             if (at < PageLength / 3) at = PageLength;
+            // An emoji is two letters long, and half of one is nothing.
+            if (char.IsHighSurrogate(sentence[at - 1])) at--;
             yield return sentence[..at].Trim();
             sentence = sentence[at..].Trim();
         }
@@ -183,7 +194,10 @@ public partial class CaptionWindow : Window
 
     [GeneratedRegex(@"\*\*|__|`+|^#+\s+", RegexOptions.Multiline)]
     private static partial Regex Marks();
-    [GeneratedRegex(@"(?<=[.!?…][""”’)]*)\s+|\n+")]
+    [GeneratedRegex(@"!?\[(?<label>[^\]\n]+)\]\([^\s)]+\)")]
+    private static partial Regex Link();
+    // Chinese and Japanese don't put a space after theirs.
+    [GeneratedRegex(@"(?<=[.!?…][""”’)]*)\s+|(?<=[。！？][」』”）]*)(?![」』”）。！？])|\n+")]
     private static partial Regex Sentences();
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();

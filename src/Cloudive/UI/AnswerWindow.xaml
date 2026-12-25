@@ -26,13 +26,14 @@
                 <Button x:Name="CloseButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Close" MinWidth="88" Margin="8,0,0,0" IsCancel="True" Click="OnClose" />
                 <Button x:Name="ReplyButton" DockPanel.Dock="Right" Content="Reply" MinWidth="88" Margin="8,0,0,0" Click="OnReply" />
                 <Button x:Name="CopyButton" DockPanel.Dock="Left" Content="Copy" MinWidth="88" Click="OnCopy" />
+                <Button x:Name="ListenButton" DockPanel.Dock="Left" Content="Listen" MinWidth="88" Margin="8,0,0,0" Click="OnListen" Visibility="Collapsed" />
             </DockPanel>
         </Border>
 
         <!-- A text box, so that any part of it can be selected and copied. -->
-        <RichTextBox x:Name="Answer" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" FontFamily="{StaticResource UiFont}"
+        <RichTextBox x:Name="Answer" IsReadOnly="True" IsDocumentEnabled="True" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" FontFamily="{StaticResource UiFont}"
                      SelectionBrush="{DynamicResource SkyBright}" Padding="20,16,14,16" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                     AutomationProperties.Name="Answer" AutomationProperties.LiveSetting="Polite">
+                     AutomationProperties.Name="Answer">
             <RichTextBox.Template>
                 <ControlTemplate TargetType="RichTextBox">
                     <ScrollViewer x:Name="PART_ContentHost" Focusable="False" />

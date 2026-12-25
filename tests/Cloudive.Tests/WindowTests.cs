@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Cloudive.Agent;
 using Cloudive.UI;
+using Cloudive.Voice;
 
 namespace Cloudive.Tests;
 
@@ -33,7 +34,7 @@ public class WindowTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)));
+        Assert.True(thread.Join(TimeSpan.FromMinutes(3)));
         Assert.Null(failure);
     }
 
@@ -124,17 +125,15 @@ public class WindowTests
         bar = new BarWindow(settings);
         WriteAnswers(settings);
 
-        Save(new SettingsWindow(settings), "settings");
-        // Tall enough to show everything without scrolling, with a provider that needs a key.
+        Save(NewSettings(settings), "settings");
         settings.ActiveProvider = "custom";
-        Save(new SettingsWindow(settings) { Height = 2100 }, "settings-all");
-        var phones = new SettingsWindow(new AppSettings { PhoneLink = new() { Phones = [new("Pixel 9", ""), new("Old tablet", "")] } }) { Height = 2100 };
-        phones.ShowPairing("K7QM-2XPA", "192.168.1.20");
-        Save(phones, "settings-phone");
+        SaveTabs(settings);
+        ChangeSettings();
+        SwitchProviders();
         AssertSameKeys();
 
         // Switching has to reach windows that already exist.
-        var open = new SettingsWindow(settings) { Height = 2100 };
+        var open = NewSettings(settings);
         var circle = new BarWindow(settings);
         circle.SetVoice(true);
         circle.SetStatus(new AgentStatus(AgentPhase.Acting, "Clicking"));
@@ -149,8 +148,8 @@ public class WindowTests
         bar.ShowQuestion("Send \"Running 10 minutes late, sorry!\" to Priya Shah?");
         var question = Save(bar, "night-confirm");
         Save(open, "settings-night");
-        open.Height = 760;
-        Save(open, "settings-night-top");
+        // The sizes are the same by night, so this is only for looking at.
+        if (Folder is not null) SaveTabs(settings, "-night");
         WriteAnswers(settings, "-night");
         var captions = new CaptionWindow(settings, () => Rect.Empty);
         const string Words = "I found three flights. The cheapest is $412 on TAP, leaving at 10:40 with one stop in Porto.";
@@ -173,6 +172,170 @@ public class WindowTests
             ShowAnswers();
         }
         FilmWeather();
+    }
+
+    private static SettingsWindow NewSettings(AppSettings settings, FakeRegistry? registry = null, Func<AppSettings, bool>? store = null) =>
+        new(settings, startup: new Startup(registry ?? new FakeRegistry(), @"C:\Cloudive\Cloudive.exe", Path.Combine(Path.GetTempPath(), "cloudive-none", "Cloudive.lnk"))) { Store = store ?? (_ => true) };
+
+    /// <summary>Every tab, tall enough to show all of it without scrolling, and as small as the window goes.</summary>
+    private static void SaveTabs(AppSettings settings, string suffix = "")
+    {
+        var phones = settings.Copy();
+        phones.PhoneLink = new() { Phones = [new("Pixel 9", ""), new("Old tablet", "")] };
+        var window = NewSettings(phones);
+        window.StartupBox.IsChecked = true;
+        window.ShowPairing("K7QM-2XPA", "192.168.1.20");
+        foreach (var tab in window.Tabs.Items.Cast<TabItem>())
+        {
+            window.Tabs.SelectedItem = tab;
+            var page = (ScrollViewer)tab.Content;
+            (window.Width, window.Height) = (580, 1000);
+            Save(window, $"settings-{tab.Name}{suffix}");
+            Assert.True(page.ExtentHeight > 100 && page.ScrollableHeight == 0, $"{tab.Name} is {page.ExtentHeight} tall.");
+
+            // The tabs, Save and Cancel are always in reach, and nothing is cut off at the side.
+            (window.Width, window.Height) = (window.MinWidth, 340);
+            Save(window, $"settings-{tab.Name}-small{suffix}");
+            var content = (FrameworkElement)window.Content;
+            foreach (var part in window.Tabs.Items.Cast<FrameworkElement>().Append(window.SaveButton))
+                Assert.True(new Rect(0, 0, window.Width, window.Height).Contains(part.TransformToAncestor(content).TransformBounds(new Rect(part.RenderSize))));
+            Assert.True(page.ViewportHeight > 60);
+            // In one row, even when it's this narrow.
+            Assert.Single(window.Tabs.Items.Cast<FrameworkElement>().Select(part => part.TransformToAncestor(content).Transform(new Point()).Y).Distinct());
+        }
+        // Every control has to have a name for a screen reader.
+        foreach (var control in new Control[]
+        {
+            window.Providers, window.Key, window.Model, window.BaseUrl, window.Coordinates, window.SpeedBox, window.ResumeBox, window.AskBefore, window.Instructions, window.Shortcut, window.TypeShortcut,
+            window.StartupBox, window.HistoryBox, window.UpdatesBox, window.AppearanceBox, window.PlaceBox, window.SizeBox, window.SpeechBox, window.AloudBox, window.PairButton, window.SaveButton,
+        }.Concat(window.Tabs.Items.Cast<Control>()))
+            Assert.NotEqual("", System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(control).GetName());
+
+        // A window that's too big for the screen shrinks to it. It has a handle here, but isn't shown.
+        var big = NewSettings(settings);
+        (big.Width, big.Height) = (9000, 9000);
+        new System.Windows.Interop.WindowInteropHelper(big).EnsureHandle();
+        Assert.True(big.Height <= SystemParameters.VirtualScreenHeight && big.Width <= SystemParameters.VirtualScreenWidth);
+        Assert.False(big.IsVisible);
+        big.Close();
+    }
+
+    private static void ChangeSettings()
+    {
+        static AppSettings Start()
+        {
+            var settings = new AppSettings { ActiveProvider = "custom" };
+            (settings.Provider.BaseUrl, settings.Provider.Model) = ("https://ai.example/v1", "m");
+            return settings;
+        }
+        var (settings, registry, works) = (Start(), new FakeRegistry(), true);
+        var stored = new List<AppSettings>();
+        var saved = new List<bool>();
+        SettingsWindow Open()
+        {
+            var window = NewSettings(settings, registry, changed =>
+            {
+                if (works) stored.Add(changed);
+                return works;
+            });
+            window.Saved += saved.Add;
+            Assert.Same(window.AiTab, window.Tabs.SelectedItem);
+            return window;
+        }
+        void Change(SettingsWindow window)
+        {
+            (window.HistoryBox.SelectedIndex, window.AloudBox.SelectedIndex, window.AppearanceBox.SelectedIndex, window.UpdatesBox.IsChecked, window.StartupBox.IsChecked) = (0, 2, 2, false, true);
+        }
+        void AssertUntouched()
+        {
+            Assert.Equal((30, ReadAloud.Never, Appearance.Windows, true), (settings.KeepHistoryDays, settings.ReadAloud, settings.Appearance, settings.CheckForUpdates));
+            Assert.Empty(registry.Values);
+            Assert.Empty(saved);
+        }
+
+        // Closing it without saving changes nothing.
+        var window = Open();
+        Change(window);
+        window.Close();
+        AssertUntouched();
+
+        // A problem is shown on the tab that it's on.
+        window = Open();
+        Change(window);
+        window.Shortcut.Text = "Space";
+        window.Save();
+        Assert.Same(window.GeneralTab, window.Tabs.SelectedItem);
+        Save(window, "settings-problem");
+        window.Shortcut.Text = "Ctrl+Space";
+        window.Model.Text = "";
+        window.Save();
+        Assert.Equal("Choose a model.", window.Problem.Text);
+        Assert.Same(window.AiTab, window.Tabs.SelectedItem);
+        window.Model.Text = "m";
+        AssertUntouched();
+
+        // If it can't be written, none of it counts, and it's all still there to try again.
+        works = false;
+        window.Save();
+        Assert.StartsWith("Couldn't save", window.Problem.Text);
+        AssertUntouched();
+        (works, registry.Locked) = (true, true);
+        window.Save();
+        Assert.StartsWith("Windows didn't let", window.Problem.Text);
+        AssertUntouched();
+        registry.Locked = false;
+        window.Save();
+        Assert.Equal((0, ReadAloud.Always, Appearance.Dark, false), (settings.KeepHistoryDays, settings.ReadAloud, settings.Appearance, settings.CheckForUpdates));
+        Assert.Equal(0, Assert.Single(stored).KeepHistoryDays);
+        Assert.Single(registry.Values);
+        // None of that is anything a conversation has to start over for.
+        Assert.Equal([false], saved);
+
+        // Somebody else's change to starting with Windows isn't undone by saving something else.
+        registry.Values.Clear();
+        window = Open();
+        Assert.False(window.StartupBox.IsChecked);
+        window.Instructions.Text = "Use Firefox.";
+        registry.Locked = true;
+        window.Save();
+        Assert.Equal([false, true], saved);
+        Assert.Equal("Use Firefox.", settings.CustomInstructions);
+    }
+
+    /// <summary>An answer that comes after switching to another AI and back is about something else by then.</summary>
+    private static void SwitchProviders()
+    {
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        // Takes the question and says nothing until it's told to.
+        var slow = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        slow.Start();
+        try
+        {
+            var settings = new AppSettings { ActiveProvider = "custom" };
+            (settings.Provider.BaseUrl, settings.Provider.Model) = ($"http://127.0.0.1:{((System.Net.IPEndPoint)slow.LocalEndpoint).Port}", "m");
+            var window = NewSettings(settings);
+            void Look() => window.LoadButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Look();
+            Assert.False(window.LoadButton.IsEnabled);
+            var custom = window.Providers.SelectedItem;
+            for (var i = 0; i < 100 && !slow.Pending(); i++) Wait(20);
+            using var question = slow.AcceptSocket();
+            window.Providers.SelectedIndex = window.Providers.Items.Count - 3;
+            Wait(50);
+            window.Providers.SelectedItem = custom;
+            Assert.True(window.LoadButton.IsEnabled);
+            var note = window.ModelNote.Text;
+            Look();
+            try { question.Send("HTTP/1.1 401 No\r\nContent-Length: 0\r\n\r\n"u8); }
+            catch (System.Net.Sockets.SocketException) { }
+            Wait(200);
+            // The second time, it's still asking.
+            Assert.Equal("Checking…", window.ModelNote.Text);
+            Assert.False(window.LoadButton.IsEnabled);
+            window.Close();
+            Wait(50);
+        }
+        finally { slow.Stop(); }
     }
 
     private static BitmapSource Caption(CaptionWindow window, string text, string name)
@@ -217,9 +380,14 @@ public class WindowTests
         Save(window, "answer" + suffix);
         var text = new System.Windows.Documents.TextRange(window.Answer.Document.ContentStart, window.Answer.Document.ContentEnd).Text;
         Assert.Contains("TAP is the cheapest, and", text);
-        Assert.Contains("TAP (https://www.flytap.com/en-us/).", text);
+        Assert.Contains("TAP (flytap.com).", text);
         Assert.DoesNotContain("*", text);
         Assert.DoesNotContain("#", text);
+        ReadAnswer(settings, suffix);
+        ShowLinks(settings, suffix);
+        window.SetAnswer("מצאתי שלוש טיסות לליסבון. **TAP היא הזולה ביותר**.\n\n- המראה: 10:40\n- עצירה אחת בפורטו\n\nThe booking page is in English.");
+        window.Height = 400;
+        Save(window, "answer-right-to-left" + suffix);
         // The buttons stay in the window, however long it is.
         window.SetAnswer(string.Join("\n\n", Enumerable.Repeat(LongAnswer, 10)));
         window.Height = 480;
@@ -228,6 +396,62 @@ public class WindowTests
         var button = window.CloseButton.TransformToAncestor(content).TransformBounds(new Rect(window.CloseButton.RenderSize));
         Assert.True(new Rect(0, 0, window.Width, window.Height).Contains(button));
         Assert.True(window.Answer.ExtentHeight > window.Answer.ViewportHeight + 1000);
+    }
+
+    private static void ReadAnswer(AppSettings settings, string suffix)
+    {
+        var voice = new FakeVoice();
+        var window = new AnswerWindow(settings, new Reader(voice));
+        void Listen() => window.ListenButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        window.SetAnswer(LongAnswer);
+        Assert.Equal((Visibility.Visible, "Listen"), (window.ListenButton.Visibility, window.ListenButton.Content));
+        Listen();
+        Assert.Equal("Stop", window.ListenButton.Content);
+        Save(window, "answer-reading" + suffix);
+        Assert.StartsWith("I found three flights to Lisbon on March 14. TAP is the cheapest, and", Assert.Single(voice.Said));
+        Assert.DoesNotContain("http", voice.Said[0]);
+        Listen();
+        Assert.Equal("Listen", window.ListenButton.Content);
+        // Another answer, or closing the window, ends it.
+        Listen();
+        window.SetAnswer("Another.");
+        Assert.Equal("Listen", window.ListenButton.Content);
+        var reader = new Reader(voice);
+        window = new AnswerWindow(settings, reader);
+        window.SetAnswer("The last one.");
+        _ = reader.ReadAsync("The last one.");
+        Assert.Equal("Stop", window.ListenButton.Content);
+        window.Close();
+        Assert.Null(reader.Saying);
+    }
+
+    private static void ShowLinks(AppSettings settings, string suffix)
+    {
+        var opened = new List<Uri>();
+        var window = new AnswerWindow(settings) { OpenLink = page => { opened.Add(page); return true; }, Height = 380 };
+        window.SetAnswer("""
+            Book on [**TAP's** site](https://www.flytap.com/en-us/book?from=JFK&to=LIS), or see https://www.united.com/en/us and [iberia.com](https://www.iberia.com/).
+
+            - [https://mybank.com](https://evil.example/mybank.com) says it's something else
+            - So does https://раypal.com, and https://google.com@evil.example isn't a link at all
+            - Neither is [this](file:///C:/Windows/notepad.exe)
+            """);
+        Save(window, "answer-links" + suffix);
+        var links = Links(window.Answer.Document.Blocks).ToList();
+        Assert.Equal(["TAP's site (flytap.com)", "https://www.united.com/en/us", "iberia.com", "https://mybank.com (evil.example)", "https://раypal.com (xn--ypal-43d9g.com)"],
+            links.Select(link => new System.Windows.Documents.TextRange(link.ContentStart, link.ContentEnd).Text.TrimStart('•', '\t')));
+        Assert.Equal("https://www.flytap.com/en-us/book?from=JFK&to=LIS", ((TextBlock)links[0].ToolTip).Text);
+        Assert.Equal("https://xn--ypal-43d9g.com/", ((TextBlock)links[4].ToolTip).Text);
+        links[3].DoClick();
+        Assert.Equal("evil.example", Assert.Single(opened).Host);
+        Assert.False(Browser.Open(new Uri("file:///C:/Windows/notepad.exe")));
+
+        static IEnumerable<System.Windows.Documents.Hyperlink> Links(System.Windows.Documents.BlockCollection blocks) => blocks.SelectMany(block => block switch
+        {
+            System.Windows.Documents.Paragraph paragraph => paragraph.Inlines.OfType<System.Windows.Documents.Hyperlink>(),
+            System.Windows.Documents.List list => list.ListItems.SelectMany(item => Links(item.Blocks)),
+            _ => [],
+        });
     }
 
     /// <summary>It opens as tall as it needs to be, in view, without taking the keyboard, and isn't kept in front.</summary>
@@ -270,6 +494,14 @@ public class WindowTests
             Assert.All(pages, page => Assert.InRange(page.Length, 1, CaptionWindow.PageLength));
             Assert.Equal(text.Replace(" ", ""), string.Concat(pages).Replace(" ", ""));
         }
+
+        Assert.Equal(["See TAP for more."], CaptionWindow.Pages("See [TAP](https://flytap.com/a) for more."));
+        // Chinese and Japanese have no spaces between sentences, and take longer for each letter.
+        var chinese = CaptionWindow.Pages(string.Concat(Enumerable.Repeat("我找到了三个航班，最便宜的是早上十点四十分出发的那一班。", 12)));
+        Assert.All(chinese, page => Assert.EndsWith("。", page));
+        Assert.True(CaptionWindow.TimeToRead(chinese[0], last: false) > CaptionWindow.TimeToRead(new string('a', chinese[0].Length), last: false) * 1.8);
+        // No emoji is cut in half.
+        Assert.All(CaptionWindow.Pages("a" + string.Concat(Enumerable.Repeat("😀", 300))), page => Assert.False(char.IsHighSurrogate(page[^1]) || char.IsLowSurrogate(page[0])));
 
         // The longest piece, in the widest letters, still has to fit in its window.
         var window = new CaptionWindow(new AppSettings(), () => Rect.Empty);
@@ -348,7 +580,7 @@ public class WindowTests
             using var server = new FakeServer(Tags, Good, Blind, Good);
             var settings = new AppSettings { ActiveProvider = "ollama" };
             (settings.Provider.BaseUrl, settings.Provider.Model) = (server.Url + "/v1", saved);
-            var window = new SettingsWindow(settings) { Height = 900 };
+            var window = NewSettings(settings);
             Assert.False(window.LoadButton.IsEnabled);
             for (var i = 0; i < 100 && !window.LoadButton.IsEnabled; i++) Wait(50);
             Assert.Equal(["gemma4:12b", "qwen3-vl:8b"], window.Model.ItemsSource.Cast<string>());

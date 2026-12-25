@@ -13,8 +13,7 @@
             <Border.RenderTransform>
                 <TranslateTransform x:Name="Rise" />
             </Border.RenderTransform>
-            <TextBlock x:Name="Words" Style="{StaticResource Body}" FontSize="21" LineHeight="29" FontWeight="SemiBold" Foreground="White" TextAlignment="Center"
-                       AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="Words" Style="{StaticResource Body}" FontSize="21" LineHeight="29" FontWeight="SemiBold" Foreground="White" TextAlignment="Center" />
         </Border>
     </Grid>
 </Window>

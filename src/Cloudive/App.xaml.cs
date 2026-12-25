@@ -25,6 +25,9 @@ public partial class App : Application, IAgentUi
     private ForegroundTracker _foreground = null!;
     private UserInputMonitor _monitor = null!;
     private VoiceListener _voice = null!;
+    private Reader _reader = null!;
+    /// <summary>Whether the person said what's being worked on, rather than typing it.</summary>
+    private bool _spoken;
     private PhoneLink _phones = null!;
     private HotKey _talkKey = null!, _typeKey = null!;
     private System.Windows.Forms.NotifyIcon _tray = null!;
@@ -53,6 +56,7 @@ public partial class App : Application, IAgentUi
         _foreground = new ForegroundTracker();
         _monitor = new UserInputMonitor();
         _voice = new VoiceListener();
+        _reader = new Reader(new WindowsVoice());
         _talkKey = new HotKey();
         _typeKey = new HotKey();
         _bar = new BarWindow(_settings);
@@ -74,8 +78,9 @@ public partial class App : Application, IAgentUi
 
         _monitor.Activity += _session.OnUserActivity;
         _monitor.StopRequested += _session.Stop;
+        _monitor.StopRequested += () => Dispatcher.InvokeAsync(_reader.Stop);
 
-        _bar.Submitted += text => { _captions.Clear(); Submit(text); };
+        _bar.Submitted += text => { _captions.Clear(); _spoken = false; Submit(text); };
         _bar.StopClicked += _session.Stop;
         _bar.ResumeClicked += Resume;
         _bar.SettingsClicked += OpenSettings;
@@ -87,8 +92,12 @@ public partial class App : Application, IAgentUi
         _bar.ComposingChanged += _session.SetComposing;
         _bar.VoiceChanged += ToggleVoice;
 
-        _voice.Heard += text => Dispatcher.InvokeAsync(() => { _captions.Echo(text); Submit(text); });
+        _voice.Heard += text => Dispatcher.InvokeAsync(() => { _captions.Echo(text); _spoken = true; Submit(text); });
         _voice.StopHeard += _session.Stop;
+        _voice.StopHeard += () => Dispatcher.InvokeAsync(_reader.Stop);
+        _voice.Interrupted += () => Dispatcher.InvokeAsync(() => { _reader.Stop(); _captions.Say("Go ahead, I'm listening."); });
+        _reader.Changed += () => _voice.Saying = _reader.Saying;
+        _reader.Failed += message => _captions.Warn(message);
         _voice.Preparing += message => Dispatcher.InvokeAsync(() => _captions.Hold(message));
         _voice.Noted += message => Dispatcher.InvokeAsync(() => _captions.Say(message));
         _voice.Listening += () => Dispatcher.InvokeAsync(() => { _captions.Release(); _bar.SetReady(); });
@@ -202,7 +211,7 @@ public partial class App : Application, IAgentUi
     {
         if (_answerWindow is null)
         {
-            _answerWindow = new AnswerWindow(_settings);
+            _answerWindow = new AnswerWindow(_settings, _reader);
             _answerWindow.Closed += (_, _) => _answerWindow = null;
             _answerWindow.ReplyClicked += _bar.Write;
         }
@@ -226,6 +235,8 @@ public partial class App : Application, IAgentUi
             _bar.ShowSetup();
             return;
         }
+        // They're about to say something.
+        _reader.Stop();
         var downloading = !SpeechModel.Installed(_settings.SpeechQuality);
         _bar.SetVoice(true);
         _bar.SetGettingReady();
@@ -239,16 +250,20 @@ public partial class App : Application, IAgentUi
     {
         if (_settingsWindow is not null)
         {
+            if (_settingsWindow.WindowState == WindowState.Minimized) _settingsWindow.WindowState = WindowState.Normal;
             _settingsWindow.Activate();
             return;
         }
         _settingsWindow = new SettingsWindow(_settings, _phones);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
-        _settingsWindow.Saved += () =>
+        _settingsWindow.Saved += startsOver =>
         {
-            // A conversation belongs to the model it started with.
-            _session.Reset();
-            _bar.Remember("");
+            // A conversation belongs to the model it started with. Other changes, such as to the look, leave it alone.
+            if (startsOver)
+            {
+                _session.Reset();
+                _bar.Remember("");
+            }
             _bar.CloseCard();
             Skin.Apply(_settings.Appearance);
             _bar.Place();
@@ -263,6 +278,7 @@ public partial class App : Application, IAgentUi
         _session?.Reset();
         if (_glow is not null) BlueCursor.Restore();
         _phones?.Dispose();
+        _reader?.Stop();
         _voice?.Dispose();
         _monitor?.Dispose();
         _foreground?.Dispose();
@@ -292,6 +308,7 @@ public partial class App : Application, IAgentUi
         }
         _captions.Clear();
         ShowAnswer(text);
+        if (_settings.ReadAloud == ReadAloud.Always || _settings.ReadAloud == ReadAloud.WhenSpoken && _spoken) _ = _reader.ReadAsync(text);
     });
     void IAgentUi.Fail(string message) => Dispatcher.InvokeAsync(() => _captions.Warn(message));
     Task<bool> IAgentUi.ConfirmAsync(string question, CancellationToken ct) => Dispatcher.InvokeAsync(() => _bar.ConfirmAsync(question, ct)).Task.Unwrap();

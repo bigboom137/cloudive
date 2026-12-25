@@ -37,19 +37,6 @@ public class VoiceTests
         public ValueTask DisposeAsync() => default;
     }
 
-    /// <summary>Talks until it's told that it's finished, without a sound.</summary>
-    private sealed class FakeVoice : IVoice
-    {
-        public List<string> Said { get; } = [];
-        public TaskCompletionSource Finish { get; private set; } = new();
-        public Task SayAsync(IReadOnlyList<string> pieces, CancellationToken ct)
-        {
-            Said.Add(string.Join("|", pieces));
-            Finish = new();
-            return Finish.Task.WaitAsync(ct);
-        }
-    }
-
     private static async Task Until(Func<bool> done, string what)
     {
         for (var i = 0; i < 1000 && !done(); i++) await Task.Delay(5);

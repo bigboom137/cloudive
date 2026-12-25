@@ -161,6 +161,65 @@ public class UnitTests
         }
     }
 
+    [Fact]
+    public void Settings_that_cannot_be_written_are_not_the_end_of_it()
+    {
+        var folder = Directory.CreateTempSubdirectory("cloudive-settings");
+        Environment.SetEnvironmentVariable("CLOUDIVE_DATA", folder.FullName);
+        try
+        {
+            var settings = new AppSettings { KeepHistoryDays = 90, CheckForUpdates = false, ReadAloud = ReadAloud.WhenSpoken };
+            Assert.True(settings.Save());
+            var path = Path.Combine(folder.FullName, "settings.json");
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            settings.KeepHistoryDays = 7;
+            Assert.False(settings.Save());
+            File.SetAttributes(path, FileAttributes.Normal);
+            // What was there before is still whole.
+            var loaded = AppSettings.Load();
+            Assert.Equal((90, false, ReadAloud.WhenSpoken), (loaded.KeepHistoryDays, loaded.CheckForUpdates, loaded.ReadAloud));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CLOUDIVE_DATA", null);
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Starts_with_windows_only_when_asked_to()
+    {
+        var folder = Directory.CreateTempSubdirectory("cloudive-startup");
+        try
+        {
+            var shortcut = Path.Combine(folder.FullName, "Cloudive.lnk");
+            var registry = new FakeRegistry();
+            var startup = new Startup(registry, @"C:\Apps\Cloudive\Cloudive.exe", shortcut);
+            Assert.False(startup.On);
+            startup.Set(true);
+            Assert.True(startup.On);
+            Assert.Equal("\"C:\\Apps\\Cloudive\\Cloudive.exe\"", registry.Values[(Startup.Run, Startup.Name)]);
+            // For another copy, it isn't this one that starts.
+            Assert.False(new Startup(registry, @"D:\Other\Cloudive.exe", shortcut).On);
+
+            // Turned off in Windows' own settings, and on again here.
+            registry.Values[(Startup.Approved + "Run", Startup.Name)] = new byte[] { 3, 0, 0, 0 };
+            Assert.False(startup.On);
+            startup.Set(true);
+            Assert.True(startup.On);
+            registry.Values[(Startup.Approved + "Run", Startup.Name)] = new byte[] { 2, 0, 0, 0 };
+            Assert.True(startup.On);
+            registry.Values.Clear();
+
+            // The shortcut an earlier installer made counts, and goes when it's turned off.
+            File.WriteAllText(shortcut, "");
+            Assert.True(startup.On);
+            startup.Set(false);
+            Assert.False(startup.On || File.Exists(shortcut));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData("Send", "Send now", true)]
     [InlineData("Return", "enter", true)]
