@@ -41,7 +41,7 @@ internal sealed class MicrophoneBar : LinearLayout
         _shown = (on, muted);
         _light.SetOn(on);
         var back = new GradientDrawable();
-        back.SetCornerRadius(Context!.Dp(20));
+        back.SetCornerRadius(Context!.Corner(26));
         var coral = Context!.Paint(Resource.Color.coral);
         back.SetColor(on ? Color.Argb(34, coral.R, coral.G, coral.B) : Context!.Paint(Resource.Color.haze));
         back.SetStroke(Context!.Dp(1.5), on ? coral : Context!.Paint(Resource.Color.line));
@@ -49,18 +49,18 @@ internal sealed class MicrophoneBar : LinearLayout
         _mute.Text = muted ? "Unmute" : "Mute";
         _mute.ContentDescription = muted ? "Unmute the microphone" : "Mute the microphone";
         _mute.SetTextColor(Context!.Paint(muted ? Resource.Color.on_sky : Resource.Color.text));
-        _mute.Background = Context!.Pressable(Context!.Rounded(muted ? Resource.Color.sky : Resource.Color.surface, 22), 22);
+        _mute.Background = Context!.Pressable(Context!.Rounded(muted ? Resource.Color.sky : Resource.Color.surface, 26), 26);
     }
 
     public void SetLevel(double level) => _light.SetLevel(level);
 }
 
-/// <summary>A microphone in a red disc, with a ring that moves with the voice. When it's off, it's gray and crossed out.</summary>
+/// <summary>A microphone in a red disc, with a ring that moves with the voice. When it's off it's crossed out: in gray, or in blue if it's waiting to be turned on again.</summary>
 internal sealed class MicrophoneLight : View
 {
     private readonly Paint _paint = new(PaintFlags.AntiAlias);
     private readonly Drawable _onPicture, _offPicture;
-    private bool _on;
+    private bool _on, _waits;
     private float _level, _wanted;
     private long _last;
 
@@ -72,9 +72,12 @@ internal sealed class MicrophoneLight : View
         _offPicture.SetTint(context.Paint(Resource.Color.text_quiet));
     }
 
-    public void SetOn(bool on)
+    /// <param name="waits">If it's off, whether that's until the person taps it.</param>
+    public void SetOn(bool on, bool waits = false)
     {
-        _on = on;
+        if ((_on, _waits) == (on, waits)) return;
+        (_on, _waits) = (on, waits);
+        _offPicture.SetTint(Context!.Paint(waits ? Resource.Color.on_sky : Resource.Color.text_quiet));
         Invalidate();
     }
 
@@ -86,7 +89,7 @@ internal sealed class MicrophoneLight : View
         _level = Motion.Mix(_level, _wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 14));
         _last = now;
         float x = Width / 2f, y = Height / 2f, disc = Width * 0.34f;
-        _paint.Color = Context!.Paint(_on ? Resource.Color.coral : Resource.Color.line);
+        _paint.Color = Context!.Paint(_on ? Resource.Color.coral : _waits ? Resource.Color.sky : Resource.Color.line);
         if (_on)
         {
             // It also breathes when nobody is talking, so that it's noticed.

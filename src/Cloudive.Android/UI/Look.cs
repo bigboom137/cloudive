@@ -12,13 +12,34 @@ internal static class Look
 {
     public static int Dp(this Context context, double size) => (int)Math.Round(size * context.Resources!.DisplayMetrics!.Density);
 
-    public static Color Paint(this Context context, int color) => new(context.GetColor(color));
+    /// <summary>What the person wants it to look like, or did when this came up.</summary>
+    private static Style Styled(this Context context) => context is IDressed dressed ? dressed.Style : Style.Now;
+
+    /// <summary>One of Cloudive's own colors, in the family of colors the person chose.</summary>
+    public static Color Paint(this Context context, int color) => context.Styled().Paint(context, color);
+
+    /// <summary>The same for a color that isn't among those.</summary>
+    public static Color Dye(this Context context, Color usual) => context.Styled().Dye(usual);
+
+    /// <summary>How large to write what's asked and answered.</summary>
+    public static float Reads(this Context context, float size) => size * context.Styled().Text / 100;
+
+    /// <summary>How round a corner is, in pixels, given how round it usually is.</summary>
+    public static int Corner(this Context context, double radius) => context.Dp(radius * context.Styled().Corners / 100);
+
+    /// <summary>How large the ball of light is. Turned sideways, there has to be space left for the panel.</summary>
+    public static int Ball(this Context context) => Math.Min(context.Dp(210 * context.Styled().Ball / 100.0), (int)(context.Resources!.DisplayMetrics!.HeightPixels * 0.42));
+
+    /// <summary>How round the panel is: about as much as the buttons along its lower edge, and the space around those.</summary>
+    public const double PanelCorner = 40;
+    /// <summary>Round at any setting, however large it is.</summary>
+    public const double Circle = 1000;
 
     public static GradientDrawable Rounded(this Context context, int color, double radius, int? line = null, double lineWidth = 1)
     {
         var shape = new GradientDrawable();
         shape.SetColor(context.Paint(color));
-        shape.SetCornerRadius(context.Dp(radius));
+        shape.SetCornerRadius(context.Corner(radius));
         if (line is { } border) shape.SetStroke(context.Dp(lineWidth), context.Paint(border));
         return shape;
     }
@@ -42,7 +63,7 @@ internal static class Look
         button.SetAllCaps(false);
         button.SetTextSize(Android.Util.ComplexUnitType.Sp, 15);
         button.SetTextColor(context.Paint(primary ? Resource.Color.on_sky : Resource.Color.text));
-        button.Background = context.Pressable(context.Rounded(primary ? Resource.Color.sky : Resource.Color.haze, 22), 22);
+        button.Background = context.Pressable(context.Rounded(primary ? Resource.Color.sky : Resource.Color.haze, 26), 26);
         button.SetMinHeight(context.Dp(44));
         button.SetMinimumHeight(context.Dp(44));
         button.SetPadding(context.Dp(18), 0, context.Dp(18), 0);
@@ -56,12 +77,21 @@ internal static class Look
         var button = new ImageButton(context) { ContentDescription = description };
         button.SetImageResource(icon);
         button.ImageTintList = ColorStateList.ValueOf(context.Paint(color == 0 ? Resource.Color.text : color));
-        button.Background = context.Pressable(context.Rounded(back == 0 ? Resource.Color.surface : back, 22), 22);
+        button.Background = context.Pressable(context.Rounded(back == 0 ? Resource.Color.surface : back, Circle), Circle);
         button.SetPadding(context.Dp(9), context.Dp(9), context.Dp(9), context.Dp(9));
         button.SetScaleType(ImageView.ScaleType.FitCenter);
         button.LayoutParameters = new LinearLayout.LayoutParams(context.Dp(42), context.Dp(42)) { Gravity = GravityFlags.CenterVertical };
         button.Click += (_, _) => clicked();
         return button.Yields(0.86f);
+    }
+
+    /// <summary>Has the cursor and what's selected go with the rest.</summary>
+    public static EditText Matching(this EditText field)
+    {
+        var sky = field.Context!.Paint(Resource.Color.sky);
+        field.SetHighlightColor(Color.Argb(70, sky.R, sky.G, sky.B));
+        foreach (var part in new[] { field.TextCursorDrawable, field.TextSelectHandle, field.TextSelectHandleLeft, field.TextSelectHandleRight }) part?.Mutate().SetTint(sky);
+        return field;
     }
 
     /// <summary>Lets the empty space around a round button be pressed as well, which makes it as large as Android recommends.</summary>

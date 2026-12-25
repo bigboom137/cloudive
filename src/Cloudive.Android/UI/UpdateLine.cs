@@ -21,9 +21,9 @@ internal sealed class UpdateLine : LinearLayout
         Visibility = ViewStates.Gone;
         SetGravity(GravityFlags.CenterVertical);
         LayoutParameters = new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { LeftMargin = context.Dp(12), RightMargin = context.Dp(12), BottomMargin = context.Dp(4) };
-        Background = context.Rounded(Resource.Color.haze, 22);
+        Background = context.Rounded(Resource.Color.haze, 26);
         _words = context.Words("", 14, bold: true);
-        _words.Background = context.Pressable(context.Rounded(Resource.Color.haze, 22), 22);
+        _words.Background = context.Pressable(context.Rounded(Resource.Color.haze, 26), 26);
         _words.SetPadding(context.Dp(16), context.Dp(10), context.Dp(8), context.Dp(10));
         _words.Click += (_, _) =>
         {

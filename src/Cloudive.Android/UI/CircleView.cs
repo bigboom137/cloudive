@@ -17,7 +17,7 @@ internal sealed class CircleView : View
     private enum Doing { Nothing, Drawing, Corner }
 
     private readonly Paint _picture = new(PaintFlags.FilterBitmap), _dim = new(), _ink = Line(), _corner = Line();
-    private readonly Aurora _veil = new(Light.Veil), _surge = new(Light.Surge), _light = new(Light.Field);
+    private readonly Aurora _veil, _surge, _light;
     private readonly Android.Graphics.Path _stroke = new(), _hole = new();
     private readonly List<PointF> _points = [];
     private readonly RectF _shown = new();
@@ -41,7 +41,11 @@ internal sealed class CircleView : View
     public ScreenMap? Map => _map;
     public Rectangle? Part => _part is { } p ? Rectangle.FromLTRB((int)p.Left, (int)p.Top, (int)MathF.Ceiling(p.Right), (int)MathF.Ceiling(p.Bottom)) : null;
 
-    public CircleView(Context context) : base(context) => ContentDescription = "The screen, to circle something on";
+    public CircleView(Context context) : base(context)
+    {
+        ContentDescription = "The screen, to circle something on";
+        (_veil, _surge, _light) = (new Aurora(context, Light.Veil), new Aurora(context, Light.Surge), new Aurora(context, Light.Field));
+    }
 
     private static Paint Line()
     {

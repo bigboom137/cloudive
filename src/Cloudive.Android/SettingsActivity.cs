@@ -2,6 +2,7 @@ using Android.App;
 using Android.App.Roles;
 using Android.Content;
 using Android.Content.PM;
+using ColorStateList = Android.Content.Res.ColorStateList;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.OS;
@@ -19,7 +20,7 @@ namespace Cloudive;
 /// <summary>What opens from the app's icon: getting Cloudive turned on, and its settings, in tabs.</summary>
 [Activity(Name = "app.cloudive.android.SettingsActivity", Label = "Cloudive", MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTask,
     WindowSoftInputMode = SoftInput.AdjustResize, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden)]
-public sealed class SettingsActivity : Activity
+public sealed class SettingsActivity : DressedActivity
 {
     internal const string AskForMicrophone = "microphone";
     private const int MicrophoneRequest = 1;
@@ -42,7 +43,7 @@ public sealed class SettingsActivity : Activity
     private View _strip = null!;
     private bool _filled, _saveThere;
 
-    private enum Tab { General, AI, Voice, Tasks, Chats }
+    private enum Tab { General, Look, AI, Voice, Tasks, Chats }
 
     private readonly LinearLayout[] _pages = new LinearLayout[Enum.GetValues<Tab>().Length];
     private readonly Button[] _tabs = new Button[Enum.GetValues<Tab>().Length];
@@ -51,6 +52,9 @@ public sealed class SettingsActivity : Activity
     private View _barBack = null!, _barPlace = null!;
     private Tab _tab;
     private Speaker? _sample;
+    private FrameLayout _likeThis = null!;
+    private Func<Style> _chosen = null!;
+    private Style? _liked;
 
     /// <summary>A setting that's chosen from a list or switched on and off, by its place in the list.</summary>
     private sealed record Setting(Func<int> Shown, Action<int> Show, Func<int> Saved, Action<int> Save);
@@ -77,6 +81,7 @@ public sealed class SettingsActivity : Activity
 #endif
         Window!.AddFlags(WindowManagerFlags.Secure);
 
+        Window!.SetBackgroundDrawable(new ColorDrawable(this.Paint(Resource.Color.haze)));
         var page = new LinearLayout(this) { Orientation = Orientation.Vertical };
         page.SetPadding(this.Dp(16), 0, this.Dp(16), this.Dp(96));
 
@@ -96,7 +101,7 @@ public sealed class SettingsActivity : Activity
             _pages[(int)tab] = new LinearLayout(this) { Orientation = Orientation.Vertical };
             page.AddView(_pages[(int)tab], this.Wide());
         }
-        var (general, ai, voice, tasks, chats) = (_pages[0], _pages[1], _pages[2], _pages[3], _pages[4]);
+        var (general, look, ai, voice, tasks, chats) = (_pages[0], _pages[1], _pages[2], _pages[3], _pages[4], _pages[5]);
 
         // Android turns Cloudive on along with its shortcut, so choosing one is all there is to do.
         _setup = Card(general, "Turn it on");
@@ -119,8 +124,8 @@ public sealed class SettingsActivity : Activity
         _assistNote = (TextView)_assist.GetChildAt(1)!;
         _assist.AddView(_setAssist = this.Push("Choose the digital assistant", OpenAssistants), this.Wide(top: 8));
         // The usual color is the one behind it.
-        _setAssist.Background = this.Pressable(this.Rounded(Resource.Color.surface, 22), 22);
-        _floating = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 16, Resource.Color.sun_deep, 1.5) };
+        _setAssist.Background = this.Pressable(this.Rounded(Resource.Color.surface, 26), 26);
+        _floating = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 20, Resource.Color.sun_deep, 1.5) };
         _floating.SetPadding(this.Dp(14), this.Dp(10), this.Dp(14), this.Dp(12));
         _floating.AddView(this.Words("Want the floating button gone?", 15, bold: true));
         _floating.AddView(Note("Android is keeping a Cloudive button on your screen. Change the shortcut: tick Volume keys or Accessibility gesture first, and then untick Accessibility button."));
@@ -134,11 +139,24 @@ public sealed class SettingsActivity : Activity
         Toggle(locked, "Answer without unlocking", "Questions, web searches, timers, alarms, volume, the flashlight and music. It can't see or touch the screen, or get at your chats and apps. Anyone holding your phone can use it.", () => _settings.AnswersWhenLocked, on => _settings.AnswersWhenLocked = on);
         locked.AddView(Note("Only Claude through your PC can search the web here. The others answer from what they know."), this.Wide(top: 6));
 
-        var feel = Card(general, "Look and feel");
-        Toggle(feel, "Light around the screen", "While it works. Without it, the strip at the top still shows that it's working.", () => _settings.Glows, on => _settings.Glows = on);
-        Toggle(feel, "Vibration", "A small one, such as when the panel opens.", () => _settings.Vibrates, on => _settings.Vibrates = on);
-        Toggle(feel, "Tell me about new versions", "When you open the app, it asks GitHub at most once a day. It never downloads or installs anything by itself.", () => _settings.CheckForUpdates, on => _settings.CheckForUpdates = on);
+        var updates = Card(general, "Updates");
+        Toggle(updates, "Tell me about new versions", "When you open the app, it asks GitHub at most once a day. It never downloads or installs anything by itself.", () => _settings.CheckForUpdates, on => _settings.CheckForUpdates = on);
         general.AddView(this.Words($"Version {PackageManager!.GetPackageInfo(PackageName!, (PackageInfoFlags)0)!.VersionName}", 13, Resource.Color.text_quiet), this.Wide(top: 4));
+
+        look.AddView(_likeThis = new Untouched(this) { ImportantForAccessibility = ImportantForAccessibility.NoHideDescendants }, this.Wide(bottom: 14));
+        var colors = Card(look, "Colors");
+        var shades = Pick(colors, "Light or dark", ["Same as the phone", "Light", "Dark", "Black"], () => (int)_settings.Shades, at => _settings.Shades = (Shades)at);
+        var accent = Swatches(colors);
+        var shapes = Card(look, "Shape and size");
+        (int Value, string Name)[] corners = [(40, "A little round"), (100, "Round"), (140, "As round as possible")], sizes = [(88, "Small"), (100, "Usual"), (118, "Large"), (140, "Extra large")], balls = [(65, "Small"), (100, "Usual"), (130, "Large")];
+        var corner = Pick(shapes, "Corners", corners, () => _settings.Corners, value => _settings.Corners = value);
+        var size = Pick(shapes, "Text size", sizes, () => _settings.TextSize, value => _settings.TextSize = value);
+        shapes.AddView(Note("For what you write and what it answers. Everything else follows the text size in your phone's settings."), this.Wide(top: 6));
+        var ball = Pick(shapes, "Ball of light in Live", balls, () => _settings.BallSize, value => _settings.BallSize = value);
+        _chosen = () => Style.Of((Shades)shades.SelectedItemPosition, accent(), corners[corner.SelectedItemPosition].Value, sizes[size.SelectedItemPosition].Value, balls[ball.SelectedItemPosition].Value);
+        var effects = Card(look, "Effects");
+        Toggle(effects, "Light around the screen", "While it works. Without it, the strip at the top still shows that it's working.", () => _settings.Glows, on => _settings.Glows = on);
+        Toggle(effects, "Vibration", "A small one, such as when the panel opens.", () => _settings.Vibrates, on => _settings.Vibrates = on);
 
         var your = Card(ai, "Your AI");
         your.AddView(_provider = Choice(_settings.Providers.Select(p => p.Name)), this.Wide(top: 4));
@@ -173,7 +191,7 @@ public sealed class SettingsActivity : Activity
         ai.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it. Chats are saved on this phone only. If you go on with an old one, the AI gets what was said in it again.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
 
         var live = Card(voice, "Live");
-        live.AddView(Note("A conversation that goes on until you end it. Tap Mute, or the light, so that it can't hear you, and again to talk. It stays muted until you do. To end it, go back, pull the buttons down, or say \u201cstop\u201d."), this.Wide());
+        live.AddView(Note("A conversation that goes on until you end it. Tap the microphone, or the light, so that it can't hear you, and again to talk. It stays muted until you do. To end it, go back, pull the pill down, or say \u201cstop\u201d."), this.Wide());
         Toggle(live, "Say answers out loud", "When this is off, you read them, and it goes on listening.", () => _settings.LiveTalks, on => _settings.LiveTalks = on);
         Toggle(live, "Interrupt it by talking", "The microphone then stays on while it talks. This works best with headphones. On the loudspeaker, it may now and then hear itself and stop. When this is off, tap the light to interrupt.", () => _settings.LiveInterrupts, on => _settings.LiveInterrupts = on);
         Toggle(live, "Auto-mute after each answer", "It only listens again once you unmute it.", () => _settings.LiveMutesAfterAnswer, on => _settings.LiveMutesAfterAnswer = on);
@@ -293,6 +311,7 @@ public sealed class SettingsActivity : Activity
         _filled = true;
         NoticeChanges();
         Select(before?.Tab ?? FirstTab);
+        if (before is not null) scroll.Post(() => scroll.ScrollTo(0, before.Scrolled));
         AskIfWanted(Intent);
     }
 
@@ -342,7 +361,7 @@ public sealed class SettingsActivity : Activity
             var (button, chosen) = (_tabs[(int)each], each == tab);
             button.Selected = chosen;
             button.SetTextColor(this.Paint(chosen ? Resource.Color.on_sky : Resource.Color.text));
-            button.Background = this.Pressable(this.Rounded(chosen ? Resource.Color.sky : Resource.Color.surface, 22), 22);
+            button.Background = this.Pressable(this.Rounded(chosen ? Resource.Color.sky : Resource.Color.surface, 26), 26);
             _pages[(int)each].Show(chosen);
         }
         var page = _pages[(int)tab];
@@ -370,6 +389,7 @@ public sealed class SettingsActivity : Activity
         public required string Instructions { get; init; }
         public required int[] Choices { get; init; }
         public required Tab Tab { get; init; }
+        public required int Scrolled { get; init; }
     }
 
     public override Java.Lang.Object OnRetainNonConfigurationInstance()
@@ -378,7 +398,7 @@ public sealed class SettingsActivity : Activity
         return new Unsaved
         {
             Keys = _keys, Entered = _entered, Shown = _shown.Id, AskBefore = _askBefore.Text ?? "", Instructions = _instructions.Text ?? "",
-            Choices = [.. _choices.Select(c => c.Shown())], Tab = _tab,
+            Choices = [.. _choices.Select(c => c.Shown())], Tab = _tab, Scrolled = _scroll.ScrollY,
         };
     }
 
@@ -462,6 +482,7 @@ public sealed class SettingsActivity : Activity
     /// <summary>The Save button is only there while there's something to save.</summary>
     private void NoticeChanges()
     {
+        if (_filled) ShowLook();
         if (!_filled || Changed() == _saveThere) return;
         _saveThere = !_saveThere;
         _save.Animate()!.Cancel();
@@ -479,7 +500,7 @@ public sealed class SettingsActivity : Activity
 
     private LinearLayout Card(LinearLayout page, string heading)
     {
-        var card = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.surface, 26, Resource.Color.line) };
+        var card = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.surface, 32, Resource.Color.line) };
         card.SetPadding(this.Dp(18), this.Dp(16), this.Dp(18), this.Dp(18));
         card.AddView(this.Words(heading, 18, bold: true), this.Wide(bottom: 6));
         page.AddView(card, this.Wide(bottom: 14));
@@ -491,7 +512,7 @@ public sealed class SettingsActivity : Activity
         var step = new LinearLayout(this) { Orientation = Orientation.Horizontal, BaselineAligned = false };
         var badge = this.Words(number.ToString(), 14, Resource.Color.on_sky, bold: true);
         badge.Gravity = GravityFlags.Center;
-        badge.Background = this.Rounded(Resource.Color.sky, 13);
+        badge.Background = this.Rounded(Resource.Color.sky, UI.Look.Circle);
         step.AddView(badge, new LinearLayout.LayoutParams(this.Dp(26), this.Dp(26)) { RightMargin = this.Dp(12) });
         step.AddView(this.Words(what), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1) { TopMargin = this.Dp(2) });
         _setup.AddView(step, this.Wide(top: 8, bottom: 2));
@@ -500,7 +521,7 @@ public sealed class SettingsActivity : Activity
     /// <summary>One of the ways to open Cloudive.</summary>
     private LinearLayout Way(string name, string how)
     {
-        var way = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 16) };
+        var way = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 20) };
         way.SetPadding(this.Dp(14), this.Dp(10), this.Dp(14), this.Dp(11));
         way.AddView(this.Words(name, 15, bold: true));
         way.AddView(Note(how));
@@ -514,9 +535,10 @@ public sealed class SettingsActivity : Activity
 
     private EditText Field(InputTypes type)
     {
-        var field = new EditText(this) { InputType = type, Background = this.Rounded(Resource.Color.surface, 14, Resource.Color.field_line) };
+        var field = new EditText(this) { InputType = type, Background = this.Rounded(Resource.Color.surface, 18, Resource.Color.field_line) };
         field.SetTextSize(Android.Util.ComplexUnitType.Sp, 15);
         field.SetTextColor(this.Paint(Resource.Color.text));
+        field.Matching();
         field.SetPadding(this.Dp(12), this.Dp(11), this.Dp(12), this.Dp(11));
         if ((type & InputTypes.TextFlagMultiLine) != 0)
         {
@@ -534,12 +556,14 @@ public sealed class SettingsActivity : Activity
         var spinner = new Spinner(this);
         spinner.Adapter = new Options(this, spinner, options.ToArray());
         spinner.LayoutChange += (_, e) => { if (spinner.DropDownWidth != e.Right - e.Left) spinner.DropDownWidth = e.Right - e.Left; };
-        var arrow = new InsetDrawable(GetDrawable(Resource.Drawable.ic_down), 0, 0, this.Dp(12), 0);
-        var back = new LayerDrawable([this.Rounded(Resource.Color.surface, 14, Resource.Color.field_line), arrow]);
+        var down = GetDrawable(Resource.Drawable.ic_down)!.Mutate();
+        down.SetTint(this.Paint(Resource.Color.text_quiet));
+        var arrow = new InsetDrawable(down, 0, 0, this.Dp(12), 0);
+        var back = new LayerDrawable([this.Rounded(Resource.Color.surface, 18, Resource.Color.field_line), arrow]);
         back.SetLayerGravity(1, GravityFlags.End | GravityFlags.CenterVertical);
         spinner.Background = back;
         spinner.SetPadding(0, 0, this.Dp(34), 0);
-        spinner.SetPopupBackgroundDrawable(this.Rounded(Resource.Color.surface, 18, Resource.Color.line));
+        spinner.SetPopupBackgroundDrawable(this.Rounded(Resource.Color.surface, 22, Resource.Color.line));
         spinner.DropDownVerticalOffset = this.Dp(50);
         spinner.SetMinimumHeight(this.Dp(48));
         return spinner;
@@ -581,6 +605,8 @@ public sealed class SettingsActivity : Activity
         row.AddView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1) { RightMargin = this.Dp(12) });
         // Its state shouldn't be put back by Android, which tells views apart by an ID that these don't have.
         var toggle = new Switch(this) { ContentDescription = title, SaveEnabled = false };
+        ColorStateList Either(int on, int off) => new([[Android.Resource.Attribute.StateChecked], []], [this.Paint(on), this.Paint(off)]);
+        (toggle.TrackTintList, toggle.ThumbTintList) = (Either(Resource.Color.sky, Resource.Color.text_quiet), Either(Resource.Color.sky, Resource.Color.field_line));
         row.AddView(toggle);
         row.Click += (_, _) => toggle.Toggle();
         // Screen readers get to the switch itself.
@@ -588,6 +614,101 @@ public sealed class SettingsActivity : Activity
         toggle.CheckedChange += (_, _) => NoticeChanges();
         card.AddView(row, this.Wide(top: 14));
         _choices.Add(new Setting(() => toggle.Checked ? 1 : 0, at => toggle.Checked = at == 1, () => saved() ? 1 : 0, at => save(at == 1)));
+    }
+
+    /// <summary>The colors to choose from, as a row of dots.</summary>
+    /// <returns>Which one is chosen now.</returns>
+    private Func<Accent> Swatches(LinearLayout card)
+    {
+        (Accent Accent, string Name)[] all = [.. Style.Accents.Select(a => (a.Accent, a.Name))];
+        if (Style.HasWallpaper) all = [.. all, (Accent.Wallpaper, "From your wallpaper")];
+        Label(card, "Color");
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var chosen = -1;
+        var dots = new View[all.Length];
+        var name = Note("");
+        void Choose(int at)
+        {
+            if (chosen == at) return;
+            chosen = at;
+            name.Text = all[at].Name;
+            for (var i = 0; i < dots.Length; i++)
+            {
+                var color = Style.Of(Shades.Phone, all[i].Accent, 100, 100, 100).Paint(this, Resource.Color.sky);
+                var dot = this.Rounded(Resource.Color.surface, UI.Look.Circle);
+                dot.SetColor(color);
+                // The chosen one has a ring around it.
+                var ring = this.Rounded(Resource.Color.surface, UI.Look.Circle);
+                if (i == at) ring.SetStroke(this.Dp(2.5), color);
+                var both = new LayerDrawable([ring, dot]);
+                var inside = this.Dp(i == at ? 6 : 4);
+                both.SetLayerInset(1, inside, inside, inside, inside);
+                dots[i].Background = new InsetDrawable(both, this.Dp(1), this.Dp(3.5), this.Dp(1), this.Dp(3.5));
+                // A background brings its own.
+                dots[i].SetPadding(this.Dp(12.5), this.Dp(15), this.Dp(12.5), this.Dp(15));
+                dots[i].Selected = i == at;
+            }
+            NoticeChanges();
+        }
+        for (var i = 0; i < all.Length; i++)
+        {
+            var at = i;
+            var dot = new ImageButton(this) { ContentDescription = all[i].Name, TooltipText = all[i].Name };
+            if (all[i].Accent == Accent.Wallpaper) dot.SetImageResource(Resource.Drawable.ic_picture);
+            dot.ImageTintList = ColorStateList.ValueOf(this.Paint(Resource.Color.on_sky));
+            dot.SetScaleType(ImageView.ScaleType.FitCenter);
+            dot.Click += (_, _) => Choose(at);
+            row.AddView(dots[i] = dot.Yields(0.88f), new LinearLayout.LayoutParams(this.Dp(43), this.Dp(48)));
+        }
+        var slide = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
+        slide.AddView(row);
+        card.AddView(slide, this.Wide());
+        card.AddView(name, this.Wide(top: 2));
+        int Place(Accent accent) => Math.Max(0, Array.FindIndex(all, a => a.Accent == accent));
+        _choices.Add(new Setting(() => chosen, Choose, () => Place(_settings.Accent), at => _settings.Accent = all[at].Accent));
+        return () => all[Math.Max(0, chosen)].Accent;
+    }
+
+    /// <summary>Shows what Cloudive would look like with what's chosen, before it's saved.</summary>
+    private void ShowLook()
+    {
+        if (_chosen() is var style && style == _liked) return;
+        _liked = style;
+        var look = style.On(this);
+        _likeThis.RemoveAllViews();
+        var all = new LinearLayout(look) { Orientation = Orientation.Vertical, Background = look.Rounded(Resource.Color.haze, 32, Resource.Color.line) };
+        all.SetPadding(look.Dp(14), look.Dp(8), look.Dp(14), look.Dp(14));
+        LinearLayout Panel(double top)
+        {
+            var panel = new LinearLayout(look) { Orientation = Orientation.Vertical, Background = look.Rounded(Resource.Color.surface, UI.Look.PanelCorner, Resource.Color.line) };
+            panel.SetPadding(look.Dp(18), look.Dp(12), look.Dp(12), look.Dp(12));
+            all.AddView(panel, look.Wide(top: top));
+            return panel;
+        }
+        var live = new FrameLayout(look);
+        var across = look.Ball() * 9 / 20;
+        live.AddView(new Orb(look), new FrameLayout.LayoutParams(across, across, GravityFlags.Center));
+        all.AddView(live, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, look.Dp(126)));
+        var bar = new LiveBar(look) { Background = look.Rounded(Resource.Color.surface, UI.Look.PanelCorner, Resource.Color.line) };
+        bar.SetPadding(look.Dp(5), look.Dp(3), look.Dp(5), look.Dp(3));
+        bar.Show(on: true, muted: false);
+        all.AddView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
+        var answer = Panel(14);
+        answer.AddView(look.Words("Answer", 17, bold: true));
+        answer.AddView(look.Words("Dry until six, with a light breeze.", look.Reads(16)), look.Wide(top: 6, bottom: 12));
+        answer.AddView(look.Push("Reply", () => { }, primary: true), look.Wide());
+        var prompt = Panel(10);
+        prompt.Orientation = Orientation.Horizontal;
+        prompt.SetGravity(GravityFlags.CenterVertical);
+        prompt.AddView(look.Words("Will it rain today?", look.Reads(17)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        prompt.AddView(look.Round(Resource.Drawable.ic_send, "Send", () => { }, Resource.Color.on_sky, Resource.Color.sky));
+        _likeThis.AddView(all);
+    }
+
+    /// <summary>Something to look at, with nothing in it to press.</summary>
+    private sealed class Untouched(Context context) : FrameLayout(context)
+    {
+        public override bool OnInterceptTouchEvent(MotionEvent? e) => true;
     }
 
     /// <summary>What a dropdown shows. The chosen one is marked in the list.</summary>
@@ -757,6 +878,7 @@ public sealed class SettingsActivity : Activity
         NoticeChanges();
         ShowSetup(CloudiveService.Current is not null);
         Toast.MakeText(this, !kept ? "This counts for now, but it couldn't be saved. Check that your phone isn't full." : _settings.Ready ? "Saved" : ThroughPc(_shown) ? "Saved, but this phone isn't connected to your PC yet" : "Saved, but the AI still needs a key, a model or an address", ToastLength.Long)!.Show();
+        Restyle();
     }
 
     // ----- permissions

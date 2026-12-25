@@ -10,7 +10,7 @@ internal enum Light { Field, Edge, Surge, Orb, Veil }
 
 /// <summary>
 /// The light Cloudive shows itself with: sky blue, sea green, violet and a little sunrise, always slowly flowing into one
-/// another. The phone's graphics chip works it out from Android 13 on. Before that it's a plain gradient.
+/// another. In another color than the usual blue, all four are as far from these as that is. The phone's graphics chip works it out from Android 13 on. Before that it's a plain gradient.
 /// </summary>
 internal sealed class Aurora
 {
@@ -20,13 +20,17 @@ internal sealed class Aurora
         uniform float energy;
         uniform float extra;
         uniform float mode;
+        uniform float3 sky;
+        uniform float3 sea;
+        uniform float3 dusk;
+        uniform float3 dawn;
 
         float3 flow(float2 q) {
             float a = 0.5 + 0.5 * sin(q.x * 3.4 + time * 0.9 + 1.3 * sin(q.y * 2.6 - time * 0.6));
             float b = 0.5 + 0.5 * sin(q.y * 3.0 - time * 0.7 + 1.5 * sin(q.x * 2.9 + time * 0.5));
             float d = 0.5 + 0.5 * sin((q.x + q.y) * 2.2 + time * 0.45);
-            float3 c = mix(mix(float3(0.13, 0.57, 0.97), float3(0.30, 0.86, 0.90), a), float3(0.55, 0.45, 0.98), b * 0.75);
-            return mix(c, float3(1.0, 0.64, 0.56), d * d * 0.5);
+            float3 c = mix(mix(sky, sea, a), dusk, b * 0.75);
+            return mix(c, dawn, d * d * 0.5);
         }
 
         float box(float2 p, float2 reach, float r) {
@@ -67,22 +71,26 @@ internal sealed class Aurora
         }
         """;
 
-    private static readonly int[] Plain = [new Color(0x21, 0x92, 0xF7), new Color(0x4D, 0xDB, 0xE6), new Color(0x8C, 0x73, 0xFA), new Color(0xFF, 0xA3, 0x8F), new Color(0x21, 0x92, 0xF7)];
+    private static readonly (string Name, Color Usual)[] Colors = [("sky", new Color(0x21, 0x91, 0xF7)), ("sea", new Color(0x4D, 0xDB, 0xE6)), ("dusk", new Color(0x8C, 0x73, 0xFA)), ("dawn", new Color(0xFF, 0xA3, 0x8F))];
 
     /// <summary>Whether the phone can paint more than the plain colors.</summary>
     public static bool Flows => OperatingSystem.IsAndroidVersionAtLeast(33);
 
     private readonly Light _light;
+    private readonly Color[] _colors;
     private readonly RuntimeShader? _shader;
     private readonly Paint _paint = new(PaintFlags.AntiAlias);
     private readonly Matrix _turn = new();
     private Shader? _plain;
     private (float, float) _size;
 
-    public Aurora(Light light)
+    public Aurora(Context context, Light light)
     {
         _light = light;
-        if (OperatingSystem.IsAndroidVersionAtLeast(33)) _paint.SetShader(_shader = new RuntimeShader(Source));
+        _colors = [.. Colors.Select(c => context.Dye(c.Usual))];
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33)) return;
+        _paint.SetShader(_shader = new RuntimeShader(Source));
+        for (var i = 0; i < Colors.Length; i++) _shader.SetFloatUniform(Colors[i].Name, _colors[i].R / 255f, _colors[i].G / 255f, _colors[i].B / 255f);
     }
 
     /// <summary>What to paint with now.</summary>
@@ -104,7 +112,7 @@ internal sealed class Aurora
         if (_plain is null || _size != (width, height))
         {
             _size = (width, height);
-            _paint.SetShader(_plain = new LinearGradient(0, 0, Math.Max(1, width), 0, Plain, null, Shader.TileMode.Repeat!));
+            _paint.SetShader(_plain = new LinearGradient(0, 0, Math.Max(1, width), 0, [.. _colors.Append(_colors[0]).Select(c => c.ToArgb())], null, Shader.TileMode.Repeat!));
         }
         _turn.SetTranslate(time * width * 0.12f % Math.Max(1, width), 0);
         _plain.SetLocalMatrix(_turn);
@@ -115,7 +123,7 @@ internal sealed class Aurora
 /// <summary>A ball of light, which swells with a voice.</summary>
 internal sealed class Orb(Context context) : View(context)
 {
-    private readonly Aurora _light = new(Light.Orb);
+    private readonly Aurora _light = new(context, Light.Orb);
     private float _level, _wanted, _lit = 1;
     private bool _dim, _thinking;
     private long _last;
@@ -176,7 +184,7 @@ internal sealed class Orb(Context context) : View(context)
 internal sealed class Shimmer(Context context) : View(context)
 {
     private static readonly float[] Lines = [0.94f, 1, 0.62f];
-    private readonly Aurora _light = new(Light.Field);
+    private readonly Aurora _light = new(context, Light.Field);
 
     protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec) =>
         SetMeasuredDimension(MeasureSpec.GetSize(widthMeasureSpec), Context!.Dp(Lines.Length * 24 - 8));

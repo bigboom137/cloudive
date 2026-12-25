@@ -64,7 +64,7 @@ internal sealed class Overlay : ICurtain
         _windows = context.GetSystemService(Context.WindowService).JavaCast<IWindowManager>()!;
         // When it gets dark partway through a task, these are only replaced after it. Until then they keep the colors they
         // were made with, rather than some of each.
-        var look = context.CreateConfigurationContext(new Android.Content.Res.Configuration(context.Resources!.Configuration))!;
+        var look = Style.Now.On(context);
         Sky = new SkyView(look);
         _skyPlace = NewPlace(ViewGroup.LayoutParams.MatchParent, WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchable | WindowManagerFlags.LayoutNoLimits, "Cloudive captions");
 

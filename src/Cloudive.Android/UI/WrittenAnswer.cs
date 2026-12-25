@@ -17,7 +17,7 @@ internal static class WrittenAnswer
         var all = new SpannableStringBuilder();
         void Mark(Java.Lang.Object look, int from) => all.SetSpan(look, from, all.Length(), SpanTypes.ExclusiveExclusive);
 
-        using var paint = new Paint { TextSize = Android.Util.TypedValue.ApplyDimension(Android.Util.ComplexUnitType.Sp, TextSize, context.Resources!.DisplayMetrics) };
+        using var paint = new Paint { TextSize = Android.Util.TypedValue.ApplyDimension(Android.Util.ComplexUnitType.Sp, context.Reads(TextSize), context.Resources!.DisplayMetrics) };
         AnswerBlock? last = null;
         foreach (var block in AnswerText.Read(text))
         {

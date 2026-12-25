@@ -16,6 +16,12 @@ public enum OpensAs { Typing, Listening, Circle, Live }
 /// <summary>Which answers are read out loud without being asked to, outside of Live.</summary>
 public enum ReadsAloud { WhenAsked, WhenSpokenTo, Always }
 
+/// <summary>Whether it's light or dark. Black is dark with nothing lit behind the words, which saves some battery on most phones.</summary>
+public enum Shades { Phone, Light, Dark, Black }
+
+/// <summary>The color Cloudive has everything in, or whichever goes with the phone's wallpaper.</summary>
+public enum Accent { Sky, Violet, Rose, Copper, Meadow, Sea, Slate, Wallpaper }
+
 public sealed class PhoneSettings
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
@@ -70,6 +76,14 @@ public sealed class PhoneSettings
     /// <summary>Whether there's light around the screen while the agent works.</summary>
     public bool Glows { get; set; } = true;
     public bool Vibrates { get; set; } = true;
+    public Shades Shades { get; set; }
+    public Accent Accent { get; set; }
+    /// <summary>How round corners are, as a percentage of the usual.</summary>
+    public int Corners { get; set; } = 100;
+    /// <summary>How large what's asked and answered is written, as a percentage of the usual.</summary>
+    public int TextSize { get; set; } = 100;
+    /// <summary>How large the ball of light in Live is, likewise.</summary>
+    public int BallSize { get; set; } = 100;
     /// <summary>Whether to ask GitHub if there's a newer version, once a day at most, when the app is opened.</summary>
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>When it last did, what it found, and which version the person has had enough of hearing about.</summary>

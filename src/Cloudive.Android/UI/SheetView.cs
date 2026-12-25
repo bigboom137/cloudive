@@ -22,7 +22,8 @@ internal enum Quick { Circle, Live, Picture, Camera, Chats, Explain, Summarize, 
 /// </summary>
 internal sealed class SheetView : FrameLayout
 {
-    private readonly View _shade;
+    private readonly View _shade, _handle;
+    private readonly LinearLayout _column;
     private readonly Morph _panel;
     private readonly SkyIcon _icon;
     private readonly TextView _heading, _heard, _body;
@@ -83,10 +84,9 @@ internal sealed class SheetView : FrameLayout
         AddView(Circle = new CircleView(context) { Visibility = ViewStates.Gone }, new LayoutParams(fill));
         AddView(_surge = new Surge(context), new LayoutParams(fill));
 
-        var column = new LinearLayout(context) { Orientation = Orientation.Vertical, Clickable = true, Focusable = false };
-        column.SetPadding(context.Dp(14), context.Dp(8), context.Dp(14), context.Dp(14));
+        var column = _column = new LinearLayout(context) { Orientation = Orientation.Vertical, Clickable = true, Focusable = false };
         // Says that it can be pulled down.
-        column.AddView(new View(context) { Background = context.Rounded(Resource.Color.line, 2) }, new LinearLayout.LayoutParams(context.Dp(34), context.Dp(4)) { Gravity = GravityFlags.CenterHorizontal, BottomMargin = context.Dp(8) });
+        column.AddView(_handle = new View(context) { Background = context.Rounded(Resource.Color.line, 2) }, new LinearLayout.LayoutParams(context.Dp(34), context.Dp(4)) { Gravity = GravityFlags.CenterHorizontal, BottomMargin = context.Dp(8) });
 
         _attached = new FrameLayout(context);
         _picture = new ImageView(context) { ContentDescription = "The picture that goes with your message", ClipToOutline = true, Background = context.Rounded(Resource.Color.haze, 16), OutlineProvider = ViewOutlineProvider.Background };
@@ -98,7 +98,7 @@ internal sealed class SheetView : FrameLayout
         _attached.AddView(drop, new LayoutParams(context.Dp(30), context.Dp(30)) { LeftMargin = context.Dp(66) });
         column.AddView(_attached, context.Wide(bottom: 6));
 
-        _body = context.Words("", 16);
+        _body = context.Words("", context.Reads(16));
         _bodyScroll = new CappedScroll(context) { Focusable = false };
         _bodyScroll.AddView(_body);
 
@@ -107,13 +107,14 @@ internal sealed class SheetView : FrameLayout
         row.AddView(_icon = new SkyIcon(context), new LinearLayout.LayoutParams(context.Dp(42), context.Dp(42)) { RightMargin = context.Dp(10) });
         _heading = context.Words("", 17, bold: true);
         row.AddView(_heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
-        _heard = context.Words("", 17);
+        _heard = context.Words("", context.Reads(17));
         _heard.SetMaxLines(4);
         _heard.Ellipsize = TextUtils.TruncateAt.Start;
         row.AddView(_heard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
 
         _input = new EditText(context) { Hint = "What should I do?", Background = null };
-        _input.SetTextSize(Android.Util.ComplexUnitType.Sp, 17);
+        _input.SetTextSize(Android.Util.ComplexUnitType.Sp, context.Reads(17));
+        _input.Matching();
         _input.SetTextColor(context.Paint(Resource.Color.text));
         _input.SetHintTextColor(context.Paint(Resource.Color.text_quiet));
         _input.SetMaxLines(6);
@@ -146,15 +147,15 @@ internal sealed class SheetView : FrameLayout
         column.AddView(_bodyScroll, context.Wide(top: 8));
 
         // At the top of the screen, away from the thumb of the hand that holds the phone.
-        AddView(_orb = new Orb(context) { ContentDescription = "Tap to interrupt", Visibility = ViewStates.Gone }, new LayoutParams(context.Dp(210), context.Dp(210), GravityFlags.Top | GravityFlags.CenterHorizontal));
+        AddView(_orb = new Orb(context) { ContentDescription = "Tap to interrupt", Visibility = ViewStates.Gone, DefaultFocusHighlightEnabled = false }, new LayoutParams(context.Ball(), context.Ball(), GravityFlags.Top | GravityFlags.CenterHorizontal));
         _orb.Click += (_, _) => OrbClicked?.Invoke();
         _orb.Yields(0.92f);
-        _liveWords = context.Words("", 18);
+        _liveWords = context.Words("", context.Reads(18));
         _liveWords.Gravity = GravityFlags.CenterHorizontal;
         _liveScroll = new CappedScroll(context) { Focusable = false, Share = 0.26 };
         _liveScroll.AddView(_liveWords, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-        column.AddView(_liveScroll, context.Wide(top: 4, bottom: 14));
-        column.AddView(_liveBar = new LiveBar(context), context.Wide());
+        column.AddView(_liveScroll, context.Wide(top: 4, bottom: 8));
+        column.AddView(_liveBar = new LiveBar(context), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
         _liveBar.MuteClicked += () => MuteClicked?.Invoke();
         _liveBar.KeyboardClicked += () => VoiceChanged?.Invoke(false);
         column.AddView(_microphone = new MicrophoneBar(context), context.Wide(top: 12));
@@ -198,7 +199,7 @@ internal sealed class SheetView : FrameLayout
         _buttons = new LinearLayout(context) { Orientation = Orientation.Horizontal };
         column.AddView(_buttons, context.Wide(top: 14));
 
-        _panel = new Morph(context, column, 28, fromBottom: true, full: true);
+        _panel = new Morph(context, column, context.Corner(Look.PanelCorner), fromBottom: true, full: true);
         AddView(_panel, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.CenterHorizontal));
         _panel.Pulled = down =>
         {
@@ -292,7 +293,7 @@ internal sealed class SheetView : FrameLayout
         _heading.Text = asking ? "Is this OK?" : answering ? "Answer" : _waiting ? "Taking a look…" : circling ? "Circle or tap anything" : "Welcome to Cloudive";
         ((View)_icon.Parent!).Show(!living);
         _liveBar.Show(living);
-        _liveScroll.Show(living && _liveWords.Text?.Length > 0);
+        ShapeLive();
         _orb.SetThere(living);
         _shimmer.Show(_waiting);
         _attached.Show(composing && _picture.Drawable is not null);
@@ -390,7 +391,19 @@ internal sealed class SheetView : FrameLayout
             _liveScroll.ScrollTo(0, 0);
             _liveWords.Reveal();
         }
-        _liveScroll.Show(words.Length > 0);
+        ShapeLive();
+    }
+
+    /// <summary>In Live, the panel is only a pill around its two buttons, unless there's something to read.</summary>
+    private void ShapeLive()
+    {
+        var reads = Shows == SheetShows.Live && _liveWords.Text?.Length > 0;
+        var pill = Shows == SheetShows.Live && !reads;
+        _liveScroll.Show(reads);
+        _handle.Show(!pill);
+        _panel.SetFull(!pill);
+        int side = Context!.Dp(pill ? 5 : 16), top = Context!.Dp(pill ? 3 : 8), under = Context!.Dp(pill ? 3 : reads ? 6 : 16);
+        _column.SetPadding(side, top, side, under);
     }
 
     /// <summary>Has the light show whose turn it is, which screen readers are told in words.</summary>
@@ -582,8 +595,7 @@ internal sealed class SheetView : FrameLayout
         _panel.LayoutParameters = place;
         var above = (LayoutParams)_orb.LayoutParameters!;
         above.TopMargin = kept.Top + Context!.Dp(8);
-        // Turned sideways, there has to be space left for the panel.
-        above.Width = above.Height = Math.Min(Context!.Dp(210), (int)(Resources!.DisplayMetrics!.HeightPixels * 0.42));
+        above.Width = above.Height = Context!.Ball();
         _orb.LayoutParameters = above;
         var moved = kept.Bottom - _under;
         _under = kept.Bottom;

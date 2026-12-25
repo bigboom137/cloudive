@@ -12,7 +12,8 @@ namespace Cloudive.UI;
 /// </summary>
 internal sealed class Morph : FrameLayout
 {
-    private readonly bool _fromBottom, _full;
+    private readonly bool _fromBottom;
+    private bool _full;
     private readonly float _roundest;
     private readonly int _room;
     private readonly Paint _fill = new(PaintFlags.AntiAlias), _edge = new(PaintFlags.AntiAlias);
@@ -21,7 +22,7 @@ internal sealed class Morph : FrameLayout
     private float _width, _height;
     private int _toWidth, _toHeight;
     private ValueAnimator? _run;
-    private readonly Aurora _light = new(Light.Field);
+    private readonly Aurora _light;
     private float _lit;
     private bool _wantsLight;
     private VelocityTracker? _pull;
@@ -37,11 +38,13 @@ internal sealed class Morph : FrameLayout
     /// <summary>Told how fast it was going when it was let go of.</summary>
     public Action<float>? LetGo { get; set; }
 
+    /// <param name="roundest">How round its corners are, in pixels, if it's tall enough for that.</param>
     /// <param name="fromBottom">Whether its lower edge stays put, rather than its upper one.</param>
     /// <param name="full">Whether it's as wide as it may be.</param>
-    public Morph(Context context, View content, double roundest, bool fromBottom, bool full) : base(context)
+    public Morph(Context context, View content, int roundest, bool fromBottom, bool full) : base(context)
     {
-        (_fromBottom, _full, _roundest, _room) = (fromBottom, full, context.Dp(roundest), context.Dp(14));
+        (_fromBottom, _full, _roundest, _room) = (fromBottom, full, roundest, context.Dp(14));
+        _light = new Aurora(context, Light.Field);
         _fill.Color = context.Paint(Resource.Color.surface);
         _edge.SetStyle(Paint.Style.Stroke);
         SetEdge(Resource.Color.line, 1);
@@ -49,6 +52,14 @@ internal sealed class Morph : FrameLayout
         SetClipChildren(false);
         Elevation = context.Dp(9);
         OutlineProvider = new Outliner(this);
+    }
+
+    /// <summary>Whether it's as wide as it may be, rather than only as wide as what's in it.</summary>
+    public void SetFull(bool on)
+    {
+        if (_full == on) return;
+        _full = on;
+        RequestLayout();
     }
 
     /// <summary>The space around it, which its shadow needs.</summary>

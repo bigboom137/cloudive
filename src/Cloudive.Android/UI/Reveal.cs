@@ -12,7 +12,7 @@ namespace Cloudive.UI;
 internal sealed class Surge(Context context) : View(context)
 {
     private const float Time = 1050;
-    private readonly Aurora _light = new(Light.Surge);
+    private readonly Aurora _light = new(context, Light.Surge);
     private long _from = -10_000;
 
     public void Rise()

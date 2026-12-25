@@ -49,7 +49,7 @@ internal sealed class PillView
         row.AddView(_mute, new LinearLayout.LayoutParams(context.Dp(38), context.Dp(38)) { LeftMargin = context.Dp(3), RightMargin = context.Dp(1) });
         _stop = context.Round(Resource.Drawable.ic_stop, "Stop", () => StopClicked?.Invoke(), Resource.Color.coral);
         row.AddView(_stop, new LinearLayout.LayoutParams(context.Dp(40), context.Dp(40)) { LeftMargin = context.Dp(2), RightMargin = context.Dp(4) });
-        View = new Morph(context, row, 24, fromBottom: false, full: false);
+        View = new Morph(context, row, context.Dp(24), fromBottom: false, full: false);
     }
 
     /// <summary>What's going on, or null for the moment after it's finished.</summary>
@@ -71,7 +71,7 @@ internal sealed class PillView
             var on = microphone == true;
             _mute.SetImageResource(on ? Resource.Drawable.ic_mic : Resource.Drawable.ic_mic_off);
             _mute.ImageTintList = Android.Content.Res.ColorStateList.ValueOf(_context.Paint(on ? Resource.Color.on_sky : Resource.Color.text_quiet));
-            _mute.Background = _context.Pressable(_context.Rounded(on ? Resource.Color.coral : Resource.Color.haze, 19), 19);
+            _mute.Background = _context.Pressable(_context.Rounded(on ? Resource.Color.coral : Resource.Color.haze, Look.Circle), Look.Circle);
             _mute.ContentDescription = on ? "Microphone on. Mute it" : "Microphone muted. Unmute it";
             _mute.Show(microphone is not null);
         }

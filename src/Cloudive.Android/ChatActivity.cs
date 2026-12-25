@@ -20,7 +20,7 @@ namespace Cloudive;
 /// </summary>
 [Activity(Name = "app.cloudive.android.ChatActivity", Label = "Cloudive", Exported = false, LaunchMode = LaunchMode.SingleTask, WindowSoftInputMode = SoftInput.AdjustResize | SoftInput.StateAlwaysHidden,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.KeyboardHidden)]
-public sealed class ChatActivity : Activity
+public sealed class ChatActivity : DressedActivity
 {
     /// <summary>Whether the person is looking at it.</summary>
     internal static bool Visible { get; private set; }
@@ -68,6 +68,7 @@ public sealed class ChatActivity : Activity
         _title.SetMinHeight(this.Dp(48));
         _title.SetPadding(this.Dp(8), 0, this.Dp(8), 0);
         _title.CompoundDrawablePadding = this.Dp(4);
+        _title.CompoundDrawableTintList = Android.Content.Res.ColorStateList.ValueOf(this.Paint(Resource.Color.text_quiet));
         _title.Background = this.Pressable(this.Rounded(Resource.Color.surface, 16), 16);
         _title.Click += (_, _) => ShowMenu(_title, Chats.Current);
         // Only as wide as what it's called, so that the arrow is next to that.
@@ -173,6 +174,7 @@ public sealed class ChatActivity : Activity
     protected override void OnResume()
     {
         base.OnResume();
+        if (Restyle()) return;
         Visible = true;
         Follow();
         Chats.Tidy(again: false);
@@ -281,22 +283,22 @@ public sealed class ChatActivity : Activity
             part.SetGravity(GravityFlags.End);
             if (turn.Picture is { } data && BitmapFactory.DecodeByteArray(data, 0, data.Length) is { } picture)
             {
-                var shown = new ImageView(this) { ContentDescription = "The picture that went with it", ClipToOutline = true, Background = this.Rounded(Resource.Color.haze, 20), OutlineProvider = ViewOutlineProvider.Background };
+                var shown = new ImageView(this) { ContentDescription = "The picture that went with it", ClipToOutline = true, Background = this.Rounded(Resource.Color.haze, 26), OutlineProvider = ViewOutlineProvider.Background };
                 shown.SetAdjustViewBounds(true);
                 shown.SetMaxWidth(this.Dp(220));
                 shown.SetMaxHeight(this.Dp(220));
                 shown.SetImageBitmap(picture);
                 part.AddView(shown, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = this.Dp(6) });
             }
-            var bubble = this.Words(turn.Text, 16);
-            bubble.Background = this.Rounded(Resource.Color.haze, 22);
-            bubble.SetPadding(this.Dp(16), this.Dp(10), this.Dp(16), this.Dp(11));
+            var bubble = this.Words(turn.Text, this.Reads(16));
+            bubble.Background = this.Rounded(Resource.Color.haze, 28);
+            bubble.SetPadding(this.Dp(18), this.Dp(11), this.Dp(18), this.Dp(12));
             bubble.SetMaxWidth((int)(Resources!.DisplayMetrics!.WidthPixels * 0.78));
             bubble.SetTextIsSelectable(true);
             part.AddView(bubble, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
             return part;
         }
-        var words = this.Words("", 16, turn.From == From.Trouble ? Resource.Color.coral : 0);
+        var words = this.Words("", this.Reads(16), turn.From == From.Trouble ? Resource.Color.coral : 0);
         if (turn.From == From.Trouble) words.Text = turn.Text;
         else words.TextFormatted = this.Written(turn.Text);
         words.SetTextIsSelectable(true);
@@ -375,7 +377,7 @@ public sealed class ChatActivity : Activity
 
     private LinearLayout Composer()
     {
-        var composer = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 28, Resource.Color.line) };
+        var composer = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = this.Rounded(Resource.Color.haze, 32, Resource.Color.line) };
         composer.SetPadding(this.Dp(3), this.Dp(2), this.Dp(3), this.Dp(2));
         _attached = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         _picture = new ImageView(this) { ContentDescription = "The picture that goes with your message", ClipToOutline = true, Background = this.Rounded(Resource.Color.surface, 16), OutlineProvider = ViewOutlineProvider.Background };
@@ -401,7 +403,8 @@ public sealed class ChatActivity : Activity
         };
         row.AddView(add);
         _input = new EditText(this) { Background = null };
-        _input.SetTextSize(Android.Util.ComplexUnitType.Sp, 16);
+        _input.SetTextSize(Android.Util.ComplexUnitType.Sp, this.Reads(16));
+        _input.Matching();
         _input.SetTextColor(this.Paint(Resource.Color.text));
         _input.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
         _input.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences | InputTypes.TextFlagAutoCorrect | InputTypes.TextFlagMultiLine;
@@ -463,6 +466,7 @@ public sealed class ChatActivity : Activity
         look.SetGravity(GravityFlags.CenterVertical);
         _search = new EditText(this) { Hint = "Search", Background = null };
         _search.SetTextSize(Android.Util.ComplexUnitType.Sp, 15);
+        _search.Matching();
         _search.SetTextColor(this.Paint(Resource.Color.text));
         _search.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
         _search.InputType = InputTypes.ClassText;

@@ -23,7 +23,7 @@ namespace Cloudive;
 [Activity(Name = "app.cloudive.android.LockActivity", Label = "Cloudive", Exported = false, ShowWhenLocked = true, Theme = "@style/Cloudive.Unseen",
     TaskAffinity = "", LaunchMode = LaunchMode.SingleInstance, ExcludeFromRecents = true, WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.KeyboardHidden | ConfigChanges.Keyboard | ConfigChanges.UiMode)]
-public sealed class LockActivity : Activity, IAgentUi
+public sealed class LockActivity : DressedActivity, IAgentUi
 {
     /// <summary>Opens this if the phone is locked, everything is set up and the person allows it, or closes it if it's open.</summary>
     /// <returns>Whether it did.</returns>
@@ -49,7 +49,8 @@ public sealed class LockActivity : Activity, IAgentUi
     private Orb _orb = null!;
     private LiveBar _bar = null!;
     private SkyIcon _icon = null!;
-    private LinearLayout _top = null!, _row = null!;
+    private LinearLayout _column = null!, _top = null!, _row = null!;
+    private View _handle = null!;
     private TextView _state = null!, _asked = null!, _answer = null!;
     private ScrollView _answerScroll = null!;
     private EditText _input = null!;
@@ -137,16 +138,13 @@ public sealed class LockActivity : Activity, IAgentUi
         page.Click += (_, _) => Finish();
         all.AddView(_page = page, new FrameLayout.LayoutParams(fill));
 
-        // Turned sideways, there has to be space left for the panel.
-        var ball = Math.Min(this.Dp(210), (int)(Resources!.DisplayMetrics!.HeightPixels * 0.42));
-        page.AddView(_orb = new Orb(this) { Visibility = ViewStates.Gone }, new FrameLayout.LayoutParams(ball, ball, GravityFlags.Top | GravityFlags.CenterHorizontal) { TopMargin = this.Dp(8) });
+        page.AddView(_orb = new Orb(this) { Visibility = ViewStates.Gone, DefaultFocusHighlightEnabled = false }, new FrameLayout.LayoutParams(this.Ball(), this.Ball(), GravityFlags.Top | GravityFlags.CenterHorizontal) { TopMargin = this.Dp(8) });
         _orb.Click += (_, _) => { if (_speaker.Talking) Interrupt(); else SetMuted(!_muted); };
         _orb.Yields(0.92f);
 
-        var panel = new LinearLayout(this) { Orientation = Orientation.Vertical, Clickable = true };
-        panel.SetPadding(this.Dp(14), this.Dp(8), this.Dp(14), this.Dp(14));
+        var panel = _column = new LinearLayout(this) { Orientation = Orientation.Vertical, Clickable = true };
         // Says that it can be pulled down.
-        panel.AddView(new View(this) { Background = this.Rounded(Resource.Color.line, 2) }, new LinearLayout.LayoutParams(this.Dp(34), this.Dp(4)) { Gravity = GravityFlags.CenterHorizontal, BottomMargin = this.Dp(8) });
+        panel.AddView(_handle = new View(this) { Background = this.Rounded(Resource.Color.line, 2) }, new LinearLayout.LayoutParams(this.Dp(34), this.Dp(4)) { Gravity = GravityFlags.CenterHorizontal, BottomMargin = this.Dp(8) });
 
         var top = _top = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         top.SetGravity(GravityFlags.CenterVertical);
@@ -156,11 +154,11 @@ public sealed class LockActivity : Activity, IAgentUi
         top.AddView(this.Round(Resource.Drawable.ic_close, "Close", Finish));
         panel.AddView(top, this.Wide());
 
-        panel.AddView(_asked = this.Words("", 15, Resource.Color.text_quiet), this.Wide(top: 8));
+        panel.AddView(_asked = this.Words("", this.Reads(15), Resource.Color.text_quiet), this.Wide(top: 8));
         _asked.SetMaxLines(3);
         _asked.Ellipsize = TextUtils.TruncateAt.End;
         _asked.Show(false);
-        _answer = this.Words("", 17);
+        _answer = this.Words("", this.Reads(17));
         _answerScroll = new Capped(this);
         _answerScroll.AddView(_answer);
         _answerScroll.Show(false);
@@ -171,11 +169,12 @@ public sealed class LockActivity : Activity, IAgentUi
         _microphone.Show(on: true, muted: false, "Microphone on", "Until you've asked something.");
         _microphone.Show(false);
 
-        var row = _row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = this.Rounded(Resource.Color.haze, 24) };
+        var row = _row = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = this.Rounded(Resource.Color.haze, 28) };
         row.SetGravity(GravityFlags.CenterVertical);
         row.SetPadding(this.Dp(16), this.Dp(3), this.Dp(4), this.Dp(3));
         _input = new EditText(this) { Hint = "Ask, or set a timer", Background = null, LongClickable = false, ImportantForAutofill = ImportantForAutofill.No };
-        _input.SetTextSize(Android.Util.ComplexUnitType.Sp, 17);
+        _input.SetTextSize(Android.Util.ComplexUnitType.Sp, this.Reads(17));
+        _input.Matching();
         _input.SetTextColor(this.Paint(Resource.Color.text));
         _input.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
         _input.SetMaxLines(4);
@@ -197,12 +196,12 @@ public sealed class LockActivity : Activity, IAgentUi
         row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky));
         panel.AddView(row, this.Wide(top: 14));
         panel.AddView(_unlock = this.Push("Unlock for everything else", Unlock), this.Wide(top: 10));
-        panel.AddView(_bar = new LiveBar(this), this.Wide());
+        panel.AddView(_bar = new LiveBar(this), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
         _bar.MuteClicked += () => SetMuted(!_muted);
         _bar.KeyboardClicked += () => { EndLive(); Type(); };
 
-        _panel = new Morph(this, panel, 28, fromBottom: true, full: true);
-        page.AddView(_panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom));
+        _panel = new Morph(this, panel, this.Corner(Look.PanelCorner), fromBottom: true, full: true);
+        page.AddView(_panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.CenterHorizontal));
         _panel.Pulled = down => _panel.Put(Moves.Y, Math.Max(0, down));
         _panel.LetGo = speed =>
         {
@@ -225,9 +224,16 @@ public sealed class LockActivity : Activity, IAgentUi
         _state.Text = _working ? _doing : listening ? "I'm listening" : _question.Length > 0 ? "Answer" : "What would you like to know?";
         _asked.Show(!_live && _asked.Text?.Length > 0);
         // What's said out loud doesn't have to be read as well.
-        _answerScroll.Show(_answer.Text?.Length > 0 && !(_live && _settings.LiveTalks));
+        var reads = _answer.Text?.Length > 0 && !(_live && _settings.LiveTalks);
+        _answerScroll.Show(reads);
+        // In Live, the panel is only a pill around its two buttons, unless there's something to read.
+        var pill = _live && !reads;
+        _handle.Show(!pill);
+        _panel.SetFull(!pill);
+        int side = this.Dp(pill ? 5 : 16), above = this.Dp(pill ? 3 : 8), under = this.Dp(pill ? 3 : _live ? 6 : 16);
+        _column.SetPadding(side, above, side, under);
         _answer.Gravity = _live ? GravityFlags.CenterHorizontal : GravityFlags.Start;
-        _answer.SetPadding(0, 0, 0, _live ? this.Dp(14) : 0);
+        _answer.SetPadding(0, 0, 0, _live ? this.Dp(8) : 0);
         _microphone.Show(listening);
         _row.Show(!_live);
         _unlock.Show(!_live);

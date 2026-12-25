@@ -38,7 +38,7 @@ internal sealed class SkyHeader : View
     {
         base.OnSizeChanged(w, h, oldw, oldh);
         var end = Context!.Paint(Resource.Color.haze);
-        _sky = new LinearGradient(0, 0, 0, h, _day ? new Color(0x7C, 0xC8, 0xF7) : new Color(0x07, 0x10, 0x22), _day ? new Color(0xD0, 0xEA, 0xFB) : new Color(0x1B, 0x33, 0x58), Shader.TileMode.Clamp!);
+        _sky = new LinearGradient(0, 0, 0, h, Context!.Dye(_day ? new Color(0x7C, 0xC8, 0xF7) : new Color(0x07, 0x10, 0x22)), Context!.Dye(_day ? new Color(0xD0, 0xEA, 0xFB) : new Color(0x1B, 0x33, 0x58)), Shader.TileMode.Clamp!);
         _ground = new LinearGradient(0, h * 0.62f, 0, h, Color.Argb(0, end.R, end.G, end.B), end, Shader.TileMode.Clamp!);
     }
 
@@ -69,7 +69,7 @@ internal sealed class SkyHeader : View
             }
         }
 
-        _paint.Color = _day ? Color.White : new Color(0x4A, 0x6C, 0x9C);
+        _paint.Color = _day ? Color.White : Context!.Dye(new Color(0x4A, 0x6C, 0x9C));
         foreach (var cloud in Clouds)
         {
             // Off one side and in again at the other.

@@ -34,12 +34,12 @@ internal sealed class SkyView : FrameLayout
         _label.Visibility = ViewStates.Gone;
         AddView(_label, new LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
 
-        _caption = context.Words("", 17);
+        _caption = context.Words("", context.Reads(17));
         _caption.SetTextColor(Color.White);
         _caption.Gravity = GravityFlags.CenterHorizontal;
         var back = new Android.Graphics.Drawables.GradientDrawable();
         back.SetColor(Color.Argb(232, 12, 27, 44));
-        back.SetCornerRadius(context.Dp(22));
+        back.SetCornerRadius(context.Corner(28));
         back.SetStroke(context.Dp(1), Color.Argb(48, 160, 215, 250));
         _caption.Background = back;
         _caption.SetPadding(context.Dp(20), context.Dp(13), context.Dp(20), context.Dp(14));
@@ -222,6 +222,7 @@ internal sealed class SkyView : FrameLayout
     {
         private const long Time = 720, Turn = 1700;
         private readonly Paint _paint = new(PaintFlags.AntiAlias);
+        private readonly Color _sky = context.Dye(new Color(0x0A, 0x90, 0xE2));
         private long _from;
         private bool _stays;
 
@@ -246,7 +247,8 @@ internal sealed class SkyView : FrameLayout
             _paint.Color = Color.Argb((int)(130 * (1 - share)), 255, 255, 255);
             canvas.DrawCircle(Width / 2f, Height / 2f, radius, _paint);
             _paint.StrokeWidth *= 0.6f;
-            _paint.Color = Color.Argb((int)(255 * (1 - share)), 0x0A, 0x90, 0xE2);
+            _paint.Color = _sky;
+            _paint.Alpha = (int)(255 * (1 - share));
             canvas.DrawCircle(Width / 2f, Height / 2f, radius, _paint);
         }
 
@@ -274,7 +276,8 @@ internal sealed class SkyView : FrameLayout
             _paint.SetStyle(Paint.Style.Fill);
             _paint.Color = Color.Argb((int)(210 * there), 255, 255, 255);
             canvas.DrawCircle(middle, middle, unit * 15 * pop, _paint);
-            _paint.Color = Color.Argb((int)(255 * there), 0x0A, 0x90, 0xE2);
+            _paint.Color = _sky;
+            _paint.Alpha = (int)(255 * there);
             canvas.DrawCircle(middle, middle, unit * 11.5f * pop, _paint);
             if (_stays) this.Again();
             else PostInvalidateOnAnimation();
@@ -286,8 +289,11 @@ internal sealed class SkyView : FrameLayout
     {
         private readonly Paint _paint = new(PaintFlags.AntiAlias);
 
+        private readonly Aurora _light;
+
         public Glow(Context context) : base(context)
         {
+            _light = new Aurora(context, Light.Edge);
             _paint.SetStyle(Paint.Style.Stroke);
             // One that doesn't flow is only drawn once.
             if (!Aurora.Flows) SetLayerType(LayerType.Hardware, null);
@@ -298,8 +304,6 @@ internal sealed class SkyView : FrameLayout
             if (!OperatingSystem.IsAndroidVersionAtLeast(31) || RootWindowInsets is not { } insets) return Context!.Dp(18);
             return Math.Max(Context!.Dp(18), insets.GetRoundedCorner(0)?.Radius ?? 0);
         }
-
-        private readonly Aurora _light = new(Light.Edge);
 
         protected override void OnDraw(Canvas canvas)
         {
@@ -325,7 +329,8 @@ internal sealed class SkyView : FrameLayout
                 var far = i / (float)Rings;
                 var inset = step * (i + 0.5f);
                 // From sky blue at the very edge to a paler, greener blue further in.
-                _paint.Color = Color.Argb((int)(200 * MathF.Pow(1 - far, 2.7f)), (int)Motion.Mix(0x1E, 0x6E, far), (int)Motion.Mix(0x9C, 0xE4, far), (int)Motion.Mix(0xF5, 0xF2, far));
+                _paint.Color = Context!.Dye(new Color((int)Motion.Mix(0x1E, 0x6E, far), (int)Motion.Mix(0x9C, 0xE4, far), (int)Motion.Mix(0xF5, 0xF2, far)));
+                _paint.Alpha = (int)(200 * MathF.Pow(1 - far, 2.7f));
                 var radius = Math.Max(Context!.Dp(8), corner - inset);
                 canvas.DrawRoundRect(inset, inset, Width - inset, Height - inset, radius, radius, _paint);
             }

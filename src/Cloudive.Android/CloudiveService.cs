@@ -48,7 +48,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     private long _islandTouched = -Together, _interrupted = -Together;
     /// <summary>How far apart two reports of the same touch can be.</summary>
     private const long Together = 400;
-    private (UiMode, int, float) _style;
+    private (UiMode, int, float, Style) _style;
 
     protected override void OnServiceConnected()
     {
@@ -660,6 +660,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         if (!_recap) Remember("");
         _overlay.Close();
         ApplySettings();
+        Restyle(Resources!.Configuration!);
     }
 
     private void ApplySettings()
@@ -686,13 +687,18 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         base.OnConfigurationChanged(newConfig!);
         if (Current is null) return;
         _overlay.OnTurned();
-        // Every color changes from day to night, and every size with the size of text. During a task that can wait.
-        if (StyleOf(newConfig!) is var style && style == _style) return;
+        Restyle(newConfig!);
+    }
+
+    /// <summary>Every color changes from day to night, and every size with the size of text. During a task that can wait.</summary>
+    private void Restyle(Configuration look)
+    {
+        if (StyleOf(look) is var style && style == _style) return;
         (_style, _rebuild) = (style, true);
         Rebuild();
     }
 
-    private static (UiMode, int, float) StyleOf(Configuration look) => (look.UiMode & UiMode.NightMask, look.DensityDpi, look.FontScale);
+    private static (UiMode, int, float, Style) StyleOf(Configuration look) => (look.UiMode & UiMode.NightMask, look.DensityDpi, look.FontScale, Style.Now);
 
     private void Rebuild()
     {
