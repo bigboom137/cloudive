@@ -57,9 +57,10 @@ internal sealed class ChatCompletionsConversation : JsonConversation
         }, ct);
 
         // OpenRouter reports upstream failures inside a successful response.
-        if (response["error"]?["message"] is { } error) throw new ProviderException($"{Settings.Name} couldn't process the request. ({error})");
+        if (response["error"] is JsonObject error) throw Trouble(error);
         if ((response["choices"] as JsonArray)?.FirstOrDefault() is not { } choice || choice["message"] is not JsonObject message)
             throw new ProviderException($"{Settings.Name} sent a reply Cloudive couldn't read.");
+        if (choice["error"] is JsonObject broken) throw Trouble(broken);
         if (choice["finish_reason"]?.ToString() == "length") throw new ProviderException($"{Settings.Name}'s reply was cut off before it finished.");
 
         var calls = (message["tool_calls"] as JsonArray ?? []).OfType<JsonObject>().ToList();
@@ -67,11 +68,25 @@ internal sealed class ChatCompletionsConversation : JsonConversation
         foreach (var call in calls)
             if (string.IsNullOrEmpty(call["id"]?.ToString())) call["id"] = $"call_{Guid.NewGuid():N}";
 
-        // Sent back exactly as received: Gemini signs its tool calls, and rejects them without the signature.
-        History.Add(message.DeepClone());
+        var said = Words(message["content"]) is { Length: > 0 } words ? words : Words(message["refusal"]);
+        if (said.Length == 0 && calls.Count == 0 && choice["finish_reason"]?.ToString() == "content_filter") throw new ProviderException($"{Settings.Name} declined this request.");
 
-        return new ModelTurn(
-            message["content"] is JsonValue content ? content.ToString().Trim() : "",
+        // Sent back exactly as received: Gemini signs its tool calls, and rejects them without the signature. An empty one is
+        // of no use, and some providers turn down everything after it.
+        if (said.Length > 0 || calls.Count > 0) History.Add(message.DeepClone());
+
+        return new ModelTurn(said,
             calls.Select(c => OpenAiTools.Parse(c["id"]!.ToString(), c["function"]?["name"]?.ToString() ?? "", c["function"]?["arguments"]?.ToString() ?? "", Settings.Coordinates, ShotSize)).ToList());
     }
+
+    private ProviderException Trouble(JsonObject error) =>
+        ProviderException.FromStatus(Settings.Name, error["code"] is JsonValue code && int.TryParse(code.ToString(), out var status) ? status : 400, error["message"]?.ToString() ?? "");
+
+    /// <summary>Usually it's plain text, but some send it in parts.</summary>
+    private static string Words(JsonNode? content) => content switch
+    {
+        JsonValue text => text.ToString().Trim(),
+        JsonArray parts => string.Join("\n", parts.OfType<JsonObject>().Where(part => part["type"]?.ToString() == "text").Select(part => part["text"]?.ToString() ?? "")).Trim(),
+        _ => "",
+    };
 }

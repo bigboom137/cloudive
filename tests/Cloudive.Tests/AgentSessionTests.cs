@@ -292,6 +292,107 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task Taking_over_lets_go_of_a_button_it_held()
+    {
+        var gate = new TaskCompletionSource();
+        var model = new FakeConversation(Calls(new ComputerAction(ActionKind.MouseDown)), async _ => { await gate.Task; return await Says("ok")(default); });
+        var session = Session(model);
+        var run = session.SubmitAsync("x");
+        for (var i = 0; i < 300 && model.Results.Count == 0; i++) await Task.Delay(10);
+        await Task.Delay(50);
+        Assert.Equal(0, _desktop.Releases);
+        session.OnUserActivity(UserActivity.Click);
+        Assert.Equal(1, _desktop.Releases);
+        session.Resume();
+        gate.SetResult();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Input_that_windows_blocks_is_for_the_model_to_deal_with()
+    {
+        _desktop.OnPerform = (_, _) => throw new InvalidOperationException("Windows blocked the input.");
+        var model = new FakeConversation(Calls(Click(), Type("a")), Says("ok"));
+        await Session(model).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Empty(_ui.Failures);
+        Assert.Equal(["Windows blocked the input.", "Not executed: an earlier computer action in this turn failed."], model.Results[0].Select(r => r.Text));
+        Assert.NotNull(model.Screens[0]);
+    }
+
+    [Fact]
+    public async Task Every_call_is_answered_whatever_goes_wrong()
+    {
+        _desktop.OnPerform = (_, _) => throw new NotSupportedException("odd");
+        var model = new FakeConversation(Calls(Click(), Type("a")), Says("ok"));
+        var session = Session(model);
+        await session.SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains("odd", Assert.Single(_ui.Failures));
+        Assert.Equal(2, model.Results[0].Count);
+
+        _desktop.OnPerform = null;
+        await session.SubmitAsync("again").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("ok", Assert.Single(_ui.Answers));
+    }
+
+    [Fact]
+    public async Task Trouble_while_stopping_isnt_reported()
+    {
+        AgentSession session = null!;
+        // Starting a new task ends Claude Code, which looks like a crash from in here.
+        session = Session(new FakeConversation(_ => { session.Reset(); throw new ProviderException("Claude Code stopped unexpectedly."); }));
+        await session.SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(_ui.Failures);
+        Assert.False(session.Running);
+    }
+
+    [Fact]
+    public async Task Says_once_when_there_is_no_ai_to_talk_to()
+    {
+        var tries = 0;
+        var session = new AgentSession(_desktop, _ui, _options, () => { tries++; throw new ProviderException("Connect to your PC first."); });
+        await session.SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(100);
+        Assert.Equal(1, tries);
+        Assert.Single(_ui.Failures);
+        Assert.False(session.Running);
+    }
+
+    [Fact]
+    public async Task What_comes_after_a_tab_is_checked_where_it_lands()
+    {
+        // Tab goes from the message to the Send button, which the line break would press.
+        _desktop.OnPerform = (action, _) => { if (action.Text.EndsWith('\t')) _desktop.Target = new ActionTarget("browser", "Send"); return Task.CompletedTask; };
+        _ui.Approve = false;
+        var model = new FakeConversation(Calls(Type("hello there\t\n")), Says("ok"));
+        await Session(model).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Click \"Send\"?", Assert.Single(_ui.Questions));
+        Assert.Equal("hello there\t", Assert.Single(_desktop.Performed).Text);
+        Assert.True(model.Results[0][0].IsError);
+    }
+
+    [Fact]
+    public async Task The_question_says_what_the_answer_allows()
+    {
+        _desktop.Target = new ActionTarget("outlook", "Delete");
+        var confirm = new ComputerAction(ActionKind.Confirm) { Text = "Shall I go on?", Control = "Delete" };
+        await Session(new FakeConversation(Calls(confirm, Click()), Says("ok"))).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Shall I go on?\nThis uses \"Delete\".", Assert.Single(_ui.Questions));
+        Assert.Single(_desktop.Performed);
+    }
+
+    [Theory]
+    [InlineData("Run winget install vlc?", 1)]
+    [InlineData("List the files?", 2)]
+    public async Task A_yes_to_enter_only_covers_the_command_it_was_about(string question, int asked)
+    {
+        _desktop.Target = new ActionTarget("WindowsTerminal", "");
+        var confirm = new ComputerAction(ActionKind.Confirm) { Text = question, Control = "Enter" };
+        await Session(new FakeConversation(Calls(confirm, Type("winget install vlc"), new ComputerAction(ActionKind.Key) { Text = "Return" }), Says("ok"))).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(asked, _ui.Questions.Count);
+    }
+
+    [Fact]
     public async Task Nothing_said_at_the_end_opens_nothing()
     {
         await Session(new FakeConversation(Calls(Click()), Says(""))).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));

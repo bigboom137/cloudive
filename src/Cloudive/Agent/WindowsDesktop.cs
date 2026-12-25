@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Cloudive.Native;
 
 namespace Cloudive.Agent;
@@ -10,36 +11,61 @@ internal sealed class WindowsDesktop(InputSender input, ForegroundTracker foregr
     /// <summary>Raised with the real screen position just before the agent acts there.</summary>
     public event Action<Px>? ActingAt;
 
+    /// <summary>How long to wait for the person to be done with the lock screen or a permission prompt, which Windows doesn't let anybody see.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromMinutes(1);
+
+    private PcSystem? _system;
+    private PcSystem System => _system ??= new PcSystem(new WindowsPc(input, () => View.Bounds));
+
     public ScreenView View { get; private set; } = ScreenView.AtCursor(1920);
     public Px Cursor => View.FromScreen(Win32.CursorPosition());
 
     public void SelectScreen() => View = ScreenView.AtCursor(maxEdge());
 
-    public Task<Shot> CaptureAsync(CancellationToken ct) => Task.FromResult(View.Capture());
+    public Task<Shot> CaptureAsync(CancellationToken ct) => PatientlyAsync(Capture, Patience, ct);
+
+    private Shot Capture()
+    {
+        View = View.Current(maxEdge());
+        return View.Capture();
+    }
+
+    /// <summary>Keeps trying while the screen can't be seen, so that answering a permission prompt doesn't end the task.</summary>
+    internal static async Task<T> PatientlyAsync<T>(Func<T> look, TimeSpan patience, CancellationToken ct)
+    {
+        for (var clock = Stopwatch.StartNew(); ;)
+        {
+            try { return look(); }
+            catch (InvalidOperationException) when (clock.Elapsed < patience) { await Task.Delay(250, ct); }
+        }
+    }
 
     public Task<Shot> CaptureCloseUpAsync(Px a, Px b, CancellationToken ct) => Task.FromResult(View.CaptureRegion(a, b));
 
     public async Task<Shot> CaptureSettledAsync(CancellationToken ct)
     {
         await Task.Delay(120, ct);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var previous = View.Thumbprint();
+        var previous = await PatientlyAsync(() => View.Thumbprint(), Patience, ct);
+        var clock = Stopwatch.StartNew();
         // Videos and spinners never settle, so there is a limit.
         while (clock.ElapsedMilliseconds < 1500)
         {
             await Task.Delay(120, ct);
-            var current = View.Thumbprint();
+            var current = await PatientlyAsync(() => View.Thumbprint(), Patience, ct);
             var changed = 0;
             for (var i = 0; i < current.Length; i++)
                 if (Math.Abs(current[i] - previous[i]) > 12) changed++;
             if (changed < current.Length / 200) break;
             previous = current;
         }
-        return View.Capture();
+        return await CaptureAsync(ct);
     }
+
+    public Task<string> UseSystemAsync(ComputerAction action, CancellationToken ct) => System.UseAsync(action, ct);
 
     public Task<ActionTarget> InspectAsync(ComputerAction action)
     {
+        if (action.Kind == ActionKind.System) return System.InspectAsync(action);
         Px? click = action.Kind is ActionKind.Click ? (action.At is { } p ? View.ToScreen(p) : Win32.CursorPosition())
             : action.Kind is ActionKind.MouseDown ? Win32.CursorPosition() : null;
         foreground.Restore();
@@ -71,6 +97,9 @@ internal sealed class WindowsDesktop(InputSender input, ForegroundTracker foregr
         SetClickThrough?.Invoke(true);
         try
         {
+            // Otherwise it could change its own settings, such as what it has to ask about.
+            if (action.Kind is ActionKind.Click or ActionKind.Drag or ActionKind.MouseDown && Win32.IsOwnToClickAt(from ?? at ?? Win32.CursorPosition()))
+                throw new ArgumentException("That's a window of Cloudive itself, which only the user may operate. Work in another one, or ask them.");
             if ((from ?? at) is { } first) ActingAt?.Invoke(first);
             foreach (var key in modifiers) input.KeyDown(key);
 

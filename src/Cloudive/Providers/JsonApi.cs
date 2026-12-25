@@ -6,13 +6,15 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Cloudive.Providers;
 
 /// <summary>A small JSON client for OpenAI-style APIs, with retries and errors people can act on.</summary>
-internal sealed class JsonApi(string provider, string baseUrl, string key)
+internal sealed partial class JsonApi(string provider, string baseUrl, string key)
 {
     // Models running on the person's own PC can take minutes over a screenshot.
+    private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(60);
     private static readonly HttpClient Http = new(new SocketsHttpHandler { ConnectCallback = ConnectAsync }) { Timeout = TimeSpan.FromMinutes(10) };
 
     public Task<JsonNode> PostAsync(string path, JsonObject body, CancellationToken ct) => SendAsync(HttpMethod.Post, path, body, ct);
@@ -56,6 +58,7 @@ internal sealed class JsonApi(string provider, string baseUrl, string key)
         if (!Uri.TryCreate($"{baseUrl.TrimEnd('/')}/{path}", UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new ProviderException($"The web address for {provider} isn't valid. Check it in Settings.");
 
+        var near = IsNear(uri);
         var json = body?.ToJsonString();
         for (var attempt = 0; ; attempt++)
         {
@@ -71,20 +74,21 @@ internal sealed class JsonApi(string provider, string baseUrl, string key)
                     return JsonNode.Parse(text) ?? throw new ProviderException($"{provider} sent an empty reply.");
 
                 var status = (int)response.StatusCode;
-                if (attempt < 2 && status is 429 or >= 500)
+                // OpenAI's way of saying so, which no amount of waiting changes.
+                if (status == 429 && text.Contains("insufficient_quota")) status = 402;
+                var asked = AskedWait(response, text);
+                if (attempt < 2 && status is 429 or >= 500 && (asked ?? TimeSpan.FromSeconds(Math.Pow(2, attempt))) is var wait && wait <= LongestWait)
                 {
-                    var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Pow(2, attempt));
-                    if (wait <= TimeSpan.FromSeconds(20))
-                    {
-                        await Task.Delay(wait, ct);
-                        continue;
-                    }
+                    await Task.Delay(wait, ct);
+                    continue;
                 }
-                throw ProviderException.FromStatus(provider, status, Detail(text));
+                throw ProviderException.FromStatus(provider, status, Detail(text), asked);
             }
+            // The Wi-Fi may only have dropped for a moment, which shouldn't end a long task.
+            catch (HttpRequestException) when (attempt < 2 && !near) { await Task.Delay(TimeSpan.FromSeconds(attempt + 1), ct); }
             catch (HttpRequestException e)
             {
-                throw new ProviderException(uri.IsLoopback
+                throw new ProviderException(near
                     ? $"Couldn't reach {provider} at {baseUrl}. Is it running?"
                     : $"Couldn't reach {provider}. Check your internet connection.", e);
             }
@@ -98,6 +102,22 @@ internal sealed class JsonApi(string provider, string baseUrl, string key)
             }
         }
     }
+
+    /// <summary>Whether it's a program on this computer or network, rather than something on the internet.</summary>
+    internal static bool IsNear(Uri uri) => uri.IsLoopback || !uri.Host.Contains('.') || uri.Host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+        || IPAddress.TryParse(uri.Host, out var address) && address.GetAddressBytes() is [10, ..] or [192, 168, ..] or [172, >= 16 and <= 31, ..] or [100, >= 64 and <= 127, ..];
+
+    /// <summary>Negative or nonsense counts as not having asked.</summary>
+    private static TimeSpan? AskedWait(HttpResponseMessage response, string body)
+    {
+        var wait = response.Headers.RetryAfter is { } after ? after.Delta ?? after.Date - DateTimeOffset.UtcNow
+            // Gemini puts it here instead.
+            : RetryDelay().Match(body) is { Success: true } found && double.TryParse(found.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? TimeSpan.FromSeconds(Math.Min(seconds, 1e6)) : null;
+        return wait >= TimeSpan.Zero ? wait : null;
+    }
+
+    [GeneratedRegex(@"""retryDelay""\s*:\s*""([\d.]+)s""")]
+    private static partial Regex RetryDelay();
 
     private static string Detail(string body)
     {

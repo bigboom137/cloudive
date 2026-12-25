@@ -46,6 +46,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     private const string SkippedTakeover = $"Not executed: the user took control of {Device.Controls}, and has now handed it back.";
     private const string SkippedRedirect = "Not executed: the user sent a new message.";
     private const string SkippedStop = "Not executed: the user pressed Stop.";
+    private const string StoppedPartway = "Stopped, maybe partway through: the user pressed Stop.";
 
     private readonly object _sync = new();
     private readonly ConcurrentQueue<(string Text, Shot? Picture, bool Look)> _inbox = new();
@@ -60,7 +61,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     private bool _takenOver, _composing;
     private DateTime _lastActivity, _graceUntil;
     private TaskCompletionSource? _userActed;
-    private (string Control, DateTime At)? _approval;
+    private (string Control, string Question, DateTime At)? _approval;
 
     public bool Running { get { lock (_sync) return _running; } }
 
@@ -123,6 +124,8 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
             CloseGate();
             ui.Status(new AgentStatus(AgentPhase.TakenOver, "You're in control"));
         }
+        // It may be holding a mouse button down from an earlier step, and the person would find themselves dragging.
+        desktop.ReleaseAll();
         if (options.ResumeAfter is { } quiet) _ = ResumeWhenQuietAsync(quiet);
     }
 
@@ -147,6 +150,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
             if (composing) CloseGate();
             else OpenGateIfClear();
         }
+        if (composing) desktop.ReleaseAll();
     }
 
     private async Task ResumeWhenQuietAsync(TimeSpan quiet)
@@ -207,10 +211,11 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     {
         var stop = _stop.Token;
         var answer = "";
+        IConversation? conversation = null;
         try
         {
             desktop.SelectScreen();
-            var conversation = _conversation ??= newConversation();
+            conversation = _conversation ??= newConversation();
             var seen = false; // Whether the model already has a screenshot of how things are now.
             for (var step = 0; ; step++)
             {
@@ -252,11 +257,14 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 }
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        // Whatever goes wrong once it's told to stop is part of stopping, such as Claude Code having been shut down.
+        catch (Exception) when (stop.IsCancellationRequested)
         {
         }
         catch (Exception e)
         {
+            // With nothing to put the message in, starting over with it would only fail again, and again.
+            if (conversation is null) _inbox.Clear();
             ui.Fail(e is ProviderException or InvalidOperationException ? e.Message : $"Something went wrong: {e.Message}");
         }
         finally
@@ -352,10 +360,12 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 }
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        catch (Exception e)
         {
             // Every call needs an answer, or the conversation can't be continued later.
-            foreach (var call in calls.Skip(outcomes.Count)) outcomes.Add(ToolOutcome.Error(call, SkippedStop));
+            var stopped = stop.IsCancellationRequested;
+            foreach (var (call, first) in calls.Skip(outcomes.Count).Select((call, i) => (call, i == 0)))
+                outcomes.Add(ToolOutcome.Error(call, stopped ? first ? StoppedPartway : SkippedStop : first ? e.Message : SkippedAfterFailure));
             conversation.AddResults(outcomes, null);
             throw;
         }
@@ -371,15 +381,10 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         if (outcomes[^1].Image is null)
         {
             try { current = await desktop.CaptureSettledAsync(stop); }
-            catch (OperationCanceledException)
+            catch
             {
                 conversation.AddResults(outcomes, null);
                 throw;
-            }
-            catch (InvalidOperationException e)
-            {
-                conversation.AddResults(outcomes, null);
-                throw new InvalidOperationException(e.Message, e);
             }
         }
         conversation.AddResults(outcomes, current);
@@ -388,9 +393,18 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
 
     private readonly record struct Done(string? Note, Shot? Shot, string? Failure, string? Skip);
 
+    private static Done Failed(string why, string skip) => new(null, null, why, skip);
+
     private async Task<Done> DoAsync(ComputerAction action, CancellationToken stop)
     {
-        static Done Failed(string why, string skip) => new(null, null, why, skip);
+        // Tab may move to a button, which the next space or Enter would press. So what comes after it gets checked by itself.
+        if (action.AfterTabs is { Count: > 1 } parts)
+        {
+            Done done = default;
+            foreach (var part in parts)
+                if ((done = await DoAsync(part, stop)).Failure is not null) break;
+            return done;
+        }
 
         if (await WaitForGateAsync(stop)) return Failed(SkippedTakeover, SkippedTakeover);
         if (!_inbox.IsEmpty) return Failed(SkippedRedirect, SkippedRedirect);
@@ -424,8 +438,9 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                     return new Done("The user can see the highlight.", null, null, null);
 
                 case ActionKind.System:
+                    if (action.Tool!.Opens && await AskIfRiskyAsync(action, either.Token, stop) is { } refused) return refused;
                     // Acting would clear the way to the screen, which this may not need.
-                    SetPhase(action.Tool!.Shows ? AgentPhase.Acting : AgentPhase.Thinking, action.Status);
+                    SetPhase(action.Tool.Shows ? AgentPhase.Acting : AgentPhase.Thinking, action.Status);
                     ui.ClearPointer();
                     return new Done(await desktop.UseSystemAsync(action, either.Token), null, null, null);
 
@@ -433,24 +448,14 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                     return await WaitForUserAsync(stop);
 
                 case ActionKind.Confirm:
-                    if (!await ConfirmAsync(action.Text, stop)) return Failed("The user declined. Don't do this step another way.", SkippedAfterFailure);
-                    _approval = (action.Control, DateTime.UtcNow);
+                    // The answer lets it use this button or key, so the person has to be told which one it is.
+                    var question = action.Control.Length == 0 || RiskGuard.Mentions(action.Text, action.Control) ? action.Text : $"{action.Text}\nThis uses \"{action.Control}\".";
+                    if (!await ConfirmAsync(question, stop)) return Failed(Declined, SkippedAfterFailure);
+                    _approval = (action.Control, question, DateTime.UtcNow);
                     return new Done($"The user approved. You may now use {action.Control} once.", null, null, null);
             }
 
-            var target = await desktop.InspectAsync(action);
-            // Looking can take a moment, and the person may have started typing a message or taken over.
-            either.Token.ThrowIfCancellationRequested();
-            if (options.Guard.Check(action, target) is { } risk && !SpendApproval(risk.Control))
-            {
-                if (!await ConfirmAsync(risk.Question, stop))
-                {
-                    options.Guard.Declined();
-                    return Failed("The user declined. Don't do this step another way.", SkippedAfterFailure);
-                }
-            }
-
-            either.Token.ThrowIfCancellationRequested();
+            if (await AskIfRiskyAsync(action, either.Token, stop) is { } declined) return declined;
             SetPhase(AgentPhase.Acting, action.Status);
             ui.ClearPointer();
             await desktop.PerformAsync(action, options.Speed, either.Token);
@@ -461,15 +466,34 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
             await WaitForGateAsync(stop);
             return Failed($"Interrupted partway: the user took control of {Device.Controls}, and has now handed it back.", SkippedTakeover);
         }
-        catch (ArgumentException e)
+        // The second is Windows blocking the input, or a close-up that couldn't be taken. The model may have another way.
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
         {
             return Failed(e.Message, SkippedAfterFailure);
         }
     }
 
-    private bool SpendApproval(string control)
+    private const string Declined = "The user declined. Don't do this step another way.";
+
+    /// <summary>Stops for the person's OK if what the action is about to touch calls for it. Null if it can go ahead.</summary>
+    private async Task<Done?> AskIfRiskyAsync(ComputerAction action, CancellationToken hands, CancellationToken stop)
     {
-        if (_approval is not { } approval || DateTime.UtcNow - approval.At > TimeSpan.FromMinutes(2) || !RiskGuard.Covers(approval.Control, control)) return false;
+        var target = await desktop.InspectAsync(action);
+        // Looking can take a moment, and the person may have started typing a message or taken over.
+        hands.ThrowIfCancellationRequested();
+        if (options.Guard.Check(action, target) is { } risk && !SpendApproval(risk) && !await ConfirmAsync(risk.Question, stop))
+        {
+            options.Guard.Declined();
+            return Failed(Declined, SkippedAfterFailure);
+        }
+        hands.ThrowIfCancellationRequested();
+        return null;
+    }
+
+    private bool SpendApproval(Risk risk)
+    {
+        if (_approval is not { } approval || DateTime.UtcNow - approval.At > TimeSpan.FromMinutes(2) || !RiskGuard.Covers(approval.Control, risk.Control)) return false;
+        if (risk.MustSay is { } said && !RiskGuard.Mentions(approval.Question, said)) return false;
         _approval = null;
         return true;
     }

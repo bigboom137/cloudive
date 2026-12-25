@@ -102,6 +102,7 @@ internal static partial class Win32
     [DllImport("user32.dll")] public static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, System.Text.StringBuilder text, int most);
     [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT point);
     [DllImport("user32.dll")] public static extern nint GetAncestor(nint hwnd, uint flags);
 
@@ -109,6 +110,25 @@ internal static partial class Win32
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
     public const uint ES_SYSTEM_REQUIRED = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public nuint MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public nuint Affinity;
+        public uint PriorityClass, SchedulingClass;
+        public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
+        public nuint ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern nint CreateJobObjectW(nint security, string? name);
+    [DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(nint job, int kind, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int size);
+    [DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(nint job, nint process);
+
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
 
@@ -142,11 +162,22 @@ internal static partial class Win32
 
     public static bool IsOwnWindowAt(Px p) => IsOwnWindow(WindowFromPoint(new POINT { X = p.X, Y = p.Y }));
 
+    /// <summary>Whether a click here would land on a window of Cloudive's, rather than go through it.</summary>
+    public static bool IsOwnToClickAt(Px p) => WindowFromPoint(new POINT { X = p.X, Y = p.Y }) is var hwnd && IsOwnWindow(hwnd)
+        && ((long)GetWindowLongPtr(GetAncestor(hwnd, GA_ROOT), GWL_EXSTYLE) & WS_EX_TRANSPARENT) == 0;
+
     public static void SetExStyle(nint hwnd, long flag, bool on)
     {
         var style = (long)GetWindowLongPtr(hwnd, GWL_EXSTYLE);
         var next = on ? style | flag : style & ~flag;
         if (next != style) SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)next);
+    }
+
+    public static string Title(nint hwnd)
+    {
+        var text = new System.Text.StringBuilder(512);
+        GetWindowTextW(hwnd, text, text.Capacity);
+        return text.ToString();
     }
 
     public static string ProcessName(nint hwnd)

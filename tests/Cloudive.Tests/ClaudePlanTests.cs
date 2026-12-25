@@ -110,7 +110,7 @@ public class ClaudePlanTests(ITestOutputHelper output)
 
         // Nothing that could read or change this PC, or reach its network.
         Assert.Equal("WebSearch", claude.Arguments[Array.IndexOf(claude.Arguments, "--tools") + 1]);
-        Assert.Equal(["mcp__cloudive__computer", "mcp__cloudive__point_at", "mcp__cloudive__wait_for_user", "mcp__cloudive__confirm", "WebSearch"],
+        Assert.Equal(["mcp__cloudive__computer", "mcp__cloudive__point_at", "mcp__cloudive__wait_for_user", "mcp__cloudive__confirm", .. PcTools.All.Select(t => $"mcp__cloudive__{t.Name}"), "WebSearch"],
             claude.Arguments[Array.IndexOf(claude.Arguments, "--allowedTools") + 1].Split(','));
         Assert.Contains("--strict-mcp-config", claude.Arguments);
         Assert.Contains("--no-session-persistence", claude.Arguments);
@@ -159,7 +159,7 @@ public class ClaudePlanTests(ITestOutputHelper output)
         Assert.Equal(401, (int)(await claude.SendAsync(list, token: "wrong")).StatusCode);
         Assert.Equal(401, (int)(await claude.SendAsync(list, origin: "https://example.com")).StatusCode);
         var tools = JsonNode.Parse(await (await claude.SendAsync(list)).Content.ReadAsStringAsync())!["result"]!["tools"]!.AsArray();
-        Assert.Equal(["computer", "point_at", "wait_for_user", "confirm"], tools.Select(t => t!["name"]!.ToString()));
+        Assert.Equal(["computer", "point_at", "wait_for_user", "confirm", "open_app", "open_link", "change_volume", "control_music", "pc_status"], tools.Select(t => t!["name"]!.ToString()));
     }
 
     [Fact]
@@ -241,6 +241,52 @@ public class ClaudePlanTests(ITestOutputHelper output)
         await session.SubmitAsync("again").WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal("Back.", Assert.Single(_ui.Answers));
     }
+
+    [Fact]
+    public async Task Never_starts_on_something_already_called_off()
+    {
+        var starts = 0;
+        var conversation = new ClaudePlanConversation("sonnet", "sys", Speed.Fast, (a, e) => { starts++; return new FakeClaudeCode().Start(a, e); });
+        conversation.AddUser("hi", null);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => conversation.NextAsync(new CancellationToken(canceled: true)));
+        Assert.Equal(0, starts);
+
+        // Forgotten while it was starting.
+        var late = new FakeClaudeCode();
+        conversation = new ClaudePlanConversation("sonnet", "sys", Speed.Fast, (a, e) => { conversation.Dispose(); return late.Start(a, e); });
+        conversation.AddUser("hi", null);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => conversation.NextAsync(default));
+        Assert.True(late.Disposed);
+    }
+
+    /// <summary>A pipe that has broken, and whose other end is only noticed to be gone a moment later.</summary>
+    private sealed class Broken : ILineProcess
+    {
+        private readonly TaskCompletionSource<string?> _gone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string LastError => "";
+        public Task WriteLineAsync(string line) => throw new IOException("The pipe is being closed.");
+        public Task<string?> ReadLineAsync() => _gone.Task;
+        public void Dispose() => _gone.TrySetResult(null);
+    }
+
+    [Fact]
+    public async Task The_end_of_one_run_isnt_taken_for_the_end_of_the_next()
+    {
+        var second = new FakeClaudeCode { OnInput = async (c, _) => { await Task.Delay(100); c.Say("Back."); c.End(); } };
+        var starts = 0;
+        using var conversation = new ClaudePlanConversation("sonnet", "sys", Speed.Fast, (a, e) => starts++ == 0 ? new Broken() : second.Start(a, e));
+        var session = new AgentSession(new FakeDesktop(), _ui, new AgentOptions(), () => conversation);
+        await session.SubmitAsync("go").WaitAsync(TimeSpan.FromSeconds(10));
+        await session.SubmitAsync("again").WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Contains("Lost contact", Assert.Single(_ui.Failures));
+        Assert.Equal("Back.", Assert.Single(_ui.Answers));
+    }
+
+    [Theory]
+    [InlineData("Invalid API key · Please run /login", "sign in there")]
+    [InlineData("Prompt is too long", "New task")]
+    [InlineData("You've hit your limit. It resets at 3pm.", "You've hit your limit. It resets at 3pm.")]
+    public void Puts_claude_codes_errors_in_words_that_help_here(string error, string expected) => Assert.Contains(expected, ClaudePlanConversation.Explain(error));
 
     /// <summary>
     /// A real run on the plan Claude Code is signed in with, set off by CLOUDIVE_PLAN=1. It uses a little of the

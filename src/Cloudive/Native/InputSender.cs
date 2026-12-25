@@ -7,7 +7,8 @@ namespace Cloudive.Native;
 /// Sends mouse and keyboard input. Everything sent carries <see cref="Signature"/>, which is how
 /// <see cref="UserInputMonitor"/> tells the agent's input from the person's.
 /// </summary>
-internal sealed class InputSender
+/// <param name="send">Gives it to Windows, and returns whether Windows took it. Tests swap in a fake.</param>
+internal sealed class InputSender(Func<INPUT, bool>? send = null)
 {
     public static readonly nuint Signature = 0xC10D17E;
 
@@ -51,15 +52,16 @@ internal sealed class InputSender
         });
     }
 
+    // What's let go of only counts as that once Windows has taken it.
     public void ButtonUp(MouseButton button)
     {
-        lock (_sync) _buttonsDown.Remove(button);
         Mouse(button switch
         {
             MouseButton.Left => MOUSEEVENTF_LEFTUP,
             MouseButton.Right => MOUSEEVENTF_RIGHTUP,
             _ => MOUSEEVENTF_MIDDLEUP,
         });
+        lock (_sync) _buttonsDown.Remove(button);
     }
 
     public void Wheel(int clicks, bool horizontal) =>
@@ -73,8 +75,8 @@ internal sealed class InputSender
 
     public void KeyUp(ushort vk)
     {
-        lock (_sync) _keysDown.Remove(vk);
         Key(vk, 0, KEYEVENTF_KEYUP | (KeyNames.IsExtended(vk) ? KEYEVENTF_EXTENDEDKEY : 0));
+        lock (_sync) _keysDown.Remove(vk);
     }
 
     public void PressChord(ushort[] keys)
@@ -103,8 +105,25 @@ internal sealed class InputSender
         }
     }
 
-    /// <summary>Lets go of anything still held, so stopping mid-drag doesn't leave the mouse stuck.</summary>
+    /// <summary>
+    /// Lets go of anything still held, so stopping mid-drag doesn't leave the mouse stuck. While Windows is showing its lock
+    /// screen or a permission prompt it takes no input, so what's left then is let go of as soon as that's over.
+    /// </summary>
     public void ReleaseAll()
+    {
+        if (!TryReleaseAll() && Interlocked.Exchange(ref _releasing, 1) == 0) _ = ReleaseLaterAsync();
+    }
+
+    private int _releasing;
+
+    private async Task ReleaseLaterAsync()
+    {
+        do await Task.Delay(300);
+        while (!TryReleaseAll());
+        _releasing = 0;
+    }
+
+    private bool TryReleaseAll()
     {
         ushort[] keys;
         MouseButton[] buttons;
@@ -113,25 +132,33 @@ internal sealed class InputSender
             keys = [.. _keysDown];
             buttons = [.. _buttonsDown];
         }
-        foreach (var button in buttons) ButtonUp(button);
-        foreach (var key in keys) KeyUp(key);
+        try
+        {
+            foreach (var button in buttons) ButtonUp(button);
+            foreach (var key in keys) KeyUp(key);
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
     }
 
-    private static void Mouse(uint flags, uint data = 0, int x = 0, int y = 0) => Send(new INPUT
+    /// <summary>Moves nothing. Windows only lets a program bring a window to the front if the last input came from it, and this counts.</summary>
+    public void Nudge() => Mouse(0);
+
+    private void Mouse(uint flags, uint data = 0, int x = 0, int y = 0) => Send(new INPUT
     {
         type = INPUT_MOUSE,
         u = new INPUTUNION { mi = new MOUSEINPUT { dx = x, dy = y, mouseData = data, dwFlags = flags, dwExtraInfo = Signature } },
     });
 
-    private static void Key(ushort vk, ushort scan, uint flags) => Send(new INPUT
+    private void Key(ushort vk, ushort scan, uint flags) => Send(new INPUT
     {
         type = INPUT_KEYBOARD,
         u = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags, dwExtraInfo = Signature } },
     });
 
-    private static void Send(INPUT input)
+    private void Send(INPUT input)
     {
-        if (SendInput(1, [input], Marshal.SizeOf<INPUT>()) == 0)
+        if (!(send?.Invoke(input) ?? SendInput(1, [input], Marshal.SizeOf<INPUT>()) != 0))
             throw new InvalidOperationException("Windows blocked the input. The screen may be locked, or a security prompt may be open.");
     }
 }

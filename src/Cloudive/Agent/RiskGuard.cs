@@ -8,7 +8,11 @@ public sealed record ActionTarget(string Process, string ControlName);
 
 /// <param name="Control">The button or key that triggers the step, matched against what the person already approved.</param>
 /// <param name="Question">What to ask the person.</param>
-public sealed record Risk(string Control, string Question);
+public sealed record Risk(string Control, string Question)
+{
+    /// <summary>What an earlier question has to have said for its answer to cover this too, when the control alone doesn't tell what will happen.</summary>
+    public string? MustSay { get; init; }
+}
 
 /// <summary>
 /// A second check on top of the model asking for confirmation itself: clicks on buttons such as "Send" or
@@ -34,9 +38,15 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     private static readonly HashSet<string> Terminals = new(StringComparer.OrdinalIgnoreCase)
     {
         "WindowsTerminal", "cmd", "powershell", "pwsh", "powershell_ise", "conhost", "OpenConsole", "wsl", "ubuntu", "debian", "bash", "mintty", "alacritty", "wezterm-gui", "putty", "termux",
+        "wt", "git-bash", "git-cmd", "ConEmu", "ConEmu64", "ConEmuC", "ConEmuC64", "Hyper", "Tabby", "Warp", "kitty", "MobaXterm", "nu", "ssh",
     };
 
-    private readonly Regex? _words = Build(askBefore);
+    /// <summary>These wait for commands of their own kind when they're opened.</summary>
+    private static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase) { "python", "py", "node", "irb", "lua" };
+
+    private static readonly HashSet<string> Mail = new(StringComparer.OrdinalIgnoreCase) { "outlook", "olk", "thunderbird" };
+
+    private readonly Regex? _words = Build(askBefore, @"\b({0})\b"), _whole = Build(askBefore, "^({0})$");
     /// <summary>What the agent has typed on the terminal's current line, or null once that can't be told.</summary>
     private string? _line = "";
 
@@ -63,17 +73,27 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
             case ActionKind.Key or ActionKind.HoldKey:
                 var keys = Keys(action.Text);
                 if (keys.Contains((ushort)0x10) && keys.Contains((ushort)0x2E)) return new Risk(action.Text, "Permanently delete the selected items?");
+                // Outlook and others send with Alt+S.
+                if (Mail.Contains(target.Process) && keys.Contains((ushort)0x12) && keys.Contains((ushort)0x53)) return new Risk(action.Text, "Send this email?");
                 if (!keys.Contains((ushort)0x0D)) return keys is [0x20] ? Named(target.ControlName) : null;
                 if (Messengers.Contains(target.Process)) return new Risk(action.Text, $"Send this message in {target.Process}?");
                 if (keys.Contains((ushort)0x11)) return new Risk(action.Text, "Press Ctrl+Enter? In many apps this sends or submits.");
                 return Named(target.ControlName);
 
             case ActionKind.Type:
-                if (action.Text.Contains('\n') && Messengers.Contains(target.Process)) return new Risk("Enter", $"Send this message in {target.Process}?");
+                var text = Lines(action.Text);
+                if (text.Contains('\n') && Messengers.Contains(target.Process)) return new Risk("Enter", $"Send this message in {target.Process}?");
                 if (DestructiveCommand().IsMatch(action.Text)) return new Risk(action.Text, $"Type this command?\n{Shorten(action.Text, 200)}");
                 // Such as in the Run box or the Start menu, which run commands without a terminal in front.
                 if (GuardsTerminals && ShellWithCommand().IsMatch(action.Text)) return new Risk(action.Text, $"Type this command?\n{Shorten(action.Text, 200)}");
-                return null;
+                // These press a button that has the keyboard, rather than typing anything.
+                return text.IndexOfAny(['\n', ' ']) >= 0 ? Named(target.ControlName) : null;
+
+            case ActionKind.System when action.Tool is { Opens: true }:
+                return Opening(target);
+
+            case ActionKind.OpenApp:
+                return Opening(new ActionTarget("", action.Text));
 
             default:
                 return null;
@@ -85,19 +105,33 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     {
         switch (action.Kind)
         {
-            case ActionKind.Type when action.Text.IndexOfAny(['\n', '\r']) >= 0:
-                var typed = _line + action.Text;
-                _line = action.Text[(action.Text.LastIndexOfAny(['\n', '\r']) + 1)..];
-                return Run(typed.Trim());
+            case ActionKind.Type when Lines(action.Text) is var text && text.Contains('\n'):
+                // Tab completes, so what it comes to can't be told.
+                var typed = _line is null || text.Contains('\t') ? null : _line + text;
+                _line = text[(text.LastIndexOf('\n') + 1)..];
+                return Run(typed?.Trim());
 
             case ActionKind.Type:
-                if (_line is not null) _line += action.Text;
+                if (action.Text.Contains('\t')) _line = null;
+                else if (_line is not null) _line += action.Text;
                 return null;
 
-            case ActionKind.Key or ActionKind.HoldKey when Keys(action.Text).Contains((ushort)0x0D):
-                var line = _line?.Trim();
+            case ActionKind.Key or ActionKind.HoldKey when Keys(action.Text) is var keys && IsEnter(keys):
+                // Together with another key, such as Up, it may not be this line that runs.
+                var line = keys.Length == 1 ? _line?.Trim() : null;
                 _line = "";
                 return Run(line);
+
+            // What's pasted runs right away if it has more than one line.
+            case ActionKind.Key or ActionKind.HoldKey when Keys(action.Text) is var keys && (keys.Contains((ushort)0x11) && keys.Contains((ushort)0x56) || keys.Contains((ushort)0x10) && keys.Contains((ushort)0x2D)):
+            case ActionKind.Click when action.Button != MouseButton.Left:
+                _line = null;
+                return new Risk("paste", "Paste into the terminal? If what was copied has more than one line, it runs right away.");
+
+            case ActionKind.Click or ActionKind.MouseDown or ActionKind.Drag when _line is { Length: > 0 }:
+                // It may have gone to another tab, with something else on its line.
+                _line = null;
+                return null;
 
             case ActionKind.Key or ActionKind.HoldKey:
                 // Arrows bring back old commands, Tab completes, Ctrl+V pastes and so on.
@@ -109,9 +143,35 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
         }
     }
 
-    private static Risk Run(string? command) => new("Enter", string.IsNullOrEmpty(command)
-        ? "Press Enter in the terminal? This runs whatever is typed there."
-        : $"Run this in the terminal?\n{Shorten(command, 300)}");
+    private static Risk Run(string? command)
+    {
+        var question = string.IsNullOrEmpty(command)
+            ? "Press Enter in the terminal? This runs whatever is typed there."
+            : $"Run this in the terminal?\n{Shorten(command, 300)}";
+        // Having said yes to Enter for one command isn't a yes to another. If it can't be told what will run, this has to be asked.
+        return new Risk("Enter", question) { MustSay = string.IsNullOrEmpty(command) ? question : command };
+    }
+
+    /// <summary>In a terminal, Ctrl+M and Ctrl+J are Enter too.</summary>
+    private static bool IsEnter(ushort[] keys) => keys.Contains((ushort)0x0D) || keys.Contains((ushort)0x11) && (keys.Contains((ushort)0x4D) || keys.Contains((ushort)0x4A));
+
+    /// <summary>With every kind of line break, all of which get typed as Enter, turned into the usual one.</summary>
+    private static string Lines(string text) => text.ReplaceLineEndings("\n");
+
+    /// <summary>An app or a web page that's opened directly, rather than by a click that would have been checked.</summary>
+    private Risk? Opening(ActionTarget target)
+    {
+        var name = target.ControlName;
+        if (Uri.TryCreate(name, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
+            return _whole is not null && Parts(link).Any(_whole.IsMatch) ? new Risk(name, $"Open this page? Going to it may already do something.\n{Shorten(name, 300)}") : null;
+        if (GuardsTerminals && (Terminals.Contains(target.Process) || Interpreters.Contains(target.Process) || Shell().IsMatch(name))) return new Risk(name, $"Open {name}? It can run commands.");
+        return _words?.IsMatch(name) == true ? new Risk(name, $"Open {name}?") : null;
+    }
+
+    /// <summary>The words of an address that say what a page does, such as /delete and ?action=unsubscribe. The rest is what it's about.</summary>
+    private static IEnumerable<string> Parts(Uri link) => link.AbsolutePath.Split('/')
+        .Concat(link.Query.TrimStart('?').Split('&').Select(pair => pair[(pair.IndexOf('=') + 1)..]))
+        .Select(part => Separators().Replace(Uri.UnescapeDataString(part), " ").Trim()).Where(part => part.Length > 0);
 
     private Risk? Named(string control)
     {
@@ -127,12 +187,19 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
         return a.Length > 0 && b.Length > 0 && (a == b || Regex.IsMatch(b, $@"\b{Regex.Escape(a)}\b") || Regex.IsMatch(a, $@"\b{Regex.Escape(b)}\b"));
     }
 
+    /// <summary>Whether a question has these words in it, however they're spaced.</summary>
+    public static bool Mentions(string question, string words)
+    {
+        static string Plain(string s) => Regex.Replace(s, @"\s+", " ").Trim().ToLowerInvariant();
+        return Plain(question).Contains(Plain(words), StringComparison.Ordinal);
+    }
+
     private static string Normalize(string s) => s.Trim().Trim('"').ToLowerInvariant().Replace("return", "enter");
 
-    private static Regex? Build(IEnumerable<string> words)
+    private static Regex? Build(IEnumerable<string> words, string around)
     {
         var parts = words.Select(w => w.Trim()).Where(w => w.Length > 0).Select(Regex.Escape).ToArray();
-        return parts.Length == 0 ? null : new Regex($@"\b({string.Join('|', parts)})\b", RegexOptions.IgnoreCase);
+        return parts.Length == 0 ? null : new Regex(string.Format(around, string.Join('|', parts)), RegexOptions.IgnoreCase);
     }
 
     private static ushort[] Keys(string text)
@@ -146,6 +213,13 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     [GeneratedRegex(@"\b(rm\s+-\w*[rf]|rmdir\s+/s|rd\s+/s|del\s+/|Remove-Item|Format-Volume|format\s+[a-z]:|diskpart|reg\s+delete|git\s+push\s+.*(-f\b|--force)|git\s+reset\s+--hard|shutdown\s+/)", RegexOptions.IgnoreCase)]
     private static partial Regex DestructiveCommand();
 
-    [GeneratedRegex(@"^\s*(powershell|pwsh|cmd|wsl|bash)(\.exe)?\s+\S", RegexOptions.IgnoreCase)]
+    // Also with a folder in front, in quotes, or with its option stuck to it, as in cmd/c.
+    [GeneratedRegex(@"^\s*""?([^""\s]*[\\/])?(powershell|pwsh|cmd|wsl|bash|wt|mshta|wscript|cscript|rundll32|regsvr32|%comspec%)(\.exe)?""?(\s+\S|/)", RegexOptions.IgnoreCase)]
     private static partial Regex ShellWithCommand();
+
+    [GeneratedRegex(@"\b(terminal|command prompt|powershell|pwsh|bash|shell|console|wsl|ubuntu|debian|kali|cygwin|msys2?|anaconda prompt|miniforge prompt|git cmd|putty)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Shell();
+
+    [GeneratedRegex(@"[\s+_-]+")]
+    private static partial Regex Separators();
 }

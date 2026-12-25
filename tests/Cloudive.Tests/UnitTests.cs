@@ -60,6 +60,27 @@ public class UnitTests
     [Fact]
     public void Input_records_are_the_size_windows_expects() => Assert.Equal(40, System.Runtime.InteropServices.Marshal.SizeOf<Win32.INPUT>());
 
+    [Fact]
+    public void Windows_ends_what_was_started_when_the_job_is_closed()
+    {
+        var limits = new Win32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION { LimitFlags = Win32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
+        Assert.Equal(144, System.Runtime.InteropServices.Marshal.SizeOf(limits));
+        var job = Win32.CreateJobObjectW(0, null);
+        Assert.True(Win32.SetInformationJobObject(job, 9, ref limits, 144));
+        using var idle = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 20 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+        Assert.True(Win32.AssignProcessToJobObject(job, idle.Handle));
+        Assert.False(idle.HasExited);
+        new Microsoft.Win32.SafeHandles.SafeFileHandle(job, ownsHandle: true).Dispose();
+        Assert.True(idle.WaitForExit(5000));
+    }
+
+    [Fact]
+    public void Asks_before_opening_a_terminal_on_a_phone_too()
+    {
+        Assert.NotNull(Guard.Check(new ComputerAction(ActionKind.OpenApp) { Text = "Terminal" }, new ActionTarget("home", "")));
+        Assert.Null(Guard.Check(new ComputerAction(ActionKind.OpenApp) { Text = "Clock" }, new ActionTarget("home", "")));
+    }
+
     private static readonly RiskGuard Guard = new(RiskGuard.DefaultAskBefore.Split(','));
     private static readonly ComputerAction Click = new(ActionKind.Click);
     private static ComputerAction Key(string text) => new(ActionKind.Key) { Text = text };
@@ -116,6 +137,120 @@ public class UnitTests
         Assert.NotNull(guard.Check(Click, new ActionTarget("explorer", "Command Prompt")));
         Assert.NotNull(guard.Check(Typing("powershell -c \"ls\""), new ActionTarget("explorer", "")));
         Assert.Null(guard.Check(Typing("powershell"), new ActionTarget("explorer", "")));
+    }
+
+    [Theory]
+    // Every one of these gets typed as Enter.
+    [InlineData("dir\r")]
+    [InlineData("dir\u2028")]
+    [InlineData("dir\u0085")]
+    public void No_kind_of_line_break_gets_past(string text)
+    {
+        var guard = new RiskGuard(RiskGuard.DefaultAskBefore.Split(','));
+        Assert.NotNull(guard.Check(Typing(text), new ActionTarget("WindowsTerminal", "")));
+        Assert.NotNull(guard.Check(Typing(text), new ActionTarget("slack", "")));
+        Assert.NotNull(guard.Check(Typing(text), new ActionTarget("app", "Send")));
+        Assert.Null(guard.Check(Typing(text), new ActionTarget("notepad", "")));
+    }
+
+    [Fact]
+    public void Knows_other_ways_to_run_something_in_a_terminal()
+    {
+        var guard = new RiskGuard(RiskGuard.DefaultAskBefore.Split(','));
+        var terminal = new ActionTarget("WindowsTerminal", "");
+        Assert.NotNull(guard.Check(Key("ctrl+m"), terminal));
+        Assert.NotNull(guard.Check(Key("ctrl+j"), terminal));
+        Assert.NotNull(guard.Check(Key("ctrl+v"), terminal));
+        Assert.NotNull(guard.Check(Key("ctrl+shift+v"), terminal));
+        Assert.NotNull(guard.Check(Key("shift+Insert"), terminal));
+        Assert.NotNull(guard.Check(Click with { Button = MouseButton.Right }, terminal));
+        Assert.Null(guard.Check(Key("ctrl+v"), new ActionTarget("notepad", "")));
+        Assert.Null(guard.Check(Click with { Button = MouseButton.Right }, new ActionTarget("notepad", "")));
+
+        // It went to another tab with half a command typed, so what's on the line there is anybody's guess.
+        guard.Check(Key("Enter"), terminal);
+        guard.Check(Typing("echo hi"), terminal);
+        guard.Check(Click, terminal);
+        Assert.DoesNotContain("echo", guard.Check(Key("Enter"), terminal)!.Question);
+        // Clicking in it before typing changes nothing.
+        guard.Check(Click, terminal);
+        guard.Check(Typing("echo hi"), terminal);
+        Assert.Contains("echo hi", guard.Check(Key("Enter"), terminal)!.Question);
+        // Up brings back something else first.
+        guard.Check(Typing("echo hi"), terminal);
+        Assert.DoesNotContain("echo", guard.Check(Key("Up Return"), terminal)!.Question);
+        // Tab completes it.
+        guard.Check(Typing("ec\t"), terminal);
+        Assert.DoesNotContain("ec", guard.Check(Key("Enter"), terminal)!.Question.Replace("Press Enter", "").Replace("whatever is typed", ""));
+    }
+
+    [Theory]
+    [InlineData("cmd/c del x", true)]
+    [InlineData("\"C:\\Windows\\System32\\cmd.exe\" /c dir", true)]
+    [InlineData("%comspec% /c dir", true)]
+    [InlineData("mshta https://example.com/a.hta", true)]
+    [InlineData("cmdlets are small commands", false)]
+    [InlineData("notepad", false)]
+    public void Spots_commands_typed_outside_a_terminal(string text, bool risky) => Assert.Equal(risky, Guard.Check(Typing(text), new ActionTarget("explorer", "")) is not null);
+
+    [Theory]
+    [InlineData("alt+s", "OUTLOOK", true)]
+    [InlineData("alt+s", "notepad", false)]
+    public void Asks_before_an_email_goes(string key, string process, bool risky) => Assert.Equal(risky, Guard.Check(Key(key), new ActionTarget(process, "")) is not null);
+
+    [Fact]
+    public void Typing_a_space_presses_a_button_that_has_the_keyboard()
+    {
+        Assert.NotNull(Guard.Check(Typing(" "), new ActionTarget("app", "Delete")));
+        Assert.Null(Guard.Check(Typing("x"), new ActionTarget("app", "Delete")));
+        Assert.Null(Guard.Check(Typing("two words"), new ActionTarget("app", "")));
+    }
+
+    [Fact]
+    public async Task Keys_that_couldnt_be_let_go_of_are_when_windows_takes_input_again()
+    {
+        var (blocked, sent) = (false, new System.Collections.Concurrent.ConcurrentQueue<Win32.INPUT>());
+        var input = new InputSender(one =>
+        {
+            if (blocked) return false;
+            sent.Enqueue(one);
+            return true;
+        });
+        input.KeyDown(0x11);
+        input.KeyDown(0x10);
+        input.ButtonDown(MouseButton.Left);
+        blocked = true;
+        Assert.Throws<InvalidOperationException>(() => input.KeyDown(0x53));
+        // A lock screen is no reason to bring down the task, or whoever pressed Stop.
+        input.ReleaseAll();
+        Assert.Equal(3, sent.Count);
+        blocked = false;
+        for (var i = 0; i < 300 && sent.Count < 7; i++) await Task.Delay(10);
+        Assert.Equal([0x10, 0x11, 0x53], sent.Where(one => one.type == Win32.INPUT_KEYBOARD && (one.u.ki.dwFlags & Win32.KEYEVENTF_KEYUP) != 0).Select(one => (int)one.u.ki.wVk).Order());
+        Assert.Contains(sent, one => one.type == Win32.INPUT_MOUSE && one.u.mi.dwFlags == Win32.MOUSEEVENTF_LEFTUP);
+        await Task.Delay(400);
+        Assert.Equal(7, sent.Count);
+    }
+
+    [Fact]
+    public async Task Types_emoji_and_line_breaks()
+    {
+        var sent = new List<Win32.KEYBDINPUT>();
+        await new InputSender(one => { sent.Add(one.u.ki); return true; }).TypeAsync("é😀\r\n", default);
+        var down = sent.Where(key => (key.dwFlags & Win32.KEYEVENTF_KEYUP) == 0).ToList();
+        Assert.Equal("é😀", string.Concat(down.Where(key => key.wVk == 0).Select(key => (char)key.wScan)));
+        Assert.Equal(0x0D, down[^1].wVk);
+        Assert.Equal(down.Count * 2, sent.Count);
+    }
+
+    [Fact]
+    public async Task Waits_for_a_permission_prompt_to_go()
+    {
+        var tries = 0;
+        Assert.Equal("seen", await WindowsDesktop.PatientlyAsync(() => ++tries < 3 ? throw new InvalidOperationException("hidden") : "seen", TimeSpan.FromSeconds(5), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => WindowsDesktop.PatientlyAsync<string>(() => throw new InvalidOperationException("hidden"), TimeSpan.Zero, default));
+        using var stop = new CancellationTokenSource(50);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => WindowsDesktop.PatientlyAsync<string>(() => throw new InvalidOperationException("hidden"), TimeSpan.FromMinutes(1), stop.Token));
     }
 
     [Fact]

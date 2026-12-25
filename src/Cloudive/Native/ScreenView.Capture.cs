@@ -7,11 +7,24 @@ namespace Cloudive.Native;
 
 public sealed partial class ScreenView
 {
+    /// <summary>What Windows calls the monitor.</summary>
+    private string _monitor = "";
+
     /// <summary>The monitor the cursor is on.</summary>
     public static ScreenView AtCursor(int maxEdge)
     {
         var p = Win32.CursorPosition();
-        return new ScreenView(System.Windows.Forms.Screen.FromPoint(new Point(p.X, p.Y)).Bounds, maxEdge);
+        return Of(System.Windows.Forms.Screen.FromPoint(new Point(p.X, p.Y)), maxEdge);
+    }
+
+    private static ScreenView Of(System.Windows.Forms.Screen screen, int maxEdge) => new(screen.Bounds, maxEdge) { _monitor = screen.DeviceName };
+
+    /// <summary>The same monitor as it is now. It may have got another resolution or been turned, or been unplugged, and then it's the main one.</summary>
+    public ScreenView Current(int maxEdge)
+    {
+        var screens = System.Windows.Forms.Screen.AllScreens;
+        var now = screens.FirstOrDefault(screen => screen.DeviceName == _monitor) ?? System.Windows.Forms.Screen.PrimaryScreen;
+        return now is null || now.Bounds == Bounds ? this : Of(now, maxEdge);
     }
 
     public Shot Capture() => Encode(Bounds, ShotWidth, ShotHeight);
@@ -58,7 +71,7 @@ public sealed partial class ScreenView
         catch (System.ComponentModel.Win32Exception e)
         {
             bitmap.Dispose();
-            throw new InvalidOperationException("Couldn't capture the screen. It may be locked, or a security prompt may be open.", e);
+            throw new InvalidOperationException("Couldn't see the screen. It may be locked, or a Windows permission prompt may be open. Deal with that, then say continue.", e);
         }
     }
 
