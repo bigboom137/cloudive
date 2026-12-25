@@ -117,11 +117,14 @@ internal sealed class Orb(Context context) : View(context)
 {
     private readonly Aurora _light = new(Light.Orb);
     private float _level, _wanted, _lit = 1;
-    private bool _dim;
+    private bool _dim, _thinking;
     private long _last;
 
     /// <param name="level">From 0 to 1.</param>
     public void SetLevel(double level) => _wanted = (float)level;
+
+    /// <summary>Whether it swells and shrinks by itself, as while Cloudive is thinking.</summary>
+    public void SetThinking(bool on) => _thinking = on;
 
     /// <summary>Whether it only glimmers, as while the microphone is muted.</summary>
     public void SetDim(bool on)
@@ -130,10 +133,35 @@ internal sealed class Orb(Context context) : View(context)
         Invalidate();
     }
 
+    /// <summary>Whether it's there, or on its way.</summary>
+    public bool There { get; private set; }
+
+    /// <summary>Comes down from the top of the screen, or goes back up.</summary>
+    public void SetThere(bool on)
+    {
+        if (on == There) return;
+        There = on;
+        if (on)
+        {
+            this.Show(true);
+            this.Put(Moves.Y, -Context!.Dp(120));
+            this.Put(Moves.Scale, 0.5f);
+            this.Put(Moves.Alpha, 0);
+            this.Go(Moves.Y, 0, 220, 0.7f, 60);
+            this.Go(Moves.Scale, 1, 220, 0.66f, 60);
+            this.Go(Moves.Alpha, 1, 300, 1, 60);
+            return;
+        }
+        this.Go(Moves.Y, -Context!.Dp(120), 420, 1);
+        this.Go(Moves.Scale, 0.6f, 420, 1);
+        this.Go(Moves.Alpha, 0, 600, 1, done: () => { if (!There) this.Show(false); });
+    }
+
     protected override void OnDraw(Canvas canvas)
     {
         var now = SystemClock.UptimeMillis();
-        _level = Motion.Mix(_level, _wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 12));
+        var wanted = _thinking ? 0.4f + 0.4f * MathF.Sin(now % 1_000_000 / 1000f * 4.2f) : _wanted;
+        _level = Motion.Mix(_level, wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 12));
         _lit = Motion.On ? Motion.Mix(_lit, _dim ? 0.38f : 1, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 9)) : _dim ? 0.38f : 1;
         _last = now;
         var paint = _light.At(Width, Height, _level);

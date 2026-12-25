@@ -34,7 +34,7 @@ internal sealed class Overlay : ICurtain
     private string _status = "", _lastAnswer = "", _question = "";
     private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed, _away;
     private int _lifted;
-    private bool _live, _circled, _muted, _talking, _interruptible, _theirs, _sent;
+    private bool _live, _circled, _muted, _talking, _interruptible, _sent;
     private string _note = "", _words = "";
     private string? _look;
     private long _takenOverAt = -Moment, _backAt = -Moment;
@@ -323,7 +323,7 @@ internal sealed class Overlay : ICurtain
     public void SetLive(bool on)
     {
         if (_live == on) return;
-        (_live, _muted, _talking, _sent, _words, _theirs) = (on, false, false, false, "", true);
+        (_live, _muted, _talking, _sent, _words) = (on, false, false, false, "");
         if (on) (_circled, _shows) = (false, SheetShows.Live);
         else if (_shows == SheetShows.Live) _shows = SheetShows.Nothing;
         Refresh();
@@ -336,7 +336,7 @@ internal sealed class Overlay : ICurtain
     {
         if (!_live) return;
         // However long it takes to say it, that's not the person being quiet.
-        (_talking, _interruptible, _sent, _words, _theirs) = (aloud, interruptible, false, words, false);
+        (_talking, _interruptible, _sent, _words) = (aloud, interruptible, false, words);
         WaitForWords();
         Refresh();
     }
@@ -360,8 +360,6 @@ internal sealed class Overlay : ICurtain
         {
             SetHearing(false);
             if (!_talking) SetLevel(0);
-            // They weren't finished, so it won't be sent.
-            if (_theirs && !_sent) _words = "";
         }
         WaitForWords();
         Refresh();
@@ -369,12 +367,11 @@ internal sealed class Overlay : ICurtain
 
     private void ShowLive()
     {
-        _sheet.SetLive(_talking ? (_interruptible && !_muted ? "Talk, or tap the light, to interrupt" : "Tap the light to interrupt")
-            : Busy || _sent ? "Thinking" : _muted ? "Muted. Tap the light to talk" : _ready ? "Listening" : "Getting ready", _words, _theirs);
-        _sheet.SetLight(_talking ? "Interrupt" : _muted ? "Unmute the microphone" : "Mute the microphone", dim: _muted && !_talking);
-        if (_muted) _sheet.SetMicrophone(on: false, muted: true, "Muted", "I can't hear you.");
-        else if (_talking && !_interruptible) _sheet.SetMicrophone(on: false, muted: false, "Microphone off", "Until I've finished talking.");
-        else _sheet.SetMicrophone(on: true, muted: false, "Microphone on");
+        var thinking = !_talking && (Busy || _sent);
+        _sheet.SetLight(_talking ? "Talking" : thinking ? "Thinking" : _muted ? "Muted" : _ready ? "Listening" : "Getting ready",
+            _talking ? "Interrupt" : _muted ? "Unmute the microphone" : "Mute the microphone", thinking, dim: _muted && !_talking);
+        // What's said out loud doesn't have to be read as well.
+        _sheet.SetLive(_settings.LiveTalks ? "" : _words, on: !_muted && (!_talking || _interruptible), _muted);
     }
 
     /// <summary>Opens the conversation again after something was done on the screen.</summary>
@@ -484,11 +481,7 @@ internal sealed class Overlay : ICurtain
         if (Busy && was == AgentPhase.Idle) _failed = false;
         if (Busy != (was != AgentPhase.Idle)) WaitForWords();
         // Stopped without an answer. Otherwise that follows right away.
-        if (_live && !Busy && was != AgentPhase.Idle)
-        {
-            _sent = false;
-            if (_theirs) _words = "";
-        }
+        if (_live && !Busy && was != AgentPhase.Idle) _sent = false;
         // It's about to do something on the screen, which has to be there for that.
         if (_phase == AgentPhase.Acting && _shows is SheetShows.Circle or SheetShows.Live) (_shows, _circled) = (SheetShows.Nothing, false);
         Refresh();
@@ -513,8 +506,6 @@ internal sealed class Overlay : ICurtain
         if (!on) (_speaking, _muted) = (false, false);
         if (_live)
         {
-            // Nothing came of what it thought it heard. An answer stays there to be read.
-            if (ready && !_sent && _theirs) _words = "";
             Refresh();
             return;
         }
@@ -544,7 +535,9 @@ internal sealed class Overlay : ICurtain
         if (_shows == SheetShows.Listen) _sheet.SetHeard(text);
         else if (_live && _shows == SheetShows.Live)
         {
-            (_words, _theirs, _sent) = (text, true, finished || Busy);
+            _sent = finished || Busy;
+            // The last answer stays there to be read until there's something new to answer.
+            if (_sent) _words = "";
             Refresh();
         }
         else Sky.Echo(text, finished);

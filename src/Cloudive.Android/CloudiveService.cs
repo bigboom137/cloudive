@@ -534,8 +534,13 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
             Send(text, $"{text}\n\n(The picture is one I'm sending you, not my screen. If this needs something done on the phone, take a screenshot first.)", shot, picture);
             return;
         }
-        Send(text, _live ? $"{text}\n\n({(_settings.LiveTalks ? "We're talking out loud. Say your answer the way you'd say it to someone," : "I'm talking to you, and reading your answers. Answer the way you'd say it to someone,")} in one to three short sentences without any formatting.)" : aside.Length > 0 ? $"{text} {aside}" : text);
+        Send(text, _live ? InLive(text, _settings.LiveTalks) : aside.Length > 0 ? $"{text} {aside}" : text);
     }
+
+    /// <summary>What was said in Live, with how to answer it.</summary>
+    /// <param name="aloud">Whether the answer is said, rather than only shown.</param>
+    internal static string InLive(string text, bool aloud) =>
+        $"{text}\n\n({(aloud ? "We're talking out loud. Say your answer the way you'd say it to someone," : "I'm talking to you, and reading your answers. Answer the way you'd say it to someone,")} in one to three short sentences without any formatting.)";
 
     /// <param name="said">What the person sees of it in the chat.</param>
     /// <param name="shown">What the picture is of, for the chat.</param>

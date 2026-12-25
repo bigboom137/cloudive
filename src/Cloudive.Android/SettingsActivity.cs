@@ -172,7 +172,7 @@ public sealed class SettingsActivity : Activity
         ai.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it. Chats are saved on this phone only. If you go on with an old one, the AI gets what was said in it again.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
 
         var live = Card(voice, "Live");
-        live.AddView(Note("A conversation that goes on until you end it. Tap Mute, or the light, so that it can't hear you, and again to talk. It stays muted until you do."), this.Wide());
+        live.AddView(Note("A conversation that goes on until you end it. Tap Mute, or the light, so that it can't hear you, and again to talk. It stays muted until you do. To end it, go back, pull the buttons down, or say \u201cstop\u201d."), this.Wide());
         Toggle(live, "Say answers out loud", "When this is off, you read them, and it goes on listening.", () => _settings.LiveTalks, on => _settings.LiveTalks = on);
         Toggle(live, "Interrupt it by talking", "The microphone then stays on while it talks. This works best with headphones. On the loudspeaker, it may now and then hear itself and stop. When this is off, tap the light to interrupt.", () => _settings.LiveInterrupts, on => _settings.LiveInterrupts = on);
         Toggle(live, "Auto-mute after each answer", "It only listens again once you unmute it.", () => _settings.LiveMutesAfterAnswer, on => _settings.LiveMutesAfterAnswer = on);
