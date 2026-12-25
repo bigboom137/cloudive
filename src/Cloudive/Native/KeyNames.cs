@@ -61,7 +61,8 @@ internal static partial class KeyNames
             if (scan != -1)
             {
                 var key = (ushort)(scan & 0xFF);
-                return (scan & 0x100) != 0 ? [0x10, key] : [key];
+                // On many layouts, characters such as @ take AltGr, which is Ctrl and Alt together.
+                return [.. new[] { (0x100, (ushort)0x10), (0x200, (ushort)0x11), (0x400, (ushort)0x12) }.Where(with => (scan & with.Item1) != 0).Select(with => with.Item2), key];
             }
         }
 

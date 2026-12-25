@@ -1,4 +1,3 @@
-using System.Globalization;
 using Cloudive.Agent;
 
 namespace Cloudive.Phone;
@@ -43,14 +42,7 @@ internal static class PhoneTools
         """, [Timer, Alarm, Setting, Music, Status]);
 
     /// <summary>What a request for a percentage comes to, whether it's a new value or a change to the one there is.</summary>
-    public static (int Percent, bool Change) Level(string value, int now)
-    {
-        var text = value.Trim().TrimEnd('%').TrimEnd();
-        if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) || Math.Abs((long)number) > 100)
-            throw new ArgumentException($"\"{value}\" isn't a level. Give 0 to 100, or a change such as +15 or -15.");
-        var change = text[0] is '+' or '-';
-        return (Math.Clamp(change ? now + number : number, 0, 100), change);
-    }
+    public static (int Percent, bool Change) Level(string value, int now) => Agent.Level.Read(value, now);
 
     /// <summary>The step of a volume that's nearest to a percentage. A change always makes some difference, however few steps there are.</summary>
     public static int Step(string value, int now, int least, int most)

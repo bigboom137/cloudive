@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cloudive.Native;
 
 namespace Cloudive.Agent;
@@ -33,6 +34,10 @@ public sealed record ComputerAction(ActionKind Kind)
     public bool ChangesThings => Kind is ActionKind.Click or ActionKind.Drag or ActionKind.Move or ActionKind.MouseDown
         or ActionKind.MouseUp or ActionKind.Scroll or ActionKind.Type or ActionKind.Key or ActionKind.HoldKey or ActionKind.OpenApp || Tool is { Changes: true };
 
+    /// <summary>For typing with Tab in it, the same in pieces that each end where one takes the keyboard somewhere else. Otherwise empty.</summary>
+    public IReadOnlyList<ComputerAction> AfterTabs => Kind == ActionKind.Type && Device.HasModifiers && Text.Contains('\t')
+        ? Regex.Split(Text, @"(?<=\t)(?=[^\t])").Select(piece => this with { Text = piece }).ToList() : [];
+
     /// <summary>A short status for the bar.</summary>
     public string Status => Kind switch
     {
@@ -45,9 +50,12 @@ public sealed record ComputerAction(ActionKind Kind)
         ActionKind.Wait => "Waiting",
         ActionKind.OpenApp => $"Opening {Text}",
         ActionKind.WaitForUser => "Your turn",
-        ActionKind.System => Tool!.Status,
+        ActionKind.System => Input.Aggregate(Tool!.Status, (status, given) => status.Replace($"{{{given.Key}}}", Shown(given.Value))),
         _ => "Working",
     };
+
+    /// <summary>Of a web address, where it goes is what matters.</summary>
+    private static string Shown(string given) => Uri.TryCreate(given, UriKind.Absolute, out var link) && link.Host.Length > 0 ? link.Host : given;
 }
 
 /// <summary>Reads actions out of model-written JSON. Bad input throws <see cref="ArgumentException"/>, and the message goes back to the model.</summary>
@@ -61,7 +69,7 @@ public static class ActionParser
         "point_at" => new(ActionKind.PointAt) { At = toShot(Number(input, "x"), Number(input, "y")), Text = Text(input, "label") },
         "wait_for_user" => new(ActionKind.WaitForUser),
         "confirm" => new(ActionKind.Confirm) { Text = Text(input, "question"), Control = Text(input, "control") },
-        "open_app" => new(ActionKind.OpenApp) { Text = Text(input, "name") },
+        "open_app" when Device.OpensApps => new(ActionKind.OpenApp) { Text = Text(input, "name") },
         _ => Use(Device.Tools.FirstOrDefault(t => t.Name == tool) ?? throw new ArgumentException($"Unknown tool \"{tool}\"."), input),
     };
 
