@@ -52,7 +52,7 @@ public sealed class SettingsActivity : DressedActivity
     private View _barBack = null!, _barPlace = null!;
     private Tab _tab;
     private Speaker? _sample;
-    private FrameLayout _likeThis = null!;
+    private FrameLayout _likeThis = null!, _ballLikeThis = null!;
     private Func<Style> _chosen = null!;
     private Style? _liked;
 
@@ -152,8 +152,20 @@ public sealed class SettingsActivity : DressedActivity
         var corner = Pick(shapes, "Corners", corners, () => _settings.Corners, value => _settings.Corners = value);
         var size = Pick(shapes, "Text size", sizes, () => _settings.TextSize, value => _settings.TextSize = value);
         shapes.AddView(Note("For what you write and what it answers. Everything else follows the text size in your phone's settings."), this.Wide(top: 6));
-        var ball = Pick(shapes, "Ball of light in Live", balls, () => _settings.BallSize, value => _settings.BallSize = value);
-        _chosen = () => Style.Of((Shades)shades.SelectedItemPosition, accent(), corners[corner.SelectedItemPosition].Value, sizes[size.SelectedItemPosition].Value, balls[ball.SelectedItemPosition].Value);
+        var light = Card(look, "Ball of light in Live");
+        light.AddView(_ballLikeThis = new Untouched(this) { ImportantForAccessibility = ImportantForAccessibility.NoHideDescendants }, this.Wide(top: 6));
+        (int Value, string Name)[] strengths = [(55, "Gently"), (100, "Usual"), (230, "Strongly, also to a quiet voice")], turns = [(45, "Slow"), (100, "Usual"), (190, "Fast")];
+        var shape = Pick(light, "While you talk", ["Veils of light open around it", "Rings go out from it", "It swells", "It stays still"], () => (int)_settings.BallShape, at => _settings.BallShape = (BallShape)at);
+        var strength = Pick(light, "How strongly it reacts", strengths, () => _settings.BallStrength, value => _settings.BallStrength = value);
+        var turning = Pick(light, "How fast it moves", turns, () => _settings.BallSpeed, value => _settings.BallSpeed = value);
+        var ball = Pick(light, "Size", balls, () => _settings.BallSize, value => _settings.BallSize = value);
+        _chosen = () => Style.Of((Shades)shades.SelectedItemPosition, accent(), corners[corner.SelectedItemPosition].Value, sizes[size.SelectedItemPosition].Value, balls[ball.SelectedItemPosition].Value,
+            new BallMoves((BallShape)shape.SelectedItemPosition, strengths[strength.SelectedItemPosition].Value, turns[turning.SelectedItemPosition].Value));
+        shape.ItemSelected += (_, _) =>
+        {
+            // There's nothing to choose about how it moves if it doesn't.
+            foreach (var part in new[] { strength, turning }) (part.Enabled, part.Alpha) = (shape.SelectedItemPosition != (int)BallShape.Still, shape.SelectedItemPosition != (int)BallShape.Still ? 1 : 0.4f);
+        };
         var effects = Card(look, "Effects");
         Toggle(effects, "Light around the screen", "While it works. Without it, the strip at the top still shows that it's working.", () => _settings.Glows, on => _settings.Glows = on);
         Toggle(effects, "Vibration", "A small one, such as when the panel opens.", () => _settings.Vibrates, on => _settings.Vibrates = on);
@@ -193,6 +205,7 @@ public sealed class SettingsActivity : DressedActivity
         var live = Card(voice, "Live");
         live.AddView(Note("A conversation that goes on until you end it. Tap the microphone, or the light, so that it can't hear you, and again to talk. It stays muted until you do. To end it, go back, pull the pill down, or say \u201cstop\u201d."), this.Wide());
         Toggle(live, "Say answers out loud", "You also get captions as it talks. When this is off, you only read them, and it goes on listening.", () => _settings.LiveTalks, on => _settings.LiveTalks = on);
+        Toggle(live, "Show what you say", "Your words appear as you say them, and stay until it answers.", () => _settings.LiveShowsWords, on => _settings.LiveShowsWords = on);
         Toggle(live, "Interrupt it by talking", "The microphone then stays on while it talks. This works best with headphones. On the loudspeaker, it may now and then hear itself and stop. When this is off, tap the light to interrupt.", () => _settings.LiveInterrupts, on => _settings.LiveInterrupts = on);
         Toggle(live, "Auto-mute after each answer", "It only listens again once you unmute it.", () => _settings.LiveMutesAfterAnswer, on => _settings.LiveMutesAfterAnswer = on);
         Pick(live, "Auto-mute when nobody talks", [(0, "Never"), (5, "After 5 seconds"), (10, "After 10 seconds"), (20, "After 20 seconds"), (30, "After 30 seconds")], () => _settings.LiveMuteSeconds, value => _settings.LiveMuteSeconds = value);
@@ -652,7 +665,7 @@ public sealed class SettingsActivity : DressedActivity
             name.Text = all[at].Name;
             for (var i = 0; i < dots.Length; i++)
             {
-                var color = Style.Of(Shades.Phone, all[i].Accent, 100, 100, 100).Paint(this, Resource.Color.sky);
+                var color = Style.Of(Shades.Phone, all[i].Accent, 100, 100, 100, BallMoves.Usual).Paint(this, Resource.Color.sky);
                 var dot = this.Rounded(Resource.Color.surface, UI.Look.Circle);
                 dot.SetColor(color);
                 // The chosen one has a ring around it.
@@ -705,7 +718,7 @@ public sealed class SettingsActivity : DressedActivity
         }
         var live = new FrameLayout(look);
         var across = look.Ball() * 9 / 20;
-        live.AddView(new Orb(look), new FrameLayout.LayoutParams(across, across, GravityFlags.Center));
+        live.AddView(new Orb(look) { Pretends = true }, new FrameLayout.LayoutParams(across, across, GravityFlags.Center));
         all.AddView(live, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, look.Dp(126)));
         var bar = new LiveBar(look, shield: true) { Background = look.Rounded(Resource.Color.surface, UI.Look.PanelCorner, Resource.Color.line) };
         bar.SetPadding(look.Dp(5), look.Dp(3), look.Dp(5), look.Dp(3));
@@ -721,6 +734,12 @@ public sealed class SettingsActivity : DressedActivity
         prompt.AddView(look.Words("Will it rain today?", look.Reads(17)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
         prompt.AddView(look.Round(Resource.Drawable.ic_send, "Send", () => { }, Resource.Color.on_sky, Resource.Color.sky));
         _likeThis.AddView(all);
+        // The same again where that's chosen, because the one at the top has been scrolled away by then.
+        _ballLikeThis.RemoveAllViews();
+        _ballLikeThis.Background = look.Rounded(Resource.Color.haze, 24);
+        var wide = look.Ball() * 7 / 10;
+        _ballLikeThis.AddView(new Orb(look) { Pretends = true }, new FrameLayout.LayoutParams(wide, wide, GravityFlags.Center));
+        _ballLikeThis.LayoutParameters!.Height = look.Dp(196);
     }
 
     /// <summary>Something to look at, with nothing in it to press.</summary>

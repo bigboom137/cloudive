@@ -22,6 +22,9 @@ public enum Shades { Phone, Light, Dark, Black }
 /// <summary>The color Cloudive has everything in, or whichever goes with the phone's wallpaper.</summary>
 public enum Accent { Sky, Violet, Rose, Copper, Meadow, Sea, Slate, Wallpaper }
 
+/// <summary>What the ball of light in Live does while somebody talks to it.</summary>
+public enum BallShape { Veils, Rings, Swells, Still }
+
 public sealed class PhoneSettings
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
@@ -54,6 +57,8 @@ public sealed class PhoneSettings
     public int NewChatAfterMinutes { get; set; } = 30;
     /// <summary>Whether Live says its answers out loud, rather than only showing them.</summary>
     public bool LiveTalks { get; set; } = true;
+    /// <summary>Whether Live shows what it hears the person say, as they say it.</summary>
+    public bool LiveShowsWords { get; set; } = true;
     /// <summary>Whether Live also listens while it talks, so that talking interrupts it.</summary>
     public bool LiveInterrupts { get; set; }
     /// <summary>Seconds without a word after which Live mutes the microphone. 0 never does.</summary>
@@ -84,6 +89,11 @@ public sealed class PhoneSettings
     public int TextSize { get; set; } = 100;
     /// <summary>How large the ball of light in Live is, likewise.</summary>
     public int BallSize { get; set; } = 100;
+    public BallShape BallShape { get; set; }
+    /// <summary>How strongly it reacts, as a percentage of the usual. More also shows a quiet voice better.</summary>
+    public int BallStrength { get; set; } = 100;
+    /// <summary>How fast that turns, likewise.</summary>
+    public int BallSpeed { get; set; } = 100;
     /// <summary>Whether to ask GitHub if there's a newer version, once a day at most, when the app is opened.</summary>
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>When it last did, what it found, and which version the person has had enough of hearing about.</summary>

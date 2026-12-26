@@ -6,13 +6,28 @@ using Android.Graphics;
 
 namespace Cloudive.UI;
 
+/// <summary>What the ball of light in Live does with a voice.</summary>
+/// <param name="Strength">How strongly it reacts, as a percentage of the usual.</param>
+/// <param name="Speed">How fast it turns, likewise.</param>
+internal readonly record struct BallMoves(BallShape Shape, int Strength, int Speed)
+{
+    public static readonly BallMoves Usual = new(BallShape.Veils, 100, 100);
+
+    /// <summary>How far to go for a voice that's this loud, from 0 to 1. A greater strength mostly lifts the quiet ones, because there's only so much space.</summary>
+    public float For(float loud)
+    {
+        var strength = Strength / 100f;
+        return Shape == BallShape.Still ? 0 : strength <= 1 ? strength * loud : strength * loud / (1 + (strength - 1) * loud);
+    }
+}
+
 /// <summary>How the person wants Cloudive to look. What's on the screen keeps the one it was made with.</summary>
 /// <param name="Turn">How far its colors are from the usual blue, in degrees.</param>
 /// <param name="Strength">How colorful it is, compared to that.</param>
 /// <param name="Corners">How round everything is, as a percentage of the usual.</param>
 /// <param name="Text">How large what's written and answered is, likewise.</param>
 /// <param name="Ball">How large the ball of light in Live is, likewise.</param>
-internal sealed record Style(Shades Shades, double Turn, double Strength, int Corners, int Text, int Ball)
+internal sealed record Style(Shades Shades, double Turn, double Strength, int Corners, int Text, int Ball, BallMoves Moves)
 {
     /// <summary>What to call each color, and how to get there from the usual blue.</summary>
     public static readonly (Accent Accent, string Name, double Hue, double Strength)[] Accents =
@@ -25,9 +40,9 @@ internal sealed record Style(Shades Shades, double Turn, double Strength, int Co
     public static bool HasWallpaper => OperatingSystem.IsAndroidVersionAtLeast(31);
 
     /// <summary>The one in the settings.</summary>
-    public static Style Now => PhoneSettings.Current is var s ? Of(s.Shades, s.Accent, s.Corners, s.TextSize, s.BallSize) : null!;
+    public static Style Now => PhoneSettings.Current is var s ? Of(s.Shades, s.Accent, s.Corners, s.TextSize, s.BallSize, new BallMoves(s.BallShape, s.BallStrength, s.BallSpeed)) : null!;
 
-    public static Style Of(Shades shades, Accent accent, int corners, int text, int ball)
+    public static Style Of(Shades shades, Accent accent, int corners, int text, int ball, BallMoves moves)
     {
         var (turn, strength) = (0.0, 1.0);
         if (accent == Accent.Wallpaper && OperatingSystem.IsAndroidVersionAtLeast(31))
@@ -37,7 +52,7 @@ internal sealed record Style(Shades Shades, double Turn, double Strength, int Co
             (turn, strength) = (Tint.HueOf(from) - Tint.Sky, Math.Clamp(Tint.StrengthOf(from) / 0.14, 0, 1.1));
         }
         else if (Accents.FirstOrDefault(a => a.Accent == accent) is { Name: not null } known) (turn, strength) = (known.Hue - Tint.Sky, known.Strength);
-        return new Style(shades, turn, strength, corners, text, ball);
+        return new Style(shades, turn, strength, corners, text, ball, moves);
     }
 
     /// <summary>Whether it's dark, or null if that's up to the phone.</summary>
@@ -45,8 +60,8 @@ internal sealed record Style(Shades Shades, double Turn, double Strength, int Co
 
     private readonly ConcurrentDictionary<int, int> _dyed = new();
     // What it has worked out so far doesn't make it another one.
-    public bool Equals(Style? other) => other is not null && (Shades, Turn, Strength, Corners, Text, Ball) == (other.Shades, other.Turn, other.Strength, other.Corners, other.Text, other.Ball);
-    public override int GetHashCode() => HashCode.Combine(Shades, Turn, Strength, Corners, Text, Ball);
+    public bool Equals(Style? other) => other is not null && (Shades, Turn, Strength, Corners, Text, Ball, Moves) == (other.Shades, other.Turn, other.Strength, other.Corners, other.Text, other.Ball, other.Moves);
+    public override int GetHashCode() => HashCode.Combine(Shades, Turn, Strength, Corners, Text, Ball, Moves);
 
     /// <summary>What one of the usual blues is in this.</summary>
     public Color Dye(Color usual) => new(Turn == 0 && Strength == 1 ? usual.ToArgb() : _dyed.GetOrAdd(usual.ToArgb(), color => Tint.Turn(color, Turn, Strength)));

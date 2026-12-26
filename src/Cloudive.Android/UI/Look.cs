@@ -30,6 +30,9 @@ internal static class Look
     /// <summary>How large the ball of light is. Turned sideways, there has to be space left for the panel.</summary>
     public static int Ball(this Context context) => Math.Min(context.Dp(210 * context.Styled().Ball / 100.0), (int)(context.Resources!.DisplayMetrics!.HeightPixels * 0.42));
 
+    /// <summary>What the ball of light does while somebody talks to it.</summary>
+    public static BallMoves BallMoves(this Context context) => context.Styled().Moves;
+
     /// <summary>How round the panel is: about as much as the buttons along its lower edge, and the space around those.</summary>
     public const double PanelCorner = 40;
     /// <summary>Round at any setting, however large it is.</summary>

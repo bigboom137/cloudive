@@ -163,10 +163,13 @@ internal sealed class SkyView : FrameLayout
     /// <summary>Long enough to read at an easy pace.</summary>
     public static long ReadingTime(string text) => Math.Clamp(1800 + text.Length * 65, 3000, 14000);
 
+    /// <summary>How long what the person was heard saying stays there if nothing more comes, in milliseconds.</summary>
+    public const int HeardTime = 6000;
+
     public void Say(string text) => Caption(text, Color.White, ReadingTime(text), written: true);
     public void Warn(string text) => Caption(text, Color.Argb(255, 255, 190, 170), ReadingTime(text) + 2500, written: false);
     /// <summary>What the person is heard saying.</summary>
-    public void Echo(string text, bool finished) => Caption(text, Color.Argb(255, 160, 215, 250), finished ? 2200 : 6000, written: false);
+    public void Echo(string text, bool finished) => Caption(text, Color.Argb(255, 160, 215, 250), finished ? 2200 : HeardTime, written: false);
 
     public void ClearCaption()
     {

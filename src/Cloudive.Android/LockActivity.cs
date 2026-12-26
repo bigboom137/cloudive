@@ -59,7 +59,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
     private ImageButton _mic = null!, _talk = null!, _send = null!, _stop = null!;
     private MicrophoneBar _microphone = null!;
     private string _question = "", _doing = "", _saying = "", _words = "";
-    private bool _spoken, _working, _live, _muted, _ready, _speaking, _there, _noted;
+    private bool _spoken, _working, _live, _muted, _ready, _speaking, _there, _noted, _heard;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -82,6 +82,12 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         {
             if (Theirs(text) is not { Length: > 0 } theirs) return;
             _asked.Text = theirs;
+            if (_live && _settings.LiveShowsWords)
+            {
+                Caption(theirs, heard: true);
+                // Nothing may come of it.
+                _read.PostDelayed(() => { Caption(""); Refresh(); }, SkyView.HeardTime);
+            }
             WaitForWords();
             Refresh();
         };
@@ -227,7 +233,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         _state.Text = _working ? _doing : listening ? "I'm listening" : _question.Length > 0 ? "Answer" : "What would you like to know?";
         _asked.Show(!_live && _asked.Text?.Length > 0);
         _answerScroll.Show(!_live && _answer.Text?.Length > 0);
-        _captions.Show(_live ? _words : "", aloud: talking);
+        _captions.Show(_live ? _words : "", aloud: talking, _heard);
         _captions.Show(_captions.Any);
         // In Live, the panel is only a pill around its two buttons, unless there's something to read.
         var pill = _live && !_captions.Any;
@@ -286,7 +292,9 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         (_question, _spoken) = (text, false);
         _asked.Text = text;
         _answer.Text = "";
-        Caption("");
+        // What they said stays until there's an answer.
+        if (_live && _settings.LiveShowsWords) Caption(text, heard: true);
+        else Caption("");
         Refresh();
         _ = _session.SubmitAsync(_live ? CloudiveService.InLive(text, _settings.LiveTalks) : text, look: false);
     }
@@ -342,10 +350,11 @@ public sealed class LockActivity : DressedActivity, IAgentUi
 
     /// <summary>What there is to read in Live.</summary>
     /// <param name="note">Whether it's something to know while it works, rather than an answer.</param>
-    private void Caption(string words, bool note = false)
+    /// <param name="heard">Whether it's what the person said.</param>
+    private void Caption(string words, bool note = false, bool heard = false)
     {
         _read.RemoveCallbacksAndMessages(null);
-        (_words, _noted) = (words, note);
+        (_words, _noted, _heard) = (words, note, heard);
     }
 
     /// <summary>Whoever missed some of what it said can still read that, and then there's only the pill again.</summary>
@@ -419,6 +428,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
             if (!_speaker.Talking) _orb.SetLevel(0);
             // They weren't finished, so it won't be sent.
             _asked.Text = _question;
+            if (_heard && !_working) Caption("");
         }
         ListenLive();
     }
@@ -545,7 +555,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
     void IAgentUi.Status(AgentStatus status) => OnMain(() =>
     {
         // What it said while it worked is only for as long as that takes. An answer has come before this.
-        if (_noted && status.Phase == AgentPhase.Idle) Caption("");
+        if ((_noted || _heard) && status.Phase == AgentPhase.Idle) Caption("");
         (_working, _doing) = (status.Phase != AgentPhase.Idle, status.Text);
         WaitForWords();
         Refresh();

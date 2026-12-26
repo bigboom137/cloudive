@@ -373,11 +373,12 @@ internal sealed class SheetView : FrameLayout
     /// <param name="doing">What it's busy with, if it is.</param>
     /// <param name="on">Whether it can hear anything now.</param>
     /// <param name="muted">Whether that's because the person muted it.</param>
-    public void SetLive(string words, bool aloud, string? doing, bool on, bool muted)
+    /// <param name="heard">Whether the words are the person's own.</param>
+    public void SetLive(string words, bool aloud, string? doing, bool on, bool muted, bool heard)
     {
         _liveBar.Show(on, muted);
         _liveBar.SetDoing(doing);
-        _captions.Show(words, aloud);
+        _captions.Show(words, aloud, heard);
         ShapeLive();
     }
 

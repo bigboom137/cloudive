@@ -9,7 +9,8 @@ namespace Cloudive.UI;
 
 /// <summary>
 /// What Cloudive says in Live, to read along with. All of it is there from the start, so that no word has to move, but
-/// only gets its full color as it's said. It shows a few lines at a time, and keeps up with the voice.
+/// only gets its full color as it's said. It shows a few lines at a time, and keeps up with the voice. What the person says
+/// is there too while it's their turn, in another color.
 /// </summary>
 internal sealed class Captions : ScrollView
 {
@@ -17,7 +18,7 @@ internal sealed class Captions : ScrollView
     private readonly TextView _words;
     private readonly Faint _faint = new();
     private string _text = "";
-    private bool _aloud, _few;
+    private bool _aloud, _few, _heard;
     private int _said, _line;
 
     public Captions(Context context) : base(context)
@@ -36,11 +37,21 @@ internal sealed class Captions : ScrollView
     public bool Any => _text.Length > 0;
 
     /// <param name="aloud">Whether it's being said, and <see cref="Follow"/> tells how far that is. Otherwise all of it is there to be read.</param>
-    public void Show(string text, bool aloud)
+    /// <param name="heard">Whether it's what the person is saying, of which the end is what matters.</param>
+    public void Show(string text, bool aloud, bool heard = false)
     {
-        if (_text == text && _aloud == aloud) return;
-        var same = _text == text;
-        (_text, _aloud) = (text, aloud);
+        if (_text == text && _aloud == aloud && _heard == heard) return;
+        var same = _text == text && _heard == heard;
+        if (_heard != heard) _words.SetTextColor(Context!.Paint(heard ? Resource.Color.sky : Resource.Color.text));
+        (_text, _aloud, _heard) = (text, aloud, heard);
+        if (heard)
+        {
+            // It comes in a few words at a time, and what was made out before can still change, so it shouldn't move more than that.
+            (_said, _line, _few) = (0, 0, true);
+            _words.Text = text;
+            RequestLayout();
+            return;
+        }
         if (same && !aloud)
         {
             // It has finished, or was interrupted, and what's left can still be read.
@@ -96,6 +107,7 @@ internal sealed class Captions : ScrollView
     protected override void OnLayout(bool changed, int left, int top, int right, int bottom)
     {
         base.OnLayout(changed, left, top, right, bottom);
+        if (_heard) ScrollTo(0, Math.Max(0, _words.Height - Height));
         // Turned, or only now there, the words are on other lines.
         if (!changed || !_aloud) return;
         _line = -1;
