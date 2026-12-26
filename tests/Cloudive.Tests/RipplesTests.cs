@@ -19,33 +19,31 @@ public class RipplesTests
     }
 
     private static float Loudest(Ripples ripples) => Enumerable.Range(0, 101).Max(i => ripples.Ago(i / 100f));
-    private static float Where(Ripples ripples) => Enumerable.Range(0, 101).MaxBy(i => ripples.Ago(i / 100f)) / 100f;
 
     [Fact]
     public void Is_still_without_a_voice() => Assert.Equal(0, Loudest(After(3000, _ => null)));
 
     [Fact]
-    public void A_sound_travels_from_one_end_to_the_other()
+    public void A_sound_reaches_the_last_veil_a_moment_later()
     {
         double? Clap(int at) => at is >= 1000 and < 1150 ? 0.8 : 0;
-        float soon = Where(After(1200, Clap)), later = Where(After(1500, Clap)), last = Where(After(1800, Clap));
-        Assert.True(soon < 0.2, $"{soon}");
-        Assert.Equal(300.0 / Ripples.Span, later - soon, 0.05);
-        Assert.Equal(300.0 / Ripples.Span, last - later, 0.05);
-        Assert.Equal(0, Loudest(After(3000, Clap)), 0.02);
+        Ripples early = After(1100, Clap), late = After(1300, Clap);
+        Assert.True(early.Ago(0) > early.Ago(1) + 0.2, $"{early.Ago(0)} and {early.Ago(1)}");
+        Assert.True(late.Ago(1) > late.Ago(0) + 0.1, $"{late.Ago(0)} and {late.Ago(1)}");
+        Assert.Equal(early.Ago(0), After(1100 + Ripples.Span, Clap).Ago(1), 0.1);
+        Assert.Equal(0, Loudest(After(4000, Clap)), 0.02);
     }
 
     [Fact]
-    public void Syllables_are_waves_of_their_own()
+    public void Moves_with_syllables_without_closing_in_between()
     {
-        var ripples = After(3000, at => at % 300 < 150 ? 0.9 : 0.3);
-        var edge = Enumerable.Range(0, 101).Select(i => ripples.Ago(i / 100f)).ToList();
-        Assert.InRange(Enumerable.Range(1, 99).Count(i => edge[i] > edge[i - 1] && edge[i] >= edge[i + 1]), 2, 4);
-        Assert.True(edge.Max() - edge.Min() > 0.4, $"{edge.Min()} to {edge.Max()}");
+        var heights = Enumerable.Range(0, 60).Select(i => After(3000 + i * 16, at => at % 300 < 150 ? 0.9 : 0.1).Now).ToList();
+        Assert.True(heights.Max() - heights.Min() > 0.25, $"{heights.Min()} to {heights.Max()}");
+        Assert.True(heights.Min() > 0.2, $"{heights.Min()}");
     }
 
     [Fact]
-    public void A_quiet_voice_shows_too() => Assert.InRange(Loudest(After(2000, at => at % 400 < 200 ? 0.35 : 0.1)), 0.5f, 1);
+    public void A_quiet_voice_shows_too() => Assert.InRange(Loudest(After(1800, at => at % 400 < 200 ? 0.35 : 0.1)), 0.5f, 1);
 
     [Fact]
     public void A_steady_noise_calms_down()

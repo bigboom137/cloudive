@@ -1,22 +1,24 @@
 namespace Cloudive.Phone;
 
 /// <summary>
-/// How loud somebody was over the last moment, as waves that travel along the edge of the ball of light in Live. The phone's
+/// How loud somebody was over the last moment, for the veils that open around the ball of light in Live. The phone's
 /// speech recognition only tells how loud it is, a few times a second, so there are no separate tones to show.
 /// </summary>
 internal sealed class Ripples
 {
-    /// <summary>How long a wave takes from one end to the other, in milliseconds.</summary>
-    public const int Span = 750;
+    /// <summary>How long the last veil takes to follow the first one, in milliseconds.</summary>
+    public const int Span = 120;
     private const int Step = 15, Kept = Span / Step + 2;
     /// <summary>Without news for this long, it's quiet: the phone says nothing between two phrases.</summary>
     private const int Stale = 400;
+    /// <summary>After this long, nothing that was heard still shows.</summary>
+    private const int Forgotten = 3500;
 
     // The latest one is at _newest, and the one before that is before it.
     private readonly float[] _past = new float[Kept];
     private int _newest;
     private long _at, _heardAt = long.MinValue / 2;
-    private float _heard, _low, _high, _between;
+    private float _heard, _low, _high, _between, _sound, _talk;
 
     /// <summary>How loud it is now, from 0 to 1, compared with how loud and how quiet it has been lately.</summary>
     public float Now => _past[_newest];
@@ -28,8 +30,7 @@ internal sealed class Ripples
     /// <summary>Lets time pass, however long it has been since the last time.</summary>
     public void Pass(long now)
     {
-        // Whatever was heard before that is long gone.
-        if (now - _at > 2 * Span) _at = now - 2 * Span;
+        if (now - _at > Forgotten) _at = now - Forgotten;
         for (; _at + Step <= now; _at += Step)
         {
             var level = _at + Step - _heardAt > Stale ? 0 : _heard;
@@ -38,9 +39,11 @@ internal sealed class Ripples
             _high = level > _high ? level : _high + (level - _high) * 0.004f;
             var wanted = Math.Clamp((level - _low) / Math.Max(_high - _low, 0.3f), 0, 1);
             // Up quickly, but not so much so that it would be a spike, and down a little slower.
-            var next = Now + (wanted - Now) * (wanted > Now ? 0.24f : 0.15f);
+            _sound += (wanted - _sound) * (wanted > _sound ? 0.24f : 0.15f);
+            // This one stays up between two syllables, so that it moves with them without closing at each.
+            _talk += (_sound - _talk) * (_sound > _talk ? 0.2f : 0.028f);
             _newest = (_newest + 1) % Kept;
-            _past[_newest] = next;
+            _past[_newest] = (_sound + _talk) / 2;
         }
         _between = (now - _at) / (float)Step;
     }

@@ -21,7 +21,8 @@ internal sealed class Aurora
         uniform float energy;
         uniform float extra;
         uniform float mode;
-        uniform float heard[20];
+        uniform float3 voice;
+        uniform float phase;
         uniform float3 sky;
         uniform float3 sea;
         uniform float3 dusk;
@@ -40,18 +41,6 @@ internal sealed class Aurora
             return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
         }
 
-        // From 0 at the bottom of the ball to 1 at its top, on both sides.
-        float wave(float along) {
-            float at = along * 17.0 + 1.0;
-            float sum = 0.0;
-            for (int i = 0; i < 20; i++) {
-                float d = abs(at - float(i));
-                float far = max(1.5 - d, 0.0);
-                sum += heard[i] * (d < 0.5 ? 0.75 - d * d : 0.5 * far * far);
-            }
-            return sum;
-        }
-
         half4 main(float2 p) {
             float2 q = p / max(size.x, 1.0);
             float3 c = flow(q);
@@ -64,16 +53,29 @@ internal sealed class Aurora
                 float r = length(u);
                 float turn = atan(u.y, u.x);
                 float sway = 0.018 + 0.04 * energy;
-                float rim = 0.60 + 0.12 * energy + sway * sin(turn * 2.0 + time * 1.3) + sway * 0.7 * sin(turn * 3.0 - time * 1.9);
-                float voice = wave(abs(atan(u.x, u.y)) / 3.14159265);
-                rim += 0.20 * voice;
+                float rim = 0.60 + 0.12 * energy + sway * sin(turn * 2.0 + time * 1.3) + sway * 0.7 * sin(turn * 3.0 - time * 1.9) - 0.05 * voice.x;
                 float body = 1.0 - smoothstep(rim - 0.03, rim + 0.01, r);
-                float halo = exp(-max(r - rim, 0.0) * 8.0) * (0.35 + 0.3 * energy) * (1.0 - smoothstep(0.8, 1.0, r));
+                float halo = exp(-max(r - rim, 0.0) * (8.0 - 3.0 * voice.x)) * (0.35 + 0.3 * energy + 0.25 * voice.x) * (1.0 - smoothstep(0.8, 1.0, r));
                 c = flow(u * 0.8 + float2(time * 0.13, -time * 0.1));
+                // The veils, from the one at the back to the one at the front, and then the ball over them. Not worked out where nothing shows of them.
+                float4 all = float4(clamp(c, 0.0, 1.0) * halo, halo);
+                if (body < 1.0 && voice.x + voice.y + voice.z > 0.001) {
+                    for (int i = 0; i < 3; i++) {
+                        float k = float(i);
+                        float v = i == 0 ? voice.z : (i == 1 ? voice.y : voice.x);
+                        float way = i == 1 ? -phase : phase;
+                        float edge = rim - 0.01 + v * (0.40 - 0.09 * k) * (0.60 + 0.27 * sin(turn * (2.0 + k) + way + k * 2.1) + 0.13 * sin(turn * (3.0 + k) - way * 1.4 + k * 4.7));
+                        float near = clamp((r - rim) / max(edge - rim, 0.02), 0.0, 1.0);
+                        float thick = (1.0 - smoothstep(edge - 0.035, edge + 0.012, r)) * (0.42 + 0.36 * near * near) * smoothstep(0.0, 0.3, v);
+                        float3 tint = i == 0 ? dusk : (i == 1 ? sky : sea);
+                        tint = mix(tint, flow(u * 1.3 + float2(k * 1.7, time * 0.2)), 0.35) + 0.22 * near * near;
+                        all = float4(clamp(tint, 0.0, 1.0) * thick, thick) + all * (1.0 - thick);
+                    }
+                }
                 c += 0.38 * (1.0 - smoothstep(0.0, 0.62, length(u - float2(-0.2, -0.26))));
                 c -= 0.10 * smoothstep(rim - 0.35, rim, r);
-                c *= 1.0 + 0.35 * voice * smoothstep(rim - 0.45, rim, r);
-                a = max(body, halo);
+                c += 0.26 * voice.x * smoothstep(rim - 0.22, rim, r);
+                return half4(float4(clamp(c, 0.0, 1.0) * body, body) + all * (1.0 - body));
             } else if (mode > 1.5) {
                 float y = 1.0 - p.y / size.y;
                 float x = abs(p.x / size.x - 0.5) * 2.0;
@@ -100,33 +102,29 @@ internal sealed class Aurora
     private readonly Matrix _turn = new();
     private Shader? _plain;
     private (float, float) _size;
-    /// <summary>One more at either end than there is to see, so that the two sides of the ball meet without a crease.</summary>
-    private readonly float[] _heard = new float[20];
+    /// <summary>How far each veil around a ball is open, from the one at the back to the one at the front.</summary>
+    private readonly float[] _open = new float[Veils];
+    private float _phase;
 
-    /// <summary>Sends waves along the edge of a ball. They get lower on their way, and take their time at both ends, where the two sides meet.</summary>
-    /// <param name="strength">From 0 for none to 1.</param>
-    public void Ripple(Ripples ripples, float strength)
+    /// <summary>How many veils of light open around a ball.</summary>
+    public const int Veils = 3;
+
+    /// <summary>Opens the veils of light around a ball as far as somebody is loud. The ones further back follow a moment later.</summary>
+    /// <param name="strength">From 0 for not at all to 1.</param>
+    /// <param name="phase">How far they have turned.</param>
+    public void Open(Ripples ripples, float strength, float phase)
     {
-        for (var i = 1; i < _heard.Length - 1; i++)
-        {
-            var along = (i - 1) / 17f;
-            _heard[i] = ripples.Ago(along * along * (3 - 2 * along)) * (1 - 0.45f * along) * strength;
-        }
-        (_heard[0], _heard[^1]) = (_heard[2], _heard[^3]);
+        for (var i = 0; i < Veils; i++) _open[i] = ripples.Ago(1 - i / (Veils - 1f)) * strength;
+        _phase = phase;
     }
 
-    /// <summary>How high a wave is there, as the graphics chip works it out as well.</summary>
-    /// <param name="along">From 0 at the bottom of the ball to 1 at its top.</param>
-    public float Wave(float along)
+    /// <summary>How far a veil reaches beyond the ball, as the graphics chip works it out as well, where 1 is from the middle to the side of the view.</summary>
+    /// <param name="veil">From 0 for the one at the back.</param>
+    /// <param name="turn">Which way from the middle.</param>
+    public float Reach(int veil, float turn)
     {
-        var at = along * 17 + 1;
-        var sum = 0f;
-        for (var i = 0; i < _heard.Length; i++)
-        {
-            float d = Math.Abs(at - i), far = Math.Max(1.5f - d, 0);
-            sum += _heard[i] * (d < 0.5f ? 0.75f - d * d : 0.5f * far * far);
-        }
-        return sum;
+        var way = veil == 1 ? -_phase : _phase;
+        return _open[veil] * (0.40f - 0.09f * veil) * (0.60f + 0.27f * MathF.Sin(turn * (2 + veil) + way + veil * 2.1f) + 0.13f * MathF.Sin(turn * (3 + veil) - way * 1.4f + veil * 4.7f));
     }
 
     public Aurora(Context context, Light light)
@@ -151,7 +149,8 @@ internal sealed class Aurora
             shader.SetFloatUniform("energy", energy);
             shader.SetFloatUniform("extra", extra);
             shader.SetFloatUniform("mode", (float)_light);
-            if (_light == Light.Orb) shader.SetFloatUniform("heard", _heard);
+            shader.SetFloatUniform("voice", _open[2], _open[1], _open[0]);
+            shader.SetFloatUniform("phase", _phase);
             _paint.SetShader(shader);
             return _paint;
         }
@@ -167,7 +166,7 @@ internal sealed class Aurora
 }
 
 /// <summary>
-/// A ball of light. What the microphone hears goes out from the bottom of it as waves, along both sides to the top, and it swells with
+/// A ball of light. While the microphone hears a voice, veils of light open around it, as far as that is loud, and it swells with
 /// Cloudive's own voice. While Cloudive is thinking, two streaks of light circle around it.
 /// </summary>
 internal sealed class Orb(Context context) : View(context)
@@ -179,7 +178,7 @@ internal sealed class Orb(Context context) : View(context)
     private readonly Shader?[] _tails = new Shader?[2];
     private readonly Ripples _ripples = new();
     private readonly Android.Graphics.Path _edge = new();
-    private float _level, _wanted, _lit = 1, _around, _middle;
+    private float _level, _wanted, _lit = 1, _around, _middle, _phase;
     private bool _dim, _thinking;
     private long _last;
 
@@ -241,30 +240,41 @@ internal sealed class Orb(Context context) : View(context)
     {
         var now = SystemClock.UptimeMillis();
         _ripples.Pass(now);
-        var wanted = _thinking ? 0.12f + 0.2f * MathF.Sin(now % 1_000_000 / 1000f * 4.2f) : Math.Max(_wanted, _ripples.Now * 0.5f);
+        var wanted = _thinking ? 0.12f + 0.2f * MathF.Sin(now % 1_000_000 / 1000f * 4.2f) : _wanted;
         _level = Motion.Mix(_level, wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 12));
         _lit = Motion.On ? Motion.Mix(_lit, _dim ? 0.38f : 1, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 9)) : _dim ? 0.38f : 1;
         _around = Motion.On ? Motion.Mix(_around, _thinking ? 1 : 0, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 7)) : _thinking ? 1 : 0;
+        // The veils turn faster while there's a voice. Both of the ways they turn come out even after this many rounds.
+        _phase = (_phase + Math.Min(50, now - _last) / 1000f * (1.1f + 3.2f * _ripples.Now)) % (10 * MathF.PI);
         _last = now;
-        // There has to be space left for the streaks.
-        _light.Ripple(_ripples, 1 - 0.65f * _around);
+        // There has to be space left for the streaks. Without animations nothing would close the veils again.
+        _light.Open(_ripples, Motion.On ? 1 - 0.65f * _around : 0, _phase);
         var paint = _light.At(Width, Height, _level);
         paint.Alpha = (int)(255 * _lit);
         if (Aurora.Flows) canvas.DrawRect(0, 0, Width, Height, paint);
-        else canvas.DrawPath(Edge(), paint);
+        else
+        {
+            for (var i = 0; i < Aurora.Veils; i++)
+            {
+                paint.Alpha = (int)(80 * _lit);
+                canvas.DrawPath(Edge(i), paint);
+            }
+            paint.Alpha = (int)(255 * _lit);
+            canvas.DrawPath(Edge(), paint);
+        }
         if (_around > 0.01f) Circle(canvas, now % 1_000_000 / 1000f);
         if (Motion.On) this.Again(60);
     }
 
-    /// <summary>The ball's outline, for a phone that can't work out more than plain colors.</summary>
-    private Android.Graphics.Path Edge()
+    /// <summary>The outline of the ball or of a veil around it, for a phone that can't work out more than plain colors.</summary>
+    private Android.Graphics.Path Edge(int? veil = null)
     {
         const int Points = 90;
         _edge.Rewind();
         for (var i = 0; i < Points; i++)
         {
             var turn = 2 * MathF.PI * i / Points;
-            var reach = Math.Min(Width, Height) * (0.3f + 0.07f * _level + 0.1f * _light.Wave(1 - Math.Abs(1 - 2f * i / Points)));
+            var reach = Math.Min(Width, Height) * (0.3f + 0.07f * _level + (veil is { } which ? _light.Reach(which, turn) / 2 : 0));
             float x = Width / 2f + reach * MathF.Sin(turn), y = Height / 2f + reach * MathF.Cos(turn);
             if (i == 0) _edge.MoveTo(x, y);
             else _edge.LineTo(x, y);
