@@ -468,7 +468,8 @@ internal sealed class SheetView : FrameLayout
         if (heard) _microphone.SetLevel(level);
         if (heard) _liveBar.SetLevel(level);
         _icon.SetLevel(Shows == SheetShows.Listen ? level : 0);
-        _orb.SetLevel(level);
+        if (heard) _orb.Hear(level);
+        else _orb.SetLevel(level);
     }
 
     // ----- drawing beside it

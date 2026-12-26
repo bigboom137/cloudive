@@ -115,7 +115,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         {
             // While Cloudive talks, that's what it would mostly be hearing.
             if (_live && _speaker.Talking) return;
-            foreach (var show in new Action<double>[] { _microphone.SetLevel, _bar.SetLevel, _icon.SetLevel, _orb.SetLevel }) show(level);
+            foreach (var show in new Action<double>[] { _microphone.SetLevel, _bar.SetLevel, _icon.SetLevel, _orb.Hear }) show(level);
         };
         _voice.Failed += message => { if (_live) EndLive(); else Listen(false); Say(message); };
 

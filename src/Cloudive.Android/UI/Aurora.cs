@@ -2,6 +2,7 @@ using Android.Content;
 using Android.Graphics;
 using Android.OS;
 using Android.Views;
+using Cloudive.Phone;
 
 namespace Cloudive.UI;
 
@@ -20,6 +21,7 @@ internal sealed class Aurora
         uniform float energy;
         uniform float extra;
         uniform float mode;
+        uniform float heard[20];
         uniform float3 sky;
         uniform float3 sea;
         uniform float3 dusk;
@@ -38,6 +40,18 @@ internal sealed class Aurora
             return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
         }
 
+        // From 0 at the bottom of the ball to 1 at its top, on both sides.
+        float wave(float along) {
+            float at = along * 17.0 + 1.0;
+            float sum = 0.0;
+            for (int i = 0; i < 20; i++) {
+                float d = abs(at - float(i));
+                float far = max(1.5 - d, 0.0);
+                sum += heard[i] * (d < 0.5 ? 0.75 - d * d : 0.5 * far * far);
+            }
+            return sum;
+        }
+
         half4 main(float2 p) {
             float2 q = p / max(size.x, 1.0);
             float3 c = flow(q);
@@ -51,11 +65,14 @@ internal sealed class Aurora
                 float turn = atan(u.y, u.x);
                 float sway = 0.018 + 0.04 * energy;
                 float rim = 0.60 + 0.12 * energy + sway * sin(turn * 2.0 + time * 1.3) + sway * 0.7 * sin(turn * 3.0 - time * 1.9);
+                float voice = wave(abs(atan(u.x, u.y)) / 3.14159265);
+                rim += 0.20 * voice;
                 float body = 1.0 - smoothstep(rim - 0.03, rim + 0.01, r);
                 float halo = exp(-max(r - rim, 0.0) * 8.0) * (0.35 + 0.3 * energy) * (1.0 - smoothstep(0.8, 1.0, r));
                 c = flow(u * 0.8 + float2(time * 0.13, -time * 0.1));
                 c += 0.38 * (1.0 - smoothstep(0.0, 0.62, length(u - float2(-0.2, -0.26))));
                 c -= 0.10 * smoothstep(rim - 0.35, rim, r);
+                c *= 1.0 + 0.35 * voice * smoothstep(rim - 0.45, rim, r);
                 a = max(body, halo);
             } else if (mode > 1.5) {
                 float y = 1.0 - p.y / size.y;
@@ -83,6 +100,34 @@ internal sealed class Aurora
     private readonly Matrix _turn = new();
     private Shader? _plain;
     private (float, float) _size;
+    /// <summary>One more at either end than there is to see, so that the two sides of the ball meet without a crease.</summary>
+    private readonly float[] _heard = new float[20];
+
+    /// <summary>Sends waves along the edge of a ball. They get lower on their way, and take their time at both ends, where the two sides meet.</summary>
+    /// <param name="strength">From 0 for none to 1.</param>
+    public void Ripple(Ripples ripples, float strength)
+    {
+        for (var i = 1; i < _heard.Length - 1; i++)
+        {
+            var along = (i - 1) / 17f;
+            _heard[i] = ripples.Ago(along * along * (3 - 2 * along)) * (1 - 0.45f * along) * strength;
+        }
+        (_heard[0], _heard[^1]) = (_heard[2], _heard[^3]);
+    }
+
+    /// <summary>How high a wave is there, as the graphics chip works it out as well.</summary>
+    /// <param name="along">From 0 at the bottom of the ball to 1 at its top.</param>
+    public float Wave(float along)
+    {
+        var at = along * 17 + 1;
+        var sum = 0f;
+        for (var i = 0; i < _heard.Length; i++)
+        {
+            float d = Math.Abs(at - i), far = Math.Max(1.5f - d, 0);
+            sum += _heard[i] * (d < 0.5f ? 0.75f - d * d : 0.5f * far * far);
+        }
+        return sum;
+    }
 
     public Aurora(Context context, Light light)
     {
@@ -106,6 +151,7 @@ internal sealed class Aurora
             shader.SetFloatUniform("energy", energy);
             shader.SetFloatUniform("extra", extra);
             shader.SetFloatUniform("mode", (float)_light);
+            if (_light == Light.Orb) shader.SetFloatUniform("heard", _heard);
             _paint.SetShader(shader);
             return _paint;
         }
@@ -120,7 +166,10 @@ internal sealed class Aurora
     }
 }
 
-/// <summary>A ball of light, which swells with a voice. While Cloudive is thinking, two streaks of light circle around it.</summary>
+/// <summary>
+/// A ball of light. What the microphone hears goes out from the bottom of it as waves, along both sides to the top, and it swells with
+/// Cloudive's own voice. While Cloudive is thinking, two streaks of light circle around it.
+/// </summary>
 internal sealed class Orb(Context context) : View(context)
 {
     private readonly Aurora _light = new(context, Light.Orb);
@@ -128,12 +177,27 @@ internal sealed class Orb(Context context) : View(context)
     private readonly Color[] _streaks = [context.Dye(new Color(0x21, 0x91, 0xF7)), context.Dye(new Color(0x8C, 0x73, 0xFA))];
     private readonly Matrix _turned = new();
     private readonly Shader?[] _tails = new Shader?[2];
+    private readonly Ripples _ripples = new();
+    private readonly Android.Graphics.Path _edge = new();
     private float _level, _wanted, _lit = 1, _around, _middle;
     private bool _dim, _thinking;
     private long _last;
 
+    /// <summary>Moves along with Cloudive talking.</summary>
     /// <param name="level">From 0 to 1.</param>
-    public void SetLevel(double level) => _wanted = (float)level;
+    public void SetLevel(double level)
+    {
+        _wanted = (float)level;
+        _ripples.Hear(0, SystemClock.UptimeMillis());
+    }
+
+    /// <summary>Shows what the microphone hears.</summary>
+    /// <param name="level">How loud that is, from 0 to 1.</param>
+    public void Hear(double level)
+    {
+        _wanted = 0;
+        _ripples.Hear(level, SystemClock.UptimeMillis());
+    }
 
     /// <summary>Whether Cloudive is thinking, rather than listening or talking.</summary>
     public void SetThinking(bool on)
@@ -176,17 +240,37 @@ internal sealed class Orb(Context context) : View(context)
     protected override void OnDraw(Canvas canvas)
     {
         var now = SystemClock.UptimeMillis();
-        var wanted = _thinking ? 0.12f + 0.2f * MathF.Sin(now % 1_000_000 / 1000f * 4.2f) : _wanted;
+        _ripples.Pass(now);
+        var wanted = _thinking ? 0.12f + 0.2f * MathF.Sin(now % 1_000_000 / 1000f * 4.2f) : Math.Max(_wanted, _ripples.Now * 0.5f);
         _level = Motion.Mix(_level, wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 12));
         _lit = Motion.On ? Motion.Mix(_lit, _dim ? 0.38f : 1, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 9)) : _dim ? 0.38f : 1;
         _around = Motion.On ? Motion.Mix(_around, _thinking ? 1 : 0, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 7)) : _thinking ? 1 : 0;
         _last = now;
+        // There has to be space left for the streaks.
+        _light.Ripple(_ripples, 1 - 0.65f * _around);
         var paint = _light.At(Width, Height, _level);
         paint.Alpha = (int)(255 * _lit);
         if (Aurora.Flows) canvas.DrawRect(0, 0, Width, Height, paint);
-        else canvas.DrawCircle(Width / 2f, Height / 2f, Math.Min(Width, Height) * (0.3f + 0.07f * _level), paint);
+        else canvas.DrawPath(Edge(), paint);
         if (_around > 0.01f) Circle(canvas, now % 1_000_000 / 1000f);
         if (Motion.On) this.Again(60);
+    }
+
+    /// <summary>The ball's outline, for a phone that can't work out more than plain colors.</summary>
+    private Android.Graphics.Path Edge()
+    {
+        const int Points = 90;
+        _edge.Rewind();
+        for (var i = 0; i < Points; i++)
+        {
+            var turn = 2 * MathF.PI * i / Points;
+            var reach = Math.Min(Width, Height) * (0.3f + 0.07f * _level + 0.1f * _light.Wave(1 - Math.Abs(1 - 2f * i / Points)));
+            float x = Width / 2f + reach * MathF.Sin(turn), y = Height / 2f + reach * MathF.Cos(turn);
+            if (i == 0) _edge.MoveTo(x, y);
+            else _edge.LineTo(x, y);
+        }
+        _edge.Close();
+        return _edge;
     }
 
     /// <summary>Two streaks that chase each other around the ball, each with a tail that fades.</summary>
