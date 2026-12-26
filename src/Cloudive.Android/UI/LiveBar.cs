@@ -4,10 +4,11 @@ using Android.Widget;
 
 namespace Cloudive.UI;
 
-/// <summary>All there is to press in Live, apart from the light: one round button to mute the microphone, and one to type instead.</summary>
+/// <summary>All there is to press in Live, apart from the light: one round button to mute the microphone, and one to type instead. While Cloudive is busy, it says so between them.</summary>
 internal sealed class LiveBar : LinearLayout
 {
     private readonly MicrophoneLight _mute;
+    private readonly Glimmer _doing;
 
     public event Action? MuteClicked, KeyboardClicked;
 
@@ -19,6 +20,7 @@ internal sealed class LiveBar : LinearLayout
         _mute.Click += (_, _) => { this.Buzz(FeedbackConstants.ContextClick); MuteClicked?.Invoke(); };
         _mute.Yields(0.88f);
         AddView(_mute, new LayoutParams(context.Dp(54), context.Dp(54)));
+        AddView(_doing = new Glimmer(context) { Visibility = ViewStates.Gone }, new LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { LeftMargin = context.Dp(6), RightMargin = context.Dp(6) });
         var keyboard = context.Round(Resource.Drawable.ic_keyboard, "Type instead", () => KeyboardClicked?.Invoke(), back: Resource.Color.haze);
         // As large as the microphone's disc, with the space around it to press as well.
         keyboard.Background = new Android.Graphics.Drawables.InsetDrawable(keyboard.Background, context.Dp(8));
@@ -36,6 +38,21 @@ internal sealed class LiveBar : LinearLayout
         if (!on) SetLevel(0);
         _mute.ContentDescription = muted ? "Unmute the microphone" : "Mute the microphone";
         _mute.TooltipText = muted ? "Unmute" : "Mute";
+    }
+
+    /// <param name="what">What Cloudive is doing, or null while it's the person's turn or it's talking.</param>
+    public void SetDoing(string? what)
+    {
+        if (what is null)
+        {
+            _doing.Show(false);
+            return;
+        }
+        what = char.IsLetterOrDigit(what.LastOrDefault()) ? what + "…" : what;
+        if (_doing.Text != what) _doing.Text = what;
+        if (_doing.Visibility == ViewStates.Visible) return;
+        _doing.Show(true);
+        _doing.Arrive(from: 0);
     }
 
     public void SetLevel(double level) => _mute.SetLevel(level);

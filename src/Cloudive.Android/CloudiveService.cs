@@ -71,9 +71,10 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _voice = new PhoneListener(this);
         _speaker = new Speaker(this);
         _speaker.Changed += () => { _overlay.SetReading(_speaker.Talking && !_live); Progress?.Invoke(); };
-        _speaker.Word += () =>
+        _speaker.Word += end =>
         {
             if (!_live) return;
+            _overlay.Follow(end);
             _overlay.SetLevel(0.75);
             _main.PostDelayed(() => { if (_speaker.Talking) _overlay.SetLevel(0.2); }, 130);
         };
@@ -744,7 +745,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         ShowGlow();
         Progress?.Invoke();
     });
-    void IAgentUi.Say(string text) => _main.Post(() => { Remember(text); _overlay.Sky.Say(text); });
+    void IAgentUi.Say(string text) => _main.Post(() => { Remember(text); _overlay.Say(text); });
     void IAgentUi.Answer(string text) => _main.Post(() =>
     {
         string? look = null;

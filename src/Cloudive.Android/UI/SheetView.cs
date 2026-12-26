@@ -37,9 +37,8 @@ internal sealed class SheetView : FrameLayout
     private readonly Button _newTask, _showMe, _search;
     private readonly Shimmer _shimmer;
     private readonly Orb _orb;
-    private readonly TextView _liveWords;
     private readonly LiveBar _liveBar;
-    private readonly CappedScroll _liveScroll;
+    private readonly Captions _captions;
     private readonly FrameLayout _attached;
     private readonly ImageView _picture;
     private readonly Surge _surge;
@@ -150,11 +149,7 @@ internal sealed class SheetView : FrameLayout
         AddView(_orb = new Orb(context) { ContentDescription = "Tap to interrupt", Visibility = ViewStates.Gone, DefaultFocusHighlightEnabled = false }, new LayoutParams(context.Ball(), context.Ball(), GravityFlags.Top | GravityFlags.CenterHorizontal));
         _orb.Click += (_, _) => OrbClicked?.Invoke();
         _orb.Yields(0.92f);
-        _liveWords = context.Words("", context.Reads(18));
-        _liveWords.Gravity = GravityFlags.CenterHorizontal;
-        _liveScroll = new CappedScroll(context) { Focusable = false, Share = 0.26 };
-        _liveScroll.AddView(_liveWords, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-        column.AddView(_liveScroll, context.Wide(top: 4, bottom: 8));
+        column.AddView(_captions = new Captions(context), context.Wide(top: 4, bottom: 8));
         column.AddView(_liveBar = new LiveBar(context), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
         _liveBar.MuteClicked += () => MuteClicked?.Invoke();
         _liveBar.KeyboardClicked += () => VoiceChanged?.Invoke(false);
@@ -361,7 +356,7 @@ internal sealed class SheetView : FrameLayout
         _buttons.Show(asking || setup || answering);
         ShowButtons();
         if (from == shows && waited == _waiting) return;
-        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _liveScroll, _liveBar, _microphone, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
+        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _captions, _liveBar, _microphone, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
     }
 
     /// <summary>What goes along with the next message, or null for nothing.</summary>
@@ -379,27 +374,28 @@ internal sealed class SheetView : FrameLayout
         if (_listen is not null) _listen.Text = on ? "Quiet" : "Listen";
     }
 
-    /// <param name="words">What there is to read, if it isn't said out loud.</param>
+    /// <param name="words">What there is to read.</param>
+    /// <param name="aloud">Whether that's being said right now, as <see cref="Follow"/> tells.</param>
+    /// <param name="doing">What it's busy with, if it is.</param>
     /// <param name="on">Whether it can hear anything now.</param>
     /// <param name="muted">Whether that's because the person muted it.</param>
-    public void SetLive(string words, bool on, bool muted)
+    public void SetLive(string words, bool aloud, string? doing, bool on, bool muted)
     {
         _liveBar.Show(on, muted);
-        if (_liveWords.Text != words)
-        {
-            _liveWords.Text = words;
-            _liveScroll.ScrollTo(0, 0);
-            _liveWords.Reveal();
-        }
+        _liveBar.SetDoing(doing);
+        _captions.Show(words, aloud);
         ShapeLive();
     }
+
+    /// <summary>The voice has got this far into what it's saying.</summary>
+    public void Follow(int end) => _captions.Follow(end);
 
     /// <summary>In Live, the panel is only a pill around its two buttons, unless there's something to read.</summary>
     private void ShapeLive()
     {
-        var reads = Shows == SheetShows.Live && _liveWords.Text?.Length > 0;
+        var reads = Shows == SheetShows.Live && _captions.Any;
         var pill = Shows == SheetShows.Live && !reads;
-        _liveScroll.Show(reads);
+        _captions.Show(reads);
         _handle.Show(!pill);
         _panel.SetFull(!pill);
         int side = Context!.Dp(pill ? 5 : 16), top = Context!.Dp(pill ? 3 : 8), under = Context!.Dp(pill ? 3 : reads ? 6 : 16);

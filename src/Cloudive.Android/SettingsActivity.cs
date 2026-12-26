@@ -192,7 +192,7 @@ public sealed class SettingsActivity : DressedActivity
 
         var live = Card(voice, "Live");
         live.AddView(Note("A conversation that goes on until you end it. Tap the microphone, or the light, so that it can't hear you, and again to talk. It stays muted until you do. To end it, go back, pull the pill down, or say \u201cstop\u201d."), this.Wide());
-        Toggle(live, "Say answers out loud", "When this is off, you read them, and it goes on listening.", () => _settings.LiveTalks, on => _settings.LiveTalks = on);
+        Toggle(live, "Say answers out loud", "You also get captions as it talks. When this is off, you only read them, and it goes on listening.", () => _settings.LiveTalks, on => _settings.LiveTalks = on);
         Toggle(live, "Interrupt it by talking", "The microphone then stays on while it talks. This works best with headphones. On the loudspeaker, it may now and then hear itself and stop. When this is off, tap the light to interrupt.", () => _settings.LiveInterrupts, on => _settings.LiveInterrupts = on);
         Toggle(live, "Auto-mute after each answer", "It only listens again once you unmute it.", () => _settings.LiveMutesAfterAnswer, on => _settings.LiveMutesAfterAnswer = on);
         Pick(live, "Auto-mute when nobody talks", [(0, "Never"), (5, "After 5 seconds"), (10, "After 10 seconds"), (20, "After 20 seconds"), (30, "After 30 seconds")], () => _settings.LiveMuteSeconds, value => _settings.LiveMuteSeconds = value);

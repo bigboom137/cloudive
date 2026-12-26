@@ -15,14 +15,18 @@ internal sealed class Speaker(Context context) : IDisposable
     private AudioFocusRequestClass? _focus;
     private bool _ready, _again;
     private string _waiting = "";
-    private int _turn;
+    private int _turn, _part;
+    private int[] _starts = [];
+    private string[] _parts = [];
+    /// <summary>Whether this voice says itself which word it's at.</summary>
+    private bool _tells;
     private Action? _done;
 
     public bool Talking { get; private set; }
     /// <summary>1 is the voice's usual speed.</summary>
     public float Speed { get; set; } = 1;
-    /// <summary>Raised with each word, for something on the screen to move along with.</summary>
-    public event Action? Word;
+    /// <summary>Raised with each word, for something on the screen to move along with. Says where the word ends in what it was given to say.</summary>
+    public event Action<int>? Word;
     public event Action? Changed;
     public event Action<string>? Failed;
 
@@ -65,11 +69,12 @@ internal sealed class Speaker(Context context) : IDisposable
         _focus = new AudioFocusRequestClass.Builder(AudioFocus.GainTransientMayDuck).SetAudioAttributes(use)!.SetOnAudioFocusChangeListener(new Others(this), _main)!.Build();
         if (_focus is not null) _audio.RequestAudioFocus(_focus);
         var text = _waiting;
-        var parts = Parts(text).ToList();
+        var parts = _parts = [.. Parts(text)];
+        _starts = [.. parts.Select((_, i) => parts.Take(i).Sum(p => p.Length))];
         _waiting = "";
-        for (var i = 0; i < parts.Count; i++)
+        for (var i = 0; i < parts.Length; i++)
         {
-            if (_voice.Speak(parts[i], i == 0 ? QueueMode.Flush : QueueMode.Add, null, $"{_turn}{(i == parts.Count - 1 ? "!" : "")}") != OperationResult.Error) continue;
+            if (_voice.Speak(parts[i], i == 0 ? QueueMode.Flush : QueueMode.Add, null, $"{_turn}:{i}") != OperationResult.Error) continue;
             // The app the voice is in was updated or stopped since the last time. It only talks again to someone who asks anew.
             Release();
             if (_again) Started(worked: false);
@@ -132,11 +137,38 @@ internal sealed class Speaker(Context context) : IDisposable
 
     private void Finish(string? id, bool failed)
     {
-        if (id is null || !id.StartsWith(_turn.ToString()) || id.TrimEnd('!') != _turn.ToString() || !failed && !id.EndsWith('!')) return;
+        if (PartOf(id) is not { } part || !failed && part < _parts.Length - 1) return;
         var done = _done;
         Hush();
         if (failed) Failed?.Invoke("Your phone's voice couldn't read that out loud.");
         done?.Invoke();
+    }
+
+    /// <summary>Which part of what it's saying now that is, or null if that's over.</summary>
+    private int? PartOf(string? id) => Talking && id?.Split(':') is [var turn, var part] && turn == _turn.ToString() && int.TryParse(part, out var i) && i < _parts.Length ? i : null;
+
+    private void Told(string? id, int end)
+    {
+        if (PartOf(id) is not { } part) return;
+        _tells = true;
+        Word?.Invoke(_starts[part] + end);
+    }
+
+    /// <summary>Goes by how long it has been talking, for a voice that doesn't say where it is.</summary>
+    private void Follow(string? id)
+    {
+        if (PartOf(id) is not { } part) return;
+        _part = part;
+        var (from, last) = (SystemClock.UptimeMillis(), 0);
+        void Guess()
+        {
+            if (_tells || PartOf(id) is null || _part != part) return;
+            // It takes a moment to be heard, and to say so if it's a voice that does.
+            var end = Pace.WordAt(_parts[part], (SystemClock.UptimeMillis() - from - 400) / 1000.0, Speed).End;
+            if (end != last) Word?.Invoke(_starts[part] + (last = end));
+            _main.PostDelayed(Guess, 80);
+        }
+        if (!_tells) _main.PostDelayed(Guess, 1200);
     }
 
     private void Started(bool worked)
@@ -152,7 +184,7 @@ internal sealed class Speaker(Context context) : IDisposable
             done?.Invoke();
             return;
         }
-        _ready = true;
+        (_ready, _tells) = (true, false);
         _voice.SetOnUtteranceProgressListener(new Progress(this));
         Begin();
     }
@@ -183,10 +215,10 @@ internal sealed class Speaker(Context context) : IDisposable
 
     private sealed class Progress(Speaker speaker) : UtteranceProgressListener
     {
-        public override void OnStart(string? utteranceId) { }
+        public override void OnStart(string? utteranceId) => speaker._main.Post(() => speaker.Follow(utteranceId));
         public override void OnDone(string? utteranceId) => speaker._main.Post(() => speaker.Finish(utteranceId, failed: false));
         [Obsolete("Android still asks for it.")]
         public override void OnError(string? utteranceId) => speaker._main.Post(() => speaker.Finish(utteranceId, failed: true));
-        public override void OnRangeStart(string? utteranceId, int start, int end, int frame) => speaker._main.Post(() => { if (speaker.Talking) speaker.Word?.Invoke(); });
+        public override void OnRangeStart(string? utteranceId, int start, int end, int frame) => speaker._main.Post(() => speaker.Told(utteranceId, end));
     }
 }

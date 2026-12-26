@@ -28,6 +28,7 @@
     <Compile Include="..\..\src\Cloudive.Android\Link\*.cs" LinkBase="Phone" />
     <Compile Include="..\..\src\Cloudive.Android\Phone\ChatSearch.cs" LinkBase="Phone" />
     <Compile Include="..\..\src\Cloudive.Android\Phone\ChatText.cs" LinkBase="Phone" />
+    <Compile Include="..\..\src\Cloudive.Android\Phone\Pace.cs" LinkBase="Phone" />
     <Compile Include="..\..\src\Cloudive.Android\Phone\PhoneTools.cs" LinkBase="Phone" />
     <Compile Include="..\..\src\Cloudive.Android\UI\Tint.cs" LinkBase="Phone" />
   </ItemGroup>

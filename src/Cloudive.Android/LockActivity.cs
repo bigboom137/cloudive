@@ -36,7 +36,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         return true;
     }
 
-    private readonly Handler _quiet = new(Looper.MainLooper!), _beat = new(Looper.MainLooper!);
+    private readonly Handler _quiet = new(Looper.MainLooper!), _read = new(Looper.MainLooper!), _beat = new(Looper.MainLooper!);
     private readonly PhoneSettings _settings = PhoneSettings.Current;
     private AgentSession _session = null!;
     private PhoneListener _voice = null!;
@@ -48,6 +48,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
     private SkyView _sky = null!;
     private Orb _orb = null!;
     private LiveBar _bar = null!;
+    private Captions _captions = null!;
     private SkyIcon _icon = null!;
     private LinearLayout _column = null!, _top = null!, _row = null!;
     private View _handle = null!;
@@ -57,8 +58,8 @@ public sealed class LockActivity : DressedActivity, IAgentUi
     private Button _unlock = null!;
     private ImageButton _mic = null!, _talk = null!, _send = null!, _stop = null!;
     private MicrophoneBar _microphone = null!;
-    private string _question = "", _doing = "", _saying = "";
-    private bool _spoken, _working, _live, _muted, _ready, _speaking, _there;
+    private string _question = "", _doing = "", _saying = "", _words = "";
+    private bool _spoken, _working, _live, _muted, _ready, _speaking, _there, _noted;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -68,9 +69,10 @@ public sealed class LockActivity : DressedActivity, IAgentUi
             () => _settings.Provider.NewConversation(PhoneSettings.GetKey(_settings.Provider), "", _settings.Speed, PhoneTools.WhenLocked));
         _speaker = new Speaker(this) { Speed = _settings.TalkingSpeed / 100f };
         _voice = new PhoneListener(this);
-        _speaker.Word += () =>
+        _speaker.Word += end =>
         {
             if (!_live) return;
+            _captions.Follow(end);
             _orb.SetLevel(0.75);
             _beat.PostDelayed(() => { if (_speaker.Talking) _orb.SetLevel(0.2); }, 130);
         };
@@ -196,6 +198,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky));
         panel.AddView(row, this.Wide(top: 14));
         panel.AddView(_unlock = this.Push("Unlock for everything else", Unlock), this.Wide(top: 10));
+        panel.AddView(_captions = new Captions(this), this.Wide(top: 4, bottom: 8));
         panel.AddView(_bar = new LiveBar(this), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
         _bar.MuteClicked += () => SetMuted(!_muted);
         _bar.KeyboardClicked += () => { EndLive(); Type(); };
@@ -223,17 +226,15 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         _top.Show(!_live);
         _state.Text = _working ? _doing : listening ? "I'm listening" : _question.Length > 0 ? "Answer" : "What would you like to know?";
         _asked.Show(!_live && _asked.Text?.Length > 0);
-        // What's said out loud doesn't have to be read as well.
-        var reads = _answer.Text?.Length > 0 && !(_live && _settings.LiveTalks);
-        _answerScroll.Show(reads);
+        _answerScroll.Show(!_live && _answer.Text?.Length > 0);
+        _captions.Show(_live ? _words : "", aloud: talking);
+        _captions.Show(_captions.Any);
         // In Live, the panel is only a pill around its two buttons, unless there's something to read.
-        var pill = _live && !reads;
+        var pill = _live && !_captions.Any;
         _handle.Show(!pill);
         _panel.SetFull(!pill);
         int side = this.Dp(pill ? 5 : 16), above = this.Dp(pill ? 3 : 8), under = this.Dp(pill ? 3 : _live ? 6 : 16);
         _column.SetPadding(side, above, side, under);
-        _answer.Gravity = _live ? GravityFlags.CenterHorizontal : GravityFlags.Start;
-        _answer.SetPadding(0, 0, 0, _live ? this.Dp(8) : 0);
         _microphone.Show(listening);
         _row.Show(!_live);
         _unlock.Show(!_live);
@@ -243,6 +244,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         _talk.Show(!typed && !_working && !listening);
 
         _bar.Show(_live);
+        _bar.SetDoing(_working && !talking ? _doing.Length > 0 ? _doing : "Thinking" : null);
         _bar.Show(on: !_muted && (!talking || _settings.LiveInterrupts), _muted);
         _orb.SetThere(_live);
         _orb.StateDescription = talking ? "Talking" : _working ? "Thinking" : _muted ? "Muted" : _ready ? "Listening" : "Getting ready";
@@ -284,6 +286,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         (_question, _spoken) = (text, false);
         _asked.Text = text;
         _answer.Text = "";
+        Caption("");
         Refresh();
         _ = _session.SubmitAsync(_live ? CloudiveService.InLive(text, _settings.LiveTalks) : text, look: false);
     }
@@ -337,8 +340,24 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         After(_settings.LiveEndsAfterMinutes * 60_000L, Finish);
     }
 
+    /// <summary>What there is to read in Live.</summary>
+    /// <param name="note">Whether it's something to know while it works, rather than an answer.</param>
+    private void Caption(string words, bool note = false)
+    {
+        _read.RemoveCallbacksAndMessages(null);
+        (_words, _noted) = (words, note);
+    }
+
+    /// <summary>Whoever missed some of what it said can still read that, and then there's only the pill again.</summary>
+    private void Finished()
+    {
+        _read.RemoveCallbacksAndMessages(null);
+        _read.PostDelayed(() => { Caption(""); Refresh(); }, SkyView.ReadingTime(_words));
+    }
+
     private void Say(string text)
     {
+        Caption(AnswerText.Plain(text), note: true);
         _answer.TextFormatted = this.Written(text);
         _answerScroll.ScrollTo(0, 0);
         Refresh();
@@ -360,6 +379,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         HideKeyboard();
         (_live, _muted, _saying) = (true, false, "");
         _answer.Text = "";
+        Caption("");
         _speaker.PauseOthers(_settings.LivePausesSounds);
         ListenLive();
     }
@@ -405,6 +425,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
 
     private void SayLive(string text)
     {
+        _noted = false;
         // Otherwise it would hear itself.
         if (_settings.LiveTalks && !_settings.LiveInterrupts) _voice.Stop();
         if (_settings.LiveTalks)
@@ -429,6 +450,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         _voice.Stop();
         _saying = "";
         _orb.SetLevel(0);
+        Finished();
     }
 
     private void Interrupt()
@@ -442,7 +464,12 @@ public sealed class LockActivity : DressedActivity, IAgentUi
     {
         if (!_live || _saying.Length == 0) return heard;
         // They're still talking, so it goes on listening to the same sentence.
-        if (_speaker.Talking) _speaker.Hush();
+        if (_speaker.Talking)
+        {
+            _speaker.Hush();
+            Finished();
+            Refresh();
+        }
         return TalkingOver.Without(heard, _saying);
     }
 
@@ -497,6 +524,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
     protected override void OnDestroy()
     {
         _quiet.RemoveCallbacksAndMessages(null);
+        _read.RemoveCallbacksAndMessages(null);
         _beat.RemoveCallbacksAndMessages(null);
         if (_away is not null) UnregisterReceiver(_away);
         _voice?.Stop();
@@ -516,6 +544,8 @@ public sealed class LockActivity : DressedActivity, IAgentUi
 
     void IAgentUi.Status(AgentStatus status) => OnMain(() =>
     {
+        // What it said while it worked is only for as long as that takes. An answer has come before this.
+        if (_noted && status.Phase == AgentPhase.Idle) Caption("");
         (_working, _doing) = (status.Phase != AgentPhase.Idle, status.Text);
         WaitForWords();
         Refresh();

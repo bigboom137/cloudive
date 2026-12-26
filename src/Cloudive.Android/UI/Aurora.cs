@@ -120,19 +120,27 @@ internal sealed class Aurora
     }
 }
 
-/// <summary>A ball of light, which swells with a voice.</summary>
+/// <summary>A ball of light, which swells with a voice. While Cloudive is thinking, two streaks of light circle around it.</summary>
 internal sealed class Orb(Context context) : View(context)
 {
     private readonly Aurora _light = new(context, Light.Orb);
-    private float _level, _wanted, _lit = 1;
+    private readonly Paint _streak = new(PaintFlags.AntiAlias) { StrokeCap = Paint.Cap.Round };
+    private readonly Color[] _streaks = [context.Dye(new Color(0x21, 0x91, 0xF7)), context.Dye(new Color(0x8C, 0x73, 0xFA))];
+    private readonly Matrix _turned = new();
+    private readonly Shader?[] _tails = new Shader?[2];
+    private float _level, _wanted, _lit = 1, _around, _middle;
     private bool _dim, _thinking;
     private long _last;
 
     /// <param name="level">From 0 to 1.</param>
     public void SetLevel(double level) => _wanted = (float)level;
 
-    /// <summary>Whether it swells and shrinks by itself, as while Cloudive is thinking.</summary>
-    public void SetThinking(bool on) => _thinking = on;
+    /// <summary>Whether Cloudive is thinking, rather than listening or talking.</summary>
+    public void SetThinking(bool on)
+    {
+        _thinking = on;
+        Invalidate();
+    }
 
     /// <summary>Whether it only glimmers, as while the microphone is muted.</summary>
     public void SetDim(bool on)
@@ -168,15 +176,49 @@ internal sealed class Orb(Context context) : View(context)
     protected override void OnDraw(Canvas canvas)
     {
         var now = SystemClock.UptimeMillis();
-        var wanted = _thinking ? 0.4f + 0.4f * MathF.Sin(now % 1_000_000 / 1000f * 4.2f) : _wanted;
+        var wanted = _thinking ? 0.12f + 0.2f * MathF.Sin(now % 1_000_000 / 1000f * 4.2f) : _wanted;
         _level = Motion.Mix(_level, wanted, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 12));
         _lit = Motion.On ? Motion.Mix(_lit, _dim ? 0.38f : 1, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 9)) : _dim ? 0.38f : 1;
+        _around = Motion.On ? Motion.Mix(_around, _thinking ? 1 : 0, 1 - MathF.Exp(-Math.Min(50, now - _last) / 1000f * 7)) : _thinking ? 1 : 0;
         _last = now;
         var paint = _light.At(Width, Height, _level);
         paint.Alpha = (int)(255 * _lit);
         if (Aurora.Flows) canvas.DrawRect(0, 0, Width, Height, paint);
         else canvas.DrawCircle(Width / 2f, Height / 2f, Math.Min(Width, Height) * (0.3f + 0.07f * _level), paint);
+        if (_around > 0.01f) Circle(canvas, now % 1_000_000 / 1000f);
         if (Motion.On) this.Again(60);
+    }
+
+    /// <summary>Two streaks that chase each other around the ball, each with a tail that fades.</summary>
+    private void Circle(Canvas canvas, float time)
+    {
+        const float Long = 140;
+        float middle = Width / 2f, reach = middle * Motion.Mix(0.7f, 0.87f, _around), wide = middle * 0.055f;
+        if (_middle != middle)
+        {
+            _middle = middle;
+            for (var i = 0; i < _streaks.Length; i++)
+            {
+                var clear = Color.Argb(0, _streaks[i].R, _streaks[i].G, _streaks[i].B).ToArgb();
+                // A little beyond its end, for how round that is.
+                _tails[i] = new SweepGradient(middle, middle, [clear, _streaks[i].ToArgb(), _streaks[i].ToArgb(), clear, clear], [0, Long / 360, 0.5f, 0.51f, 1]);
+            }
+        }
+        _streak.SetStyle(Paint.Style.Stroke);
+        for (var i = 0; i < _streaks.Length; i++)
+        {
+            // Now a little faster, now a little slower, as if there were some thought behind it.
+            var turn = Motion.On ? time * 260 % 360 + 35 * MathF.Sin(time * 2.1f) + 180 * i : 180 * i - 70;
+            _turned.SetRotate(turn, middle, middle);
+            _tails[i]!.SetLocalMatrix(_turned);
+            _streak.SetShader(_tails[i]);
+            foreach (var (more, strength) in new[] { (2.6f, 60), (1f, 255) })
+            {
+                _streak.StrokeWidth = wide * more;
+                _streak.Alpha = (int)(strength * _around);
+                canvas.DrawArc(middle - reach, Height / 2f - reach, middle + reach, Height / 2f + reach, turn, Long, false, _streak);
+            }
+        }
     }
 }
 

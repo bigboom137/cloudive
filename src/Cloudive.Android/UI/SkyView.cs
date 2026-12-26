@@ -161,7 +161,7 @@ internal sealed class SkyView : FrameLayout
     }
 
     /// <summary>Long enough to read at an easy pace.</summary>
-    private static long ReadingTime(string text) => Math.Clamp(1800 + text.Length * 65, 3000, 14000);
+    public static long ReadingTime(string text) => Math.Clamp(1800 + text.Length * 65, 3000, 14000);
 
     public void Say(string text) => Caption(text, Color.White, ReadingTime(text), written: true);
     public void Warn(string text) => Caption(text, Color.Argb(255, 255, 190, 170), ReadingTime(text) + 2500, written: false);

@@ -22,7 +22,7 @@ internal sealed class Overlay : ICurtain
     private readonly Context _context;
     private readonly IWindowManager _windows;
     private readonly PhoneSettings _settings;
-    private readonly Handler _main = new(Looper.MainLooper!), _quiet = new(Looper.MainLooper!), _goodbye = new(Looper.MainLooper!);
+    private readonly Handler _main = new(Looper.MainLooper!), _quiet = new(Looper.MainLooper!), _read = new(Looper.MainLooper!), _goodbye = new(Looper.MainLooper!);
     private readonly IslandLink _island;
     private readonly PillView _pill;
     private readonly SheetView _sheet;
@@ -34,7 +34,7 @@ internal sealed class Overlay : ICurtain
     private string _status = "", _lastAnswer = "", _question = "";
     private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed, _away;
     private int _lifted;
-    private bool _live, _circled, _muted, _talking, _interruptible, _sent;
+    private bool _live, _circled, _muted, _talking, _interruptible, _sent, _noted;
     private string _note = "", _words = "";
     private string? _look;
     private long _takenOverAt = -Moment, _backAt = -Moment;
@@ -178,6 +178,7 @@ internal sealed class Overlay : ICurtain
         _island.Show(IslandPhase.Nothing);
         _quiet.RemoveCallbacksAndMessages(null);
         _goodbye.RemoveCallbacksAndMessages(null);
+        _read.RemoveCallbacksAndMessages(null);
         _answer?.TrySetCanceled();
         _pillLayer.Drop();
         _sheetLayer.Drop();
@@ -323,7 +324,8 @@ internal sealed class Overlay : ICurtain
     public void SetLive(bool on)
     {
         if (_live == on) return;
-        (_live, _muted, _talking, _sent, _words) = (on, false, false, false, "");
+        (_live, _muted, _talking, _sent) = (on, false, false, false);
+        Caption("");
         if (on) (_circled, _shows) = (false, SheetShows.Live);
         else if (_shows == SheetShows.Live) _shows = SheetShows.Nothing;
         Refresh();
@@ -336,10 +338,32 @@ internal sealed class Overlay : ICurtain
     {
         if (!_live) return;
         // However long it takes to say it, that's not the person being quiet.
-        (_talking, _interruptible, _sent, _words) = (aloud, interruptible, false, words);
+        (_talking, _interruptible, _sent) = (aloud, interruptible, false);
+        Caption(words);
         WaitForWords();
         Refresh();
     }
+
+    /// <param name="note">Whether it's something to know while it works, rather than an answer.</param>
+    private void Caption(string words, bool note = false)
+    {
+        _read.RemoveCallbacksAndMessages(null);
+        (_words, _noted) = (words, note);
+    }
+
+    /// <summary>What it has to say while it works: in the conversation if that's open, and otherwise on the screen.</summary>
+    public void Say(string text)
+    {
+        if (_live && _shows == SheetShows.Live && !_away)
+        {
+            Caption(AnswerText.Plain(text), note: true);
+            Refresh();
+        }
+        else Sky.Say(text);
+    }
+
+    /// <summary>The voice has got this far into the answer.</summary>
+    public void Follow(int end) => _sheet.Follow(end);
 
     /// <summary>It has said all of it, or was interrupted.</summary>
     public void LiveSaid()
@@ -347,6 +371,9 @@ internal sealed class Overlay : ICurtain
         if (!_talking) return;
         _talking = false;
         SetLevel(0);
+        // Whoever missed some of it can still read that, and then there's only the pill again.
+        _read.RemoveCallbacksAndMessages(null);
+        _read.PostDelayed(() => { Caption(""); Refresh(); }, SkyView.ReadingTime(_words));
         WaitForWords();
         Refresh();
     }
@@ -370,8 +397,7 @@ internal sealed class Overlay : ICurtain
         var thinking = !_talking && (Busy || _sent);
         _sheet.SetLight(_talking ? "Talking" : thinking ? "Thinking" : _muted ? "Muted" : _ready ? "Listening" : "Getting ready",
             _talking ? "Interrupt" : _muted ? "Unmute the microphone" : "Mute the microphone", thinking, dim: _muted && !_talking);
-        // What's said out loud doesn't have to be read as well.
-        _sheet.SetLive(_settings.LiveTalks ? "" : _words, on: !_muted && (!_talking || _interruptible), _muted);
+        _sheet.SetLive(_words, _talking, thinking ? Busy && _status.Length > 0 ? _status : "Thinking" : null, on: !_muted && (!_talking || _interruptible), _muted);
     }
 
     /// <summary>Opens the conversation again after something was done on the screen.</summary>
@@ -481,9 +507,19 @@ internal sealed class Overlay : ICurtain
         if (Busy && was == AgentPhase.Idle) _failed = false;
         if (Busy != (was != AgentPhase.Idle)) WaitForWords();
         // Stopped without an answer. Otherwise that follows right away.
-        if (_live && !Busy && was != AgentPhase.Idle) _sent = false;
+        if (_live && !Busy && was != AgentPhase.Idle)
+        {
+            _sent = false;
+            if (_noted) Caption("");
+        }
         // It's about to do something on the screen, which has to be there for that.
-        if (_phase == AgentPhase.Acting && _shows is SheetShows.Circle or SheetShows.Live) (_shows, _circled) = (SheetShows.Nothing, false);
+        if (_phase == AgentPhase.Acting && _shows is SheetShows.Circle or SheetShows.Live)
+        {
+            (_shows, _circled) = (SheetShows.Nothing, false);
+            // What it said about that shouldn't go along with the panel.
+            if (_noted && _live) Sky.Say(_words);
+            if (_noted) Caption("");
+        }
         Refresh();
     }
 
@@ -537,7 +573,7 @@ internal sealed class Overlay : ICurtain
         {
             _sent = finished || Busy;
             // The last answer stays there to be read until there's something new to answer.
-            if (_sent) _words = "";
+            if (_sent) Caption("");
             Refresh();
         }
         else Sky.Echo(text, finished);
