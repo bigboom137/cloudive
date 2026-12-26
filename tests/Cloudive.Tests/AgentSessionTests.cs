@@ -90,6 +90,57 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task Unrestricted_never_asks()
+    {
+        _options.Unrestricted = true;
+        _desktop.Target = new ActionTarget("outlook", "Send");
+        var model = new FakeConversation(Calls(new ComputerAction(ActionKind.Confirm) { Text = "Send to Priya?", Control = "Send" }, Click(), Click()), Says("ok"));
+        await Session(model).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Empty(_ui.Questions);
+        Assert.Equal(2, _desktop.Performed.Count);
+        Assert.All(model.Results[0], r => Assert.False(r.IsError));
+    }
+
+    [Fact]
+    public async Task Unrestricted_can_end_partway_through_a_task()
+    {
+        _options.Unrestricted = true;
+        _desktop.Target = new ActionTarget("outlook", "Send");
+        _desktop.OnPerform = (_, _) => { _options.Unrestricted = false; return Task.CompletedTask; };
+        // Having gone ahead with this one isn't a yes to the next.
+        var confirm = new ComputerAction(ActionKind.Confirm) { Text = "Send to Priya?", Control = "Send" };
+        await Session(new FakeConversation(Calls(confirm, Click(), Click()), Says("ok"))).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(["Click \"Send\"?"], _ui.Questions);
+    }
+
+    [Fact]
+    public async Task What_was_typed_unrestricted_is_not_taken_for_the_whole_command()
+    {
+        _options.Unrestricted = true;
+        _desktop.Target = new ActionTarget("WindowsTerminal", "");
+        _desktop.OnPerform = (_, _) => { _options.Unrestricted = false; return Task.CompletedTask; };
+        await Session(new FakeConversation(Calls(Type("rm -rf "), Type("docs"), new ComputerAction(ActionKind.Key) { Text = "Return" }), Says("ok"))).SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("Press Enter in the terminal? This runs whatever is typed there.", Assert.Single(_ui.Questions));
+    }
+
+    [Fact]
+    public async Task The_model_is_told_when_unrestricted_starts_and_ends()
+    {
+        var model = new FakeConversation(Says("a"), Says("b"), Says("c"), Says("d"));
+        var session = Session(model);
+        foreach (var on in new[] { false, true, false, false })
+        {
+            _options.Unrestricted = on;
+            await session.SubmitAsync("x").WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.Equal(["x", $"x\n\n({Prompts.Unrestricted})", $"x\n\n({Prompts.RestrictedAgain})", "x"], model.UserMessages);
+    }
+
+    [Fact]
     public async Task Taking_over_interrupts_and_waits_for_control_back()
     {
         var typing = new TaskCompletionSource();

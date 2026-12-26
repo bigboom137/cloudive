@@ -85,6 +85,22 @@ internal static class Look
         return button.Yields(0.86f);
     }
 
+    /// <summary>Has a round button show whether Cloudive asks first, as a shield, or goes ahead, as a red one that's crossed out.</summary>
+    /// <param name="inset">How much of the space around it can be pressed as well.</param>
+    public static void Guards(this ImageButton button, bool on, int back, double inset = 0)
+    {
+        var context = button.Context!;
+        button.SetImageResource(on ? Resource.Drawable.ic_shield : Resource.Drawable.ic_shield_off);
+        button.ImageTintList = ColorStateList.ValueOf(context.Paint(on ? Resource.Color.text : Resource.Color.coral));
+        var shape = context.Pressable(context.Rounded(back, Circle, on ? null : Resource.Color.coral, 1.5), Circle);
+        // A background with space around it takes that for the padding as well.
+        var padding = button.PaddingLeft;
+        button.Background = inset > 0 ? new InsetDrawable(shape, context.Dp(inset)) : shape;
+        button.SetPadding(padding, padding, padding, padding);
+        button.ContentDescription = on ? "Cloudive asks first. Turn on unrestricted mode, with your fingerprint or screen lock" : "Unrestricted mode is on. Turn it off";
+        button.TooltipText = on ? "Asks first" : "Unrestricted";
+    }
+
     /// <summary>Has the cursor and what's selected go with the rest.</summary>
     public static EditText Matching(this EditText field)
     {

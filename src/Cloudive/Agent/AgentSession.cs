@@ -28,6 +28,8 @@ public sealed class AgentOptions
     public Speed Speed { get; set; } = Speed.Balanced;
     public bool ShowMe { get; set; }
     public RiskGuard Guard { get; set; } = new([]);
+    /// <summary>Whether the person has chosen not to be asked before steps with lasting effects. It can end partway through a task.</summary>
+    public bool Unrestricted { get; set; }
     /// <summary>How long the person must be still before the agent carries on by itself. Null waits for them to say so.</summary>
     public TimeSpan? ResumeAfter { get; set; }
     public int MaxSteps { get; set; } = 100;
@@ -59,6 +61,8 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     private CancellationTokenSource _hands = new();
     private TaskCompletionSource? _gate;
     private bool _takenOver, _composing;
+    /// <summary>Whether the AI's last word on it is that it needn't ask first.</summary>
+    private bool _toldUnrestricted;
     private DateTime _lastActivity, _graceUntil;
     private TaskCompletionSource? _userActed;
     private (string Control, string Question, DateTime At)? _approval;
@@ -107,6 +111,7 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         {
             (_conversation as IDisposable)?.Dispose();
             _conversation = null;
+            _toldUnrestricted = false;
         }
     }
 
@@ -318,7 +323,14 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
         return parts.Count == 0 ? null : (string.Join("\n", parts), picture, look);
     }
 
-    private string Frame(string message) => options.ShowMe ? $"{message}\n\n(Show me mode is on.)" : message;
+    private string Frame(string message)
+    {
+        if (options.ShowMe) message += "\n\n(Show me mode is on.)";
+        if (options.Unrestricted) message += $"\n\n({Prompts.Unrestricted})";
+        else if (_toldUnrestricted) message += $"\n\n({Prompts.RestrictedAgain})";
+        _toldUnrestricted = options.Unrestricted;
+        return message;
+    }
 
     /// <summary>Gets the model's next turn, or null if a new message arrived first.</summary>
     private async Task<ModelTurn?> AskAsync(IConversation conversation, CancellationToken stop)
@@ -462,6 +474,9 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
                 case ActionKind.WaitForUser:
                     return await WaitForUserAsync(stop);
 
+                case ActionKind.Confirm when options.Unrestricted:
+                    return new Done("Unrestricted mode is on, so the user isn't asked. Go ahead, if it's part of what they told you to do.", null, null, null);
+
                 case ActionKind.Confirm:
                     // The answer lets it use this button or key, so the person has to be told which one it is.
                     var question = action.Control.Length == 0 || RiskGuard.Mentions(action.Text, action.Control) ? action.Text : $"{action.Text}\nThis uses \"{action.Control}\".";
@@ -495,12 +510,18 @@ public sealed class AgentSession(IDesktop desktop, IAgentUi ui, AgentOptions opt
     /// <summary>Stops for the person's OK if what the action is about to touch calls for it. Null if it can go ahead.</summary>
     private async Task<Done?> AskIfRiskyAsync(ComputerAction action, CancellationToken hands, CancellationToken stop)
     {
+        if (options.Unrestricted)
+        {
+            // It hasn't seen what was typed, should it have to ask again later.
+            options.Guard.LostTrack();
+            return null;
+        }
         var target = await desktop.InspectAsync(action);
         // Looking can take a moment, and the person may have started typing a message or taken over.
         hands.ThrowIfCancellationRequested();
         if (options.Guard.Check(action, target) is { } risk && !SpendApproval(risk) && !await ConfirmAsync(risk.Question, stop))
         {
-            options.Guard.Declined();
+            options.Guard.LostTrack();
             return Failed(Declined, SkippedAfterFailure);
         }
         hands.ThrowIfCancellationRequested();

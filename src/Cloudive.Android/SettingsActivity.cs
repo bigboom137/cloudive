@@ -32,7 +32,7 @@ public sealed class SettingsActivity : DressedActivity
     private readonly CancellationTokenSource _closed = new();
     private LinearLayout _setup = null!, _open = null!, _assist = null!, _floating = null!, _connection = null!, _next = null!, _keyPart = null!, _pcPart = null!, _pairing = null!;
     private TextView _state = null!, _assistNote = null!, _keyNote = null!, _modelNote = null!, _pcNote = null!;
-    private Button _allowDisplay = null!, _allowQuiet = null!;
+    private Button _allowDisplay = null!, _allowQuiet = null!, _unrestricted = null!;
     private Button _setAssist = null!, _getKey = null!, _loadModels = null!, _pair = null!, _unpair = null!, _save = null!;
     private Spinner _provider = null!, _coordinates = null!;
     private EditText _key = null!, _model = null!, _address = null!, _askBefore = null!, _instructions = null!, _pcAddress = null!, _pcCode = null!;
@@ -234,6 +234,15 @@ public sealed class SettingsActivity : DressedActivity
         Label(asks, "Always ask before tapping buttons that say");
         asks.AddView(_askBefore = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine), this.Wide());
         asks.AddView(Note("Words or phrases, separated by commas. The AI is also told to ask before anything with lasting effects."), this.Wide(top: 6));
+        var free = Card(tasks, "Unrestricted mode");
+        free.AddView(Note("Cloudive then does what you ask without checking first, also when that sends, buys or deletes something. You can still stop it, or touch the screen to take over. Turning it on takes your fingerprint, or your phone's PIN, pattern or password. It turns itself off when your phone locks, and after an hour."), this.Wide());
+        free.AddView(_unrestricted = this.Push("", () =>
+        {
+            if (CloudiveService.Current is { Unrestricted: true } service) service.TurnUnrestrictedOff();
+            else Open(new Intent(this, typeof(ProofActivity)));
+            ShowUnrestricted();
+        }), this.Wide(top: 10));
+        free.AddView(Note("It can get things wrong, and what it reads on a page or in a message can mislead it. Nobody checks its steps while this is on."), this.Wide(top: 8));
         var standing = Card(tasks, "Standing instructions");
         standing.AddView(_instructions = Field(InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences), this.Wide(top: 6));
         _instructions.ContentDescription = "Standing instructions";
@@ -428,6 +437,7 @@ public sealed class SettingsActivity : DressedActivity
         if (IsFinishing) return;
         _allowDisplay.Text = PhoneSystem.ChangesDisplay(this) ? "Brightness and auto-rotate: allowed" : "Allow brightness and auto-rotate";
         _allowQuiet.Text = PhoneSystem.ChangesQuiet(this) ? "Do Not Disturb and silent: allowed" : "Allow Do Not Disturb and silent";
+        ShowUnrestricted();
         var on = CloudiveService.Current is not null;
         ShowSetup(on);
         // Android connects the service a moment after it's turned on.
@@ -439,6 +449,14 @@ public sealed class SettingsActivity : DressedActivity
         _closed.Cancel();
         _sample?.Dispose();
         base.OnDestroy();
+    }
+
+    private void ShowUnrestricted()
+    {
+        var on = CloudiveService.Current?.Unrestricted == true;
+        _unrestricted.Text = on ? "On. Tap to turn it off" : "Turn it on";
+        _unrestricted.SetTextColor(this.Paint(on ? Resource.Color.on_sky : Resource.Color.text));
+        _unrestricted.Background = this.Pressable(this.Rounded(on ? Resource.Color.coral : Resource.Color.haze, 26), 26);
     }
 
     private void ShowSetup(bool on)
@@ -689,7 +707,7 @@ public sealed class SettingsActivity : DressedActivity
         var across = look.Ball() * 9 / 20;
         live.AddView(new Orb(look), new FrameLayout.LayoutParams(across, across, GravityFlags.Center));
         all.AddView(live, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, look.Dp(126)));
-        var bar = new LiveBar(look) { Background = look.Rounded(Resource.Color.surface, UI.Look.PanelCorner, Resource.Color.line) };
+        var bar = new LiveBar(look, shield: true) { Background = look.Rounded(Resource.Color.surface, UI.Look.PanelCorner, Resource.Color.line) };
         bar.SetPadding(look.Dp(5), look.Dp(3), look.Dp(5), look.Dp(3));
         bar.Show(on: true, muted: false);
         all.AddView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });

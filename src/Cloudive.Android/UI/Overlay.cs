@@ -34,7 +34,7 @@ internal sealed class Overlay : ICurtain
     private string _status = "", _lastAnswer = "", _question = "";
     private bool _listening, _ready, _speaking, _leaving, _failed, _composing, _letsThrough, _dragging, _carryOn, _removed, _away;
     private int _lifted;
-    private bool _live, _circled, _muted, _talking, _interruptible, _sent, _noted;
+    private bool _live, _circled, _muted, _talking, _interruptible, _sent, _noted, _unrestricted;
     private string _note = "", _words = "";
     private string? _look;
     private long _takenOverAt = -Moment, _backAt = -Moment;
@@ -43,7 +43,7 @@ internal sealed class Overlay : ICurtain
 
     public SkyView Sky { get; }
     public event Action<string>? Submitted;
-    public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked;
+    public event Action? StopClicked, ResumeClicked, SettingsClicked, NewTaskClicked, UnrestrictedClicked;
     public event Action<bool>? ShowMeChanged, VoiceChanged, ComposingChanged, ReadAloudChanged;
     public event Action<Quick>? QuickClicked;
     public event Action<string>? SearchClicked;
@@ -133,6 +133,8 @@ internal sealed class Overlay : ICurtain
         _sheet.SettingsClicked += () => { Close(); SettingsClicked?.Invoke(); };
         _sheet.NewTaskClicked += () => { NewTaskClicked?.Invoke(); Refresh(); };
         _sheet.ShowMeChanged += on => ShowMeChanged?.Invoke(on);
+        _sheet.MoreOpened += CloseKeyboard;
+        _sheet.UnrestrictedClicked += () => UnrestrictedClicked?.Invoke();
         _sheet.VoiceChanged += on =>
         {
             if (!on) _shows = SheetShows.Compose;
@@ -405,6 +407,15 @@ internal sealed class Overlay : ICurtain
     {
         if (!_live || _shows == SheetShows.Question) return;
         _shows = SheetShows.Live;
+        Refresh();
+    }
+
+    /// <summary>Shows whether it goes ahead without asking first, for as long as that lasts.</summary>
+    public void SetUnrestricted(bool on)
+    {
+        _unrestricted = on;
+        _sheet.SetUnrestricted(on);
+        _pill.SetUnrestricted(on);
         Refresh();
     }
 
@@ -686,7 +697,7 @@ internal sealed class Overlay : ICurtain
             AgentPhase.YourTurn => IslandPhase.YourTurn,
             _ => IslandPhase.Acting,
             // The island has no sign of its own for it during a task.
-        }, !going ? "" : Busy && microphone == true ? $"Mic on · {text}" : text, going && _speaking);
+        }, !going ? "" : (Busy && microphone == true ? "Mic on · " : "") + (Busy && _unrestricted ? "Unrestricted · " : "") + text, going && _speaking);
         if (going && _island.HasRoom) _watchLayer.Come();
         else _watchLayer.Drop();
 

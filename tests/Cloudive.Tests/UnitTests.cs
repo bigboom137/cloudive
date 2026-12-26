@@ -127,7 +127,7 @@ public class UnitTests
 
         // After a no, or a key that changes the line, it must not claim to know what will run.
         guard.Check(Typing("first"), terminal);
-        guard.Declined();
+        guard.LostTrack();
         guard.Check(Typing(" second"), terminal);
         Assert.DoesNotContain("second", guard.Check(Key("Return"), terminal)!.Question);
         guard.Check(Typing("safe"), terminal);

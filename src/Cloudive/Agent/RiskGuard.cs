@@ -53,8 +53,8 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     /// <summary>Whether to ask before each command, which goes with having any kind of terminal on the list.</summary>
     private bool GuardsTerminals => _words?.IsMatch("terminal, command prompt, PowerShell") == true;
 
-    /// <summary>Has to be called when the person says no, because what was typed is then still there.</summary>
-    public void Declined() => _line = null;
+    /// <summary>Has to be called when the person says no, because what was typed is then still there, and when something was done without checking it.</summary>
+    public void LostTrack() => _line = null;
 
     public Risk? Check(ComputerAction action, ActionTarget target)
     {

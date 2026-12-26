@@ -30,11 +30,11 @@ internal sealed class SheetView : FrameLayout
     private readonly CappedScroll _bodyScroll;
     private readonly EditText _input;
     private readonly Wave _wave;
-    private readonly ImageButton _mic, _send, _stop, _keyboard, _close, _expand;
-    private readonly HorizontalScrollView _chipScroll;
-    private readonly LinearLayout _chips, _buttons, _partChips;
-    private readonly HorizontalScrollView _partScroll;
-    private readonly Button _newTask, _showMe, _search;
+    private readonly ImageButton _mic, _send, _stop, _keyboard, _close, _expand, _shield;
+    private readonly LinearLayout _buttons;
+    private readonly Options _options, _partOptions;
+    private readonly Tile _more, _showMe;
+    private readonly Button _search;
     private readonly Shimmer _shimmer;
     private readonly Orb _orb;
     private readonly LiveBar _liveBar;
@@ -47,12 +47,12 @@ internal sealed class SheetView : FrameLayout
     private string? _look;
     private bool _reading, _circling, _waiting;
     private int _under;
-    private bool _busy, _showsWhere, _leaving;
+    private bool _busy, _showsWhere, _goesAhead, _leaving;
     private string _text = "";
     private Backer? _backer;
 
     public event Action<string>? Submitted;
-    public event Action? Dismissed, StopClicked, SettingsClicked, NewTaskClicked, ReplyClicked;
+    public event Action? Dismissed, StopClicked, SettingsClicked, NewTaskClicked, ReplyClicked, UnrestrictedClicked, MoreOpened;
     public event Action<bool>? ShowMeChanged, VoiceChanged, Answered, ReadAloudChanged;
     public event Action<Quick>? QuickClicked;
     public event Action<string>? SearchClicked;
@@ -136,6 +136,7 @@ internal sealed class SheetView : FrameLayout
 
         row.AddView(_wave = new Wave(context), new LinearLayout.LayoutParams(context.Dp(40), context.Dp(30)) { LeftMargin = context.Dp(8), RightMargin = context.Dp(8) });
         row.AddView(_keyboard = context.Round(Resource.Drawable.ic_keyboard, "Type instead", () => VoiceChanged?.Invoke(false)));
+        row.AddView(_shield = context.Round(Resource.Drawable.ic_shield, "", () => UnrestrictedClicked?.Invoke()));
         row.AddView(_mic = context.Round(Resource.Drawable.ic_mic, "Talk instead", () => VoiceChanged?.Invoke(true)));
         row.AddView(_stop = context.Round(Resource.Drawable.ic_stop, "Stop", () => StopClicked?.Invoke(), Resource.Color.coral));
         row.AddView(_send = context.Round(Resource.Drawable.ic_send, "Send", Submit, Resource.Color.on_sky, Resource.Color.sky));
@@ -150,41 +151,41 @@ internal sealed class SheetView : FrameLayout
         _orb.Click += (_, _) => OrbClicked?.Invoke();
         _orb.Yields(0.92f);
         column.AddView(_captions = new Captions(context), context.Wide(top: 4, bottom: 8));
-        column.AddView(_liveBar = new LiveBar(context), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
+        column.AddView(_liveBar = new LiveBar(context, shield: true), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
         _liveBar.MuteClicked += () => MuteClicked?.Invoke();
+        _liveBar.ShieldClicked += () => UnrestrictedClicked?.Invoke();
         _liveBar.KeyboardClicked += () => VoiceChanged?.Invoke(false);
         column.AddView(_microphone = new MicrophoneBar(context), context.Wide(top: 12));
         _microphone.MuteClicked += () => MuteClicked?.Invoke();
 
-        _chips = new LinearLayout(context) { Orientation = Orientation.Horizontal };
-        Chip("Circle to search", Quick.Circle, Resource.Drawable.ic_circle);
-        Chip("Live", Quick.Live, Resource.Drawable.ic_live);
-        Chip("Photo", Quick.Picture, Resource.Drawable.ic_picture);
-        Chip("Camera", Quick.Camera, Resource.Drawable.ic_camera);
-        Chip("Chats", Quick.Chats, Resource.Drawable.ic_chats);
-        // Not first, or the others would be somewhere else each time.
-        _newTask = Chip("New task", () => NewTaskClicked?.Invoke());
-        Chip("Explain this screen", Quick.Explain, Resource.Drawable.ic_spark);
-        Chip("Summarize it", Quick.Summarize, Resource.Drawable.ic_spark);
-        Chip("Translate it", Quick.Translate, Resource.Drawable.ic_translate);
-        _showMe = Chip("Show me where to tap", () =>
+        Action Does(Quick quick) => () => QuickClicked?.Invoke(quick);
+        _options = new Options(context);
+        _options.Add("New chat", Resource.Drawable.ic_plus, () => NewTaskClicked?.Invoke(), lit: true);
+        _options.Add("Live", Resource.Drawable.ic_live, Does(Quick.Live));
+        _options.Add("Circle", Resource.Drawable.ic_circle, Does(Quick.Circle)).ContentDescription = "Circle to search";
+        _more = _options.Add("More", Resource.Drawable.ic_more, () =>
         {
-            ShowMeChanged?.Invoke(_showsWhere = !_showsWhere);
-            PaintChips();
+            ShowMore(!_options.Open);
+            // There isn't always space for both.
+            if (_options.Open) MoreOpened?.Invoke();
         });
-        Chip("Settings", () => SettingsClicked?.Invoke());
-        _chipScroll = new HorizontalScrollView(context) { HorizontalScrollBarEnabled = false };
-        _chipScroll.AddView(_chips);
-        column.AddView(_chipScroll, context.Wide(top: 10));
+        _options.Add("Photo", Resource.Drawable.ic_picture, Does(Quick.Picture));
+        _options.Add("Camera", Resource.Drawable.ic_camera, Does(Quick.Camera));
+        _options.Add("Chats", Resource.Drawable.ic_chats, Does(Quick.Chats));
+        _options.Add("Settings", Resource.Drawable.ic_gear, () => SettingsClicked?.Invoke());
+        _options.Add("Explain", Resource.Drawable.ic_spark, Does(Quick.Explain)).ContentDescription = "Explain this screen";
+        _options.Add("Summarize", Resource.Drawable.ic_lines, Does(Quick.Summarize)).ContentDescription = "Summarize this screen";
+        _options.Add("Translate", Resource.Drawable.ic_translate, Does(Quick.Translate)).ContentDescription = "Translate this screen";
+        _showMe = _options.Add("Show me", Resource.Drawable.ic_pointer, () => { ShowMeChanged?.Invoke(!_showsWhere); SetShowMe(!_showsWhere); });
+        column.AddView(_options, context.Wide(top: 8));
 
-        _partChips = new LinearLayout(context) { Orientation = Orientation.Horizontal };
-        Chip("What is this?", Quick.WhatIsIt, Resource.Drawable.ic_spark, _partChips);
-        Chip("Google Lens", Quick.LensIt, Resource.Drawable.ic_search, _partChips);
-        Chip("Translate", Quick.TranslateIt, Resource.Drawable.ic_translate, _partChips);
-        Chip("Copy text", Quick.CopyIt, Resource.Drawable.ic_copy, _partChips);
-        _partScroll = new HorizontalScrollView(context) { HorizontalScrollBarEnabled = false };
-        _partScroll.AddView(_partChips);
-        column.AddView(_partScroll, context.Wide(top: 10));
+        // About what's circled.
+        _partOptions = new Options(context);
+        _partOptions.Add("What is it?", Resource.Drawable.ic_spark, Does(Quick.WhatIsIt));
+        _partOptions.Add("Lens", Resource.Drawable.ic_search, Does(Quick.LensIt)).ContentDescription = "Google Lens";
+        _partOptions.Add("Translate", Resource.Drawable.ic_translate, Does(Quick.TranslateIt));
+        _partOptions.Add("Copy text", Resource.Drawable.ic_copy, Does(Quick.CopyIt));
+        column.AddView(_partOptions, context.Wide(top: 8));
 
         column.AddView(_search = context.Push("", () => { if (_look is { } look) SearchClicked?.Invoke(look); }), context.Wide(top: 12));
         _search.Ellipsize = TextUtils.TruncateAt.End;
@@ -221,17 +222,11 @@ internal sealed class SheetView : FrameLayout
             _shade.Go(Moves.Alpha, 1);
         };
         _panel.LayoutChange += (_, _) => Circle.SetPanelTop(_panel.Top + _panel.Room);
-        PaintChips();
+        ShowMore(false);
+        SetUnrestricted(false);
     }
 
     private float _thrown;
-
-    private Button Chip(string text, Quick quick, int icon, LinearLayout? among = null)
-    {
-        var chip = Chip(text, () => QuickClicked?.Invoke(quick), among);
-        Picture(chip, icon);
-        return chip;
-    }
 
     private void Picture(Button button, int icon)
     {
@@ -242,26 +237,26 @@ internal sealed class SheetView : FrameLayout
         button.CompoundDrawablePadding = Context!.Dp(7);
     }
 
-    private Button Chip(string text, Action clicked, LinearLayout? among = null)
+    private void ShowMore(bool on)
     {
-        var chip = Context!.Push(text, clicked);
-        chip.SetTextSize(Android.Util.ComplexUnitType.Sp, 14);
-        chip.SetPadding(Context!.Dp(15), 0, Context!.Dp(15), 0);
-        (among ?? _chips).AddView(chip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, Context!.Dp(44)) { RightMargin = Context!.Dp(8) });
-        return chip;
+        _options.SetOpen(on);
+        _more.Show(on ? "Less" : "More", on ? Resource.Drawable.ic_close : Resource.Drawable.ic_more, lit: false);
     }
 
-    private void PaintChips()
+    /// <summary>Whether it goes ahead without asking first. What's written in the panel only changes with the next <see cref="Show"/>.</summary>
+    public void SetUnrestricted(bool on)
     {
-        _showMe.SetTextColor(Context!.Paint(_showsWhere ? Resource.Color.on_sky : Resource.Color.text));
-        ((_showMe.Background as RippleDrawable)?.GetDrawable(0) as GradientDrawable)?.SetColor(Context!.Paint(_showsWhere ? Resource.Color.sky : Resource.Color.haze));
-        _showMe.ContentDescription = _showsWhere ? "Show me where to tap, on" : "Show me where to tap, off";
+        _goesAhead = on;
+        _shield.Guards(!on, Resource.Color.surface);
+        _liveBar.SetUnrestricted(on);
+        ShowButtons();
     }
 
     public void SetShowMe(bool on)
     {
         _showsWhere = on;
-        PaintChips();
+        _showMe.Show("Show me", Resource.Drawable.ic_pointer, lit: on);
+        _showMe.ContentDescription = on ? "Show me where to tap, on" : "Show me where to tap, off";
     }
 
     // ----- what's in it
@@ -295,7 +290,7 @@ internal sealed class SheetView : FrameLayout
         _heard.Show(listening);
         if (listening && from != shows) SetHeard("");
         _input.Show(composing || picked && !_waiting);
-        _input.Hint = picked ? "Ask about this" : _picture.Drawable is not null ? "Ask about this picture" : CanDraw ? "Ask, or circle anything" : "What should I do?";
+        _input.Hint = picked ? "Ask about this" : _picture.Drawable is not null ? "Ask about this picture" : _goesAhead ? "Tell me, and I won't ask first" : CanDraw ? "Ask, or circle anything" : "What should I do?";
         _wave.Show(listening);
         _microphone.Show(listening);
         _keyboard.Show(listening);
@@ -315,13 +310,12 @@ internal sealed class SheetView : FrameLayout
             _bodyScroll.ScrollTo(0, 0);
             if (answering) _body.Reveal();
         }
-        _chipScroll.Show(composing && !busy);
-        _partScroll.Show(picked && !_waiting);
+        _options.Show(composing && !busy);
+        _partOptions.Show(picked && !_waiting);
         _search.Show(answering && look is not null);
         _search.Text = $"Search for {look}";
-        _newTask.Show(text.Length > 0);
         _panel.SetLight(listening || living || _waiting);
-        _panel.SetEdge(asking ? Resource.Color.sun_deep : listening ? Resource.Color.sky_bright : Resource.Color.line, asking || listening ? 2 : 1);
+        _panel.SetEdge(asking ? Resource.Color.sun_deep : _goesAhead ? Resource.Color.coral : listening ? Resource.Color.sky_bright : Resource.Color.line, asking || listening || _goesAhead ? 2 : 1);
         _icon.Show(asking ? Weather.Sunny : _waiting ? Weather.Windy : Weather.Calm);
 
         // Building them again would cut short a press.
@@ -356,7 +350,7 @@ internal sealed class SheetView : FrameLayout
         _buttons.Show(asking || setup || answering);
         ShowButtons();
         if (from == shows && waited == _waiting) return;
-        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _captions, _liveBar, _microphone, _chipScroll, _partScroll, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
+        foreach (var (part, i) in new View[] { _shimmer, _bodyScroll, _captions, _liveBar, _microphone, _options, _partOptions, _search, _buttons }.Where(v => v.Visibility == ViewStates.Visible).Select((v, i) => (v, i))) part.Arrive(50 + 45 * i);
     }
 
     /// <summary>What goes along with the next message, or null for nothing.</summary>
@@ -434,6 +428,8 @@ internal sealed class SheetView : FrameLayout
         var typed = _input.Text?.Trim().Length > 0;
         _mic.Show(Shows == SheetShows.Compose && !typed);
         _stop.Show(composing && _busy && !typed);
+        // During a task it can only be turned off.
+        _shield.Show(Shows == SheetShows.Compose && (!_busy || _goesAhead));
         var wasThere = _send.Visibility == ViewStates.Visible;
         _send.Show(composing && typed);
         if (!composing || !typed || wasThere) return;
@@ -537,9 +533,7 @@ internal sealed class SheetView : FrameLayout
         (_leaving, _growing, _bodyScroll.Fill, _panel.TopFirst) = (false, false, false, false);
         Circle.Alpha = 1;
         _panel.Forget();
-        // The same buttons are in the same place each time.
-        _chipScroll.ScrollTo(0, 0);
-        _partScroll.ScrollTo(0, 0);
+        ShowMore(false);
         _shade.Put(Moves.Alpha, 0);
         _shade.Go(Moves.Alpha, 1, 170, 1);
         // It can still be there if the panel went at once, as when the phone is locked.

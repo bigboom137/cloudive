@@ -32,7 +32,7 @@ public sealed class ChatActivity : DressedActivity
     private ScrollView _scroll = null!;
     private TextView _title = null!, _status = null!;
     private EditText _input = null!, _search = null!;
-    private ImageButton _send = null!, _live = null!, _stop = null!, _clear = null!;
+    private ImageButton _send = null!, _live = null!, _stop = null!, _clear = null!, _shield = null!;
     private ImageView _picture = null!;
     private SkyIcon _icon = null!;
     private View _scrim = null!, _drawer = null!, _drawerTop = null!;
@@ -366,10 +366,11 @@ public sealed class ChatActivity : DressedActivity
             button.SetImageResource(_aloud == turn ? Resource.Drawable.ic_stop : Resource.Drawable.ic_volume);
             button.ContentDescription = _aloud == turn ? "Stop reading" : "Listen";
         }
+        _shield.Guards(Service?.Unrestricted != true, Resource.Color.haze, inset: 3);
         var picture = Service?.Picture;
         _attached.Show(picture is not null);
         _picture.SetImageBitmap(picture);
-        _input.Hint = picture is not null ? "Ask about this picture" : "Ask or tell Cloudive";
+        _input.Hint = picture is not null ? "Ask about this picture" : Service?.Unrestricted == true ? "Tell me, and I won't ask first" : "Ask or tell Cloudive";
         ShowButtons();
     }
 
@@ -414,6 +415,12 @@ public sealed class ChatActivity : DressedActivity
         _input.SetPadding(this.Dp(4), this.Dp(10), this.Dp(4), this.Dp(10));
         _input.TextChanged += (_, _) => ShowButtons();
         row.AddView(_input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        row.AddView(_shield = this.Round(Resource.Drawable.ic_shield, "", () =>
+        {
+            if (Service is null) OpenSettings();
+            else if (Service.Unrestricted) Service.TurnUnrestrictedOff();
+            else StartActivity(new Intent(this, typeof(ProofActivity)));
+        }, back: Resource.Color.haze).Roomy());
         row.AddView(_live = this.Round(Resource.Drawable.ic_live, "Live: talk out loud", () => { if (Service is { } service) service.GoLive(); else OpenSettings(); }, back: Resource.Color.haze).Roomy());
         row.AddView(_stop = this.Round(Resource.Drawable.ic_stop, "Stop", () => Service?.StopWork(), Resource.Color.coral, Resource.Color.haze).Roomy());
         row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky).Roomy());

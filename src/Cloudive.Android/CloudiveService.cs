@@ -26,6 +26,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
     private readonly Handler _main = new(Looper.MainLooper!);
     private readonly AgentOptions _options = new();
+    private readonly Handler _trust = new(Looper.MainLooper!);
     private PhoneSettings _settings = null!;
     private PhoneDesktop _desktop = null!;
     private AgentSession _session = null!;
@@ -156,6 +157,8 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.SettingsClicked += () => OpenSettings();
         _overlay.NewTaskClicked += NewTask;
         _overlay.ShowMeChanged += on => _options.ShowMe = on;
+        _overlay.UnrestrictedClicked += SwitchUnrestricted;
+        _overlay.SetUnrestricted(Unrestricted);
         _overlay.ComposingChanged += on => _session?.SetComposing(on);
         _overlay.VoiceChanged += on => SetVoice(on);
         _overlay.TouchedOutside += TouchedOutside;
@@ -175,6 +178,73 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _overlay.Raised += GrowIntoChat;
         _overlay.SetPicture(_picture);
         _overlay.SetInApp(ChatActivity.Visible);
+    }
+
+    // ----- not asking first
+
+    private const long TrustedFor = 60 * 60 * 1000;
+
+    /// <summary>Whether it goes ahead without asking first. That's never saved, so it's off again whenever this starts.</summary>
+    internal bool Unrestricted => _options.Unrestricted;
+
+    /// <summary>Only for <see cref="ProofActivity"/>, once the person has proven that it's them.</summary>
+    internal void TurnUnrestrictedOn()
+    {
+        if (Locked) return;
+        SetUnrestricted(true);
+        _trust.PostDelayed(() =>
+        {
+            TurnUnrestrictedOff();
+            Android.Widget.Toast.MakeText(this, "Unrestricted mode is off again. Cloudive asks first.", Android.Widget.ToastLength.Long)!.Show();
+        }, TrustedFor);
+    }
+
+    /// <summary>The shield in the panel and in Live.</summary>
+    private void SwitchUnrestricted()
+    {
+        if (Unrestricted)
+        {
+            TurnUnrestrictedOff();
+            return;
+        }
+        if (_session.Running)
+        {
+            Android.Widget.Toast.MakeText(this, ProofActivity.Later, Android.Widget.ToastLength.Long)!.Show();
+            return;
+        }
+        // In Live, nothing should be said or heard in the meantime, or it would come back over Android's question.
+        if (_live)
+        {
+            if (_speaker.Talking) StopTalking();
+            _voice.Stop();
+            if (!_muted) _overlay.SetVoice(false, false);
+        }
+        // That question has to be seen, and it has a keyboard of its own.
+        _overlay.Close();
+        Open(new Intent(this, typeof(ProofActivity)).PutExtra(ProofActivity.FromPanel, true));
+    }
+
+    /// <summary>Called when Android has its answer, or won't get one, if it was asked for with the shield.</summary>
+    /// <param name="back">Whether the person is still there to go on with what was open.</param>
+    internal void AfterProof(bool back)
+    {
+        var there = !Locked && GetSystemService(PowerService) is PowerManager { IsInteractive: true };
+        if (_live && there) ListenLive();
+        else if (_live) SetLive(false);
+        else if (back && there) _overlay.Write();
+    }
+
+    internal void TurnUnrestrictedOff()
+    {
+        if (Unrestricted) SetUnrestricted(false);
+    }
+
+    private void SetUnrestricted(bool on)
+    {
+        _trust.RemoveCallbacksAndMessages(null);
+        _options.Unrestricted = on;
+        _overlay.SetUnrestricted(on);
+        Progress?.Invoke();
     }
 
     // ----- what can be done with a tap
@@ -727,6 +797,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         if (Current is null) return;
         Current = null;
+        TurnUnrestrictedOff();
         _session.Reset();
         _voice.Stop();
         _speaker.Dispose();
@@ -809,7 +880,11 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         public override void OnReceive(Context? context, Intent? intent)
         {
-            if (Current == service) service._overlay.SetAway(intent?.Action == Intent.ActionScreenOff || service.Locked);
+            if (Current != service) return;
+            var away = intent?.Action == Intent.ActionScreenOff || service.Locked;
+            // Whoever picks it up next may be somebody else.
+            if (away) service.TurnUnrestrictedOff();
+            service._overlay.SetAway(away);
         }
     }
 }

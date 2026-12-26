@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- To have the person prove it's them before unrestricted mode. Android does the checking, and nothing about the fingerprint gets here. -->
+  <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <!-- To set alarms and timers in the clock app. -->
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
   <!-- These two do nothing until the person allows them, each on a page of Android's settings: silencing the phone, and brightness and auto-rotate. -->

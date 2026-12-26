@@ -15,6 +15,8 @@ internal sealed class PillView
     private readonly Wave _wave;
     private readonly Button _resume;
     private readonly ImageButton _stop, _mute;
+    private readonly ImageView _shield;
+    private bool _unrestricted;
     private bool? _microphone;
 
     public Morph View { get; }
@@ -30,6 +32,9 @@ internal sealed class PillView
         var grip = new LinearLayout(context) { Orientation = Orientation.Horizontal, ContentDescription = "Cloudive. Opens to send it a message." };
         grip.SetGravity(GravityFlags.CenterVertical);
         grip.AddView(_icon = new SkyIcon(context), new LinearLayout.LayoutParams(context.Dp(34), context.Dp(34)) { LeftMargin = context.Dp(9), TopMargin = context.Dp(6), BottomMargin = context.Dp(6) });
+        _shield = new ImageView(context) { ContentDescription = "Unrestricted", Visibility = ViewStates.Gone, ImageTintList = Android.Content.Res.ColorStateList.ValueOf(context.Paint(Resource.Color.coral)) };
+        _shield.SetImageResource(Resource.Drawable.ic_shield_off);
+        grip.AddView(_shield, new LinearLayout.LayoutParams(context.Dp(19), context.Dp(19)) { LeftMargin = context.Dp(7) });
         _status = context.Words("", 15, bold: true);
         _status.SetSingleLine(true);
         // More of it for larger letters, as far as the screen goes.
@@ -84,7 +89,7 @@ internal sealed class PillView
         _stop.ContentDescription = phase == AgentPhase.Idle ? "Stop listening" : "Stop";
         var theirs = phase is AgentPhase.TakenOver or AgentPhase.YourTurn;
         View.SetLight(phase is not null && !theirs);
-        View.SetEdge(theirs ? Resource.Color.sun_deep : Resource.Color.sky_bright, 1.5);
+        View.SetEdge(theirs ? Resource.Color.sun_deep : _unrestricted ? Resource.Color.coral : Resource.Color.sky_bright, 1.5);
         _icon.Show(phase switch
         {
             AgentPhase.Thinking => Weather.Windy,
@@ -92,6 +97,13 @@ internal sealed class PillView
             AgentPhase.Idle => speaking ? Weather.Windy : Weather.Calm,
             _ => Weather.Sunny,
         });
+    }
+
+    /// <summary>Whether it goes ahead without asking first. The next <see cref="Show"/> has all of it.</summary>
+    public void SetUnrestricted(bool on)
+    {
+        _unrestricted = on;
+        _shield.Show(on);
     }
 
     public void SetLevel(double level)
