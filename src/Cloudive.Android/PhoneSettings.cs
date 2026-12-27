@@ -69,6 +69,8 @@ public sealed class PhoneSettings
     public int LiveEndsAfterMinutes { get; set; } = 1;
     /// <summary>Whether music and videos stay paused for as long as Live is open.</summary>
     public bool LivePausesSounds { get; set; }
+    /// <summary>The microphone to listen with, as <see cref="Phone.Mic.Key"/>. Empty lets the phone choose.</summary>
+    public string Microphone { get; set; } = "";
     /// <summary>Seconds without a word after which the microphone turns off, outside of Live.</summary>
     public int MicrophoneSeconds { get; set; } = 20;
     /// <summary>Whether the microphone turns off once it has heard one task, outside of Live. Otherwise it stays on during the task.</summary>

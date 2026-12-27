@@ -293,6 +293,9 @@
                 <Border Style="{StaticResource Card}">
                 <StackPanel>
                 <TextBlock Style="{StaticResource Heading}" Text="Listening" />
+                <TextBlock Style="{StaticResource Label}" Text="Microphone" />
+                <ComboBox x:Name="MicrophoneBox" AutomationProperties.Name="Microphone" DropDownOpened="OnListMicrophones" />
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="If the one you choose isn't connected, Cloudive uses the same one as Windows." />
                 <TextBlock Style="{StaticResource Label}" Text="Speech recognition" />
                 <ComboBox x:Name="SpeechBox" AutomationProperties.Name="Speech recognition">
                     <ComboBoxItem Content="Standard: works on any PC (190 MB download)" />

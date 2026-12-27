@@ -17,6 +17,11 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
     private SpeechRecognizer? _recognizer;
     private bool _onPhone, _stopped, _inCall;
     private int _failures;
+    /// <summary>The microphone the person chose. With none, speech recognition opens one itself.</summary>
+    private ChosenMicrophone? _own;
+    private bool _waits;
+    /// <summary>Whether this phone's speech recognition takes sound from somebody else, as far as is known. Nothing says so, other than trying.</summary>
+    private static bool _takesSound = true;
 
     public bool Active { get; private set; }
 
@@ -28,6 +33,8 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
     /// <summary>How loud it is, from 0 to 1.</summary>
     public event Action<double>? Level;
     public event Action<string>? Failed;
+    /// <summary>Something worth telling the person that doesn't hold anything up.</summary>
+    public event Action<string>? Noted;
 
     /// <summary>Whether what it heard was only Cloudive itself, talking. That's left out, as if it had been quiet.</summary>
     public Func<string, bool> IsOwnVoice { get; set; } = _ => false;
@@ -56,7 +63,51 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
             return;
         }
         (Active, _failures, _inCall) = (true, 0, InCall);
+        OpenOwn();
+        // It can take a second before anything comes from a wireless one, and what's said until then would be lost.
+        _waits = _own is { Wireless: true };
+        if (_waits) _main.PostDelayed(StopWaiting, 2500);
+        else Listen();
+    }
+
+    private void StopWaiting()
+    {
+        if (!_waits || !Active) return;
+        _waits = false;
         Listen();
+    }
+
+    private void OpenOwn()
+    {
+        if (!_takesSound || !OperatingSystem.IsAndroidVersionAtLeast(33) || ChosenMicrophone.Open(context, PhoneSettings.Current.Microphone) is not { } own) return;
+        _own = own;
+        void Here(Action what) => _main.Post(() => { if (Active && _own == own) what(); });
+        own.Level += level => Here(() => Level?.Invoke(level));
+        own.Sounds += () => Here(StopWaiting);
+        own.Ignored += () => Here(GiveUpOwn);
+        own.Lost += () => Here(ListenWithoutOwn);
+        own.Start();
+    }
+
+    private void ListenWithoutOwn()
+    {
+        _waits = false;
+        CloseOwn();
+        Release();
+        ListenAgain(100);
+    }
+
+    private void GiveUpOwn()
+    {
+        _takesSound = false;
+        ListenWithoutOwn();
+        Noted?.Invoke("This phone's speech recognition doesn't work with the microphone you chose, so it's using the one the phone chooses.");
+    }
+
+    private void CloseOwn()
+    {
+        _own?.Dispose();
+        _own = null;
     }
 
     public void Stop()
@@ -65,6 +116,7 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
         Active = false;
         _main.RemoveCallbacksAndMessages(null);
         Release();
+        CloseOwn();
     }
 
     private void Release()
@@ -83,9 +135,11 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
             _recognizer = _onPhone && OperatingSystem.IsAndroidVersionAtLeast(31) ? SpeechRecognizer.CreateOnDeviceSpeechRecognizer(context) : SpeechRecognizer.CreateSpeechRecognizer(context);
             _recognizer!.SetRecognitionListener(this);
         }
-        _recognizer.StartListening(new Intent(RecognizerIntent.ActionRecognizeSpeech)
+        var listen = new Intent(RecognizerIntent.ActionRecognizeSpeech)
             .PutExtra(RecognizerIntent.ExtraLanguageModel, RecognizerIntent.LanguageModelFreeForm)
-            .PutExtra(RecognizerIntent.ExtraPartialResults, true));
+            .PutExtra(RecognizerIntent.ExtraPartialResults, true);
+        if (OperatingSystem.IsAndroidVersionAtLeast(33)) _own?.HandOver(listen);
+        _recognizer.StartListening(listen);
     }
 
     private void ListenAgain(int wait) => _main.PostDelayed(Listen, wait);
@@ -100,6 +154,7 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
 
     public void OnReadyForSpeech(Bundle? @params)
     {
+        _own?.Taken();
         // It can still be on its way when this has just been told to stop.
         if (Active) Ready?.Invoke();
     }
@@ -113,10 +168,14 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
     // About -2 for a quiet room to 10 for speaking up.
     public void OnRmsChanged(float rmsdB)
     {
-        if (Active) Level?.Invoke(Math.Clamp((rmsdB + 2) / 12, 0, 1));
+        if (Active && _own is null) Level?.Invoke(Math.Clamp((rmsdB + 2) / 12, 0, 1));
     }
 
-    public void OnEndOfSpeech() => SpeakingChanged?.Invoke(false);
+    public void OnEndOfSpeech()
+    {
+        _own?.EndPhrase();
+        SpeakingChanged?.Invoke(false);
+    }
 
     public void OnPartialResults(Bundle? partialResults)
     {
@@ -148,6 +207,7 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
     public void OnError(SpeechRecognizerError error)
     {
         if (!Active) return;
+        _own?.EndPhrase();
         SpeakingChanged?.Invoke(false);
         // Nothing was said, which is no reason to stop.
         if (error is SpeechRecognizerError.NoMatch or SpeechRecognizerError.SpeechTimeout)
@@ -160,6 +220,11 @@ internal sealed class PhoneListener(Context context) : Java.Lang.Object, IRecogn
         if (error == SpeechRecognizerError.InsufficientPermissions)
         {
             Fail("Cloudive isn't allowed to use the microphone. Turn it on in Settings.");
+            return;
+        }
+        if (_own is not null && error == SpeechRecognizerError.Audio)
+        {
+            GiveUpOwn();
             return;
         }
         // Such as a language that hasn't been downloaded, which the phone's usual recognition may still know.

@@ -266,4 +266,30 @@ public class VoiceTests
         Assert.Equal(WaveFormatEncoding.Pcm, wave.WaveFormat.Encoding);
         Assert.InRange(wave.TotalTime.TotalSeconds, 0.5, 6);
     }
+
+    [Fact]
+    public async Task Changes_microphone_while_it_listens()
+    {
+        var opened = new ConcurrentQueue<FakeMicrophone>();
+        var (voice, log) = Listener(_ => "", () =>
+        {
+            var microphone = new FakeMicrophone(works: true);
+            opened.Enqueue(microphone);
+            return microphone;
+        });
+        using (voice)
+        {
+            // Nothing to change yet, and it shouldn't turn it on.
+            voice.SwitchMicrophone();
+            Assert.Empty(opened);
+            await voice.StartAsync(SpeechQuality.Standard);
+            voice.SwitchMicrophone();
+            Assert.Equal(2, opened.Count);
+            Assert.True(opened.First().Closed);
+            Assert.False(opened.Last().Closed);
+            Assert.True(voice.Active);
+        }
+        Assert.True(opened.Last().Closed);
+        Assert.DoesNotContain(log, said => said.StartsWith("Couldn't") || said.StartsWith("The microphone"));
+    }
 }

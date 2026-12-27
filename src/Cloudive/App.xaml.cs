@@ -68,7 +68,7 @@ public partial class App : Application, IAgentUi
         _history = new History(Path.Combine(AppSettings.Folder, "history"), () => _settings.KeepHistoryDays);
         _foreground = new ForegroundTracker();
         _monitor = new UserInputMonitor();
-        _voice = new VoiceListener();
+        _voice = new VoiceListener { NewMicrophone = () => new Microphone(_settings.Microphone) };
         _reader = new Reader(new WindowsVoice());
         _talkKey = new HotKey();
         _typeKey = new HotKey();
@@ -385,6 +385,7 @@ public partial class App : Application, IAgentUi
         _settingsWindow = new SettingsWindow(_settings, _phones);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         HoldWhileWriting(_settingsWindow);
+        var microphone = _settings.Microphone;
         _settingsWindow.Saved += startsOver =>
         {
             // A conversation belongs to the model it started with. Other changes, such as to the look, leave it alone.
@@ -401,6 +402,7 @@ public partial class App : Application, IAgentUi
             Skin.Apply(_settings.Appearance);
             _bar.Place();
             ApplySettings();
+            if (microphone != (microphone = _settings.Microphone)) _voice.SwitchMicrophone();
         };
         _settingsWindow.Show();
         _settingsWindow.Activate();

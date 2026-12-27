@@ -5,6 +5,9 @@ using Android.Content.PM;
 using ColorStateList = Android.Content.Res.ColorStateList;
 using Android.Graphics;
 using Android.Graphics.Drawables;
+using AudioDeviceCallback = Android.Media.AudioDeviceCallback;
+using AudioDeviceInfo = Android.Media.AudioDeviceInfo;
+using AudioManager = Android.Media.AudioManager;
 using Android.OS;
 using Android.Text;
 using Android.Views;
@@ -52,6 +55,9 @@ public sealed class SettingsActivity : DressedActivity
     private View _barBack = null!, _barPlace = null!;
     private Tab _tab;
     private Speaker? _sample;
+    private Spinner _microphone = null!;
+    private List<(string Key, string Title)> _microphones = [];
+    private Plugs? _plugs;
     private FrameLayout _likeThis = null!, _ballLikeThis = null!;
     private Func<Style> _chosen = null!;
     private Style? _liked;
@@ -201,6 +207,17 @@ public sealed class SettingsActivity : DressedActivity
 
         ai.AddView(this.Words("What gets sent", 14, bold: true), this.Wide(top: 10));
         ai.AddView(this.Words("During a task, screenshots of whatever is on your screen go to the AI you chose, along with your messages. Close anything private first, and don't use it for banking. Your voice is turned into text by your phone's own speech recognition, on the phone where that's possible. Otherwise the company that provides it, usually Google, hears it. Chats are saved on this phone only. If you go on with an old one, the AI gets what was said in it again.", 14, Resource.Color.text_quiet), this.Wide(top: 4));
+
+        // Before that, there's no way to have speech recognition listen to another one.
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            var hears = Card(voice, "Microphone");
+            _microphone = Pick(hears, "Listen with", Array.Empty<string>(), () => _microphones.FindIndex(m => m.Key == _settings.Microphone), at => _settings.Microphone = _microphones[at].Key);
+            ListMicrophones(_settings.Microphone);
+            hears.AddView(Note("For Live and for giving it a task by voice. If the one you choose isn't connected, the phone chooses. A Bluetooth one takes a second to start listening, and music on it sounds like a phone call until it stops."), this.Wide(top: 6));
+            _plugs = new Plugs(() => ListMicrophones(_microphones[Math.Max(0, _microphone.SelectedItemPosition)].Key));
+            ((AudioManager)GetSystemService(AudioService)!).RegisterAudioDeviceCallback(_plugs, null);
+        }
 
         var live = Card(voice, "Live");
         live.AddView(Note("A conversation that goes on until you end it. Tap the microphone, or the light, so that it can't hear you, and again to talk. It stays muted until you do. To end it, go back, pull the pill down, or say \u201cstop\u201d."), this.Wide());
@@ -461,7 +478,26 @@ public sealed class SettingsActivity : DressedActivity
     {
         _closed.Cancel();
         _sample?.Dispose();
+        if (_plugs is not null) ((AudioManager)GetSystemService(AudioService)!).UnregisterAudioDeviceCallback(_plugs);
         base.OnDestroy();
+    }
+
+    /// <summary>Shows the microphones there are now.</summary>
+    /// <param name="chosen">Which one is chosen here, saved or not.</param>
+    private void ListMicrophones(string chosen)
+    {
+        var now = Mic.Choices(ChosenMicrophone.There(this), chosen, _settings.Microphone);
+        if (now.SequenceEqual(_microphones)) return;
+        _microphones = now;
+        _microphone.Adapter = new Options(this, _microphone, [.. now.Select(m => m.Title)]);
+        _microphone.SetSelection(now.FindIndex(m => m.Key == chosen));
+    }
+
+    /// <summary>Says when something with a microphone is connected or taken away.</summary>
+    private sealed class Plugs(Action changed) : AudioDeviceCallback
+    {
+        public override void OnAudioDevicesAdded(AudioDeviceInfo[]? addedDevices) => changed();
+        public override void OnAudioDevicesRemoved(AudioDeviceInfo[]? removedDevices) => changed();
     }
 
     private void ShowUnrestricted()
@@ -609,7 +645,7 @@ public sealed class SettingsActivity : DressedActivity
         spinner.ContentDescription = label;
         card.AddView(spinner, this.Wide());
         spinner.ItemSelected += (_, _) => NoticeChanges();
-        _choices.Add(new Setting(() => spinner.SelectedItemPosition, at => spinner.SetSelection(at), saved, save));
+        _choices.Add(new Setting(() => spinner.SelectedItemPosition, at => spinner.SetSelection(Math.Min(at, spinner.Count - 1)), saved, save));
         return spinner;
     }
 

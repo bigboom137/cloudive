@@ -124,6 +124,7 @@ public sealed class LockActivity : DressedActivity, IAgentUi
             foreach (var show in new Action<double>[] { _microphone.SetLevel, _bar.SetLevel, _icon.SetLevel, _orb.Hear }) show(level);
         };
         _voice.Failed += message => { if (_live) EndLive(); else Listen(false); Say(message); };
+        _voice.Noted += Say;
 
         Window!.SetDecorFitsSystemWindows(false);
         SetContentView(Page());
@@ -186,6 +187,8 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         _input.SetTextColor(this.Paint(Resource.Color.text));
         _input.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
         _input.SetMaxLines(4);
+        // Otherwise it's the phone's own, which on a Samsung is uneven and puts the words too high.
+        _input.SetPadding(this.Dp(4), this.Dp(9), this.Dp(4), this.Dp(9));
         // The keyboard shouldn't suggest what the owner usually writes, or learn from somebody else.
         _input.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences | InputTypes.TextFlagNoSuggestions;
         _input.SetHorizontallyScrolling(false);

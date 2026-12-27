@@ -224,7 +224,7 @@ public class WindowTests
         foreach (var control in new Control[]
         {
             window.Providers, window.Key, window.Model, window.BaseUrl, window.Coordinates, window.SpeedBox, window.ResumeBox, window.AskBefore, window.Instructions, window.Shortcut, window.TypeShortcut,
-            window.StartupBox, window.HistoryBox, window.UpdatesBox, window.AppearanceBox, window.PlaceBox, window.SizeBox, window.SpeechBox, window.AloudBox, window.PairButton, window.SaveButton,
+            window.StartupBox, window.HistoryBox, window.UpdatesBox, window.AppearanceBox, window.PlaceBox, window.SizeBox, window.MicrophoneBox, window.SpeechBox, window.AloudBox, window.PairButton, window.SaveButton,
         }.Concat(window.Tabs.Items.Cast<Control>()))
             Assert.NotEqual("", System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(control).GetName());
 

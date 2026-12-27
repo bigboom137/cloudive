@@ -75,6 +75,7 @@ public partial class SettingsWindow : Window
         Instructions.Text = settings.CustomInstructions;
         Shortcut.Text = settings.Shortcut;
         TypeShortcut.Text = settings.TypeShortcut;
+        ListMicrophones(settings.Microphone);
         SpeechBox.SelectedIndex = (int)settings.SpeechQuality;
         AppearanceBox.SelectedIndex = (int)settings.Appearance;
         if (settings.BarX is not null) PlaceBox.Items.Add(new ComboBoxItem { Content = "Where I dragged it" });
@@ -435,6 +436,7 @@ public partial class SettingsWindow : Window
         settings.TypeShortcut = TypeShortcut.Text.Trim();
         settings.KeepHistoryDays = Number(HistoryBox.SelectedItem);
         settings.CheckForUpdates = UpdatesBox.IsChecked == true;
+        settings.Microphone = ChosenMicrophone;
         settings.SpeechQuality = (SpeechQuality)SpeechBox.SelectedIndex;
         settings.ReadAloud = (ReadAloud)AloudBox.SelectedIndex;
         settings.Appearance = (Appearance)AppearanceBox.SelectedIndex;
@@ -446,6 +448,18 @@ public partial class SettingsWindow : Window
             settings.BarX = settings.BarY = null;
         }
     }
+
+    private string ChosenMicrophone => (MicrophoneBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+
+    private void ListMicrophones(string chosen)
+    {
+        MicrophoneBox.Items.Clear();
+        foreach (var (name, shown) in Microphone.Choices(Microphone.Names(), chosen))
+            MicrophoneBox.Items.Add(new ComboBoxItem { Content = shown, Tag = name, IsSelected = name == chosen });
+    }
+
+    /// <summary>One may have been plugged in since the window opened.</summary>
+    private void OnListMicrophones(object? sender, EventArgs e) => ListMicrophones(ChosenMicrophone);
 
     private void OnCancel(object sender, RoutedEventArgs e) => Close();
 

@@ -56,6 +56,8 @@ public sealed class AppSettings
     public string TypeShortcut { get; set; } = "Ctrl+Shift+Space";
     public Appearance Appearance { get; set; }
     public SpeechQuality SpeechQuality { get; set; } = SpeechModel.Suggested;
+    /// <summary>What the microphone to listen with is called. Empty for the one Windows uses.</summary>
+    public string Microphone { get; set; } = "";
     /// <summary>Where the bar sits. Once it has been dragged, this is only which way it grows.</summary>
     public BarPlace BarPlace { get; set; }
     /// <summary>

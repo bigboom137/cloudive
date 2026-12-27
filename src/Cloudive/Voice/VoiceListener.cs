@@ -181,6 +181,16 @@ internal sealed partial class VoiceListener : IDisposable
         microphone.Start();
     }
 
+    /// <summary>Goes on with whichever microphone is chosen now, if it's listening.</summary>
+    public void SwitchMicrophone()
+    {
+        if (_microphone is null) return;
+        CloseMicrophone();
+        // Tried again in a moment by what watches over it.
+        try { OpenMicrophone(); }
+        catch (NAudio.MmException) { }
+    }
+
     private void CloseMicrophone() => Interlocked.Exchange(ref _microphone, null)?.Dispose();
 
     /// <summary>

@@ -108,6 +108,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
         _voice.SpeakingChanged += on => { if (!_live || !_speaker.Talking) _overlay.SetHearing(on); };
         _voice.Level += level => { if (!_live || !_speaker.Talking) _overlay.SetLevel(level); };
         _voice.Failed += message => { SetVoice(false); _overlay.Sky.Warn(message); };
+        _voice.Noted += message => _overlay.Sky.Warn(message);
 
         _style = StyleOf(Resources!.Configuration!);
         ApplySettings();
