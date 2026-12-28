@@ -224,7 +224,7 @@ public class WindowTests
         foreach (var control in new Control[]
         {
             window.Providers, window.Key, window.Model, window.BaseUrl, window.Coordinates, window.SpeedBox, window.ResumeBox, window.AskBefore, window.Instructions, window.Shortcut, window.TypeShortcut,
-            window.StartupBox, window.HistoryBox, window.UpdatesBox, window.AppearanceBox, window.PlaceBox, window.SizeBox, window.MicrophoneBox, window.SpeechBox, window.AloudBox, window.PairButton, window.SaveButton,
+            window.StartupBox, window.HistoryBox, window.NewTaskBox, window.UpdatesBox, window.AppearanceBox, window.PlaceBox, window.SizeBox, window.MicrophoneBox, window.SpeechBox, window.AloudBox, window.PairButton, window.SaveButton,
         }.Concat(window.Tabs.Items.Cast<Control>()))
             Assert.NotEqual("", System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(control).GetName());
 
@@ -261,11 +261,11 @@ public class WindowTests
         }
         void Change(SettingsWindow window)
         {
-            (window.HistoryBox.SelectedIndex, window.AloudBox.SelectedIndex, window.AppearanceBox.SelectedIndex, window.UpdatesBox.IsChecked, window.StartupBox.IsChecked) = (0, 2, 2, false, true);
+            (window.HistoryBox.SelectedIndex, window.AloudBox.SelectedIndex, window.AppearanceBox.SelectedIndex, window.UpdatesBox.IsChecked, window.NewTaskBox.IsChecked, window.StartupBox.IsChecked) = (0, 2, 2, false, true, true);
         }
         void AssertUntouched()
         {
-            Assert.Equal((30, ReadAloud.Never, Appearance.Windows, true), (settings.KeepHistoryDays, settings.ReadAloud, settings.Appearance, settings.CheckForUpdates));
+            Assert.Equal((30, ReadAloud.Never, Appearance.Windows, true, false), (settings.KeepHistoryDays, settings.ReadAloud, settings.Appearance, settings.CheckForUpdates, settings.NewTaskEachTime));
             Assert.Empty(registry.Values);
             Assert.Empty(saved);
         }
@@ -302,7 +302,7 @@ public class WindowTests
         AssertUntouched();
         registry.Locked = false;
         window.Save();
-        Assert.Equal((0, ReadAloud.Always, Appearance.Dark, false), (settings.KeepHistoryDays, settings.ReadAloud, settings.Appearance, settings.CheckForUpdates));
+        Assert.Equal((0, ReadAloud.Always, Appearance.Dark, false, true), (settings.KeepHistoryDays, settings.ReadAloud, settings.Appearance, settings.CheckForUpdates, settings.NewTaskEachTime));
         Assert.Equal(0, Assert.Single(stored).KeepHistoryDays);
         Assert.Single(registry.Values);
         // None of that is anything a conversation has to start over for.

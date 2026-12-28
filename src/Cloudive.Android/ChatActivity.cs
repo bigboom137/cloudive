@@ -388,7 +388,6 @@ public sealed class ChatActivity : DressedActivity
         composer.AddView(_attached, this.Wide());
 
         var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        row.SetGravity(GravityFlags.Bottom);
         var add = this.Round(Resource.Drawable.ic_plus, "Add a picture", () => { }, back: Resource.Color.haze).Roomy();
         add.Click += (_, _) =>
         {
@@ -410,9 +409,7 @@ public sealed class ChatActivity : DressedActivity
         _input.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
         _input.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences | InputTypes.TextFlagAutoCorrect | InputTypes.TextFlagMultiLine;
         _input.SetMaxLines(6);
-        _input.SetMinHeight(this.Dp(48));
-        _input.Gravity = GravityFlags.CenterVertical;
-        _input.SetPadding(this.Dp(4), this.Dp(10), this.Dp(4), this.Dp(10));
+        _input.SetPadding(this.Dp(4), 0, this.Dp(4), 0);
         _input.TextChanged += (_, _) => ShowButtons();
         row.AddView(_input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
         row.AddView(_shield = this.Round(Resource.Drawable.ic_shield, "", () =>
@@ -421,9 +418,10 @@ public sealed class ChatActivity : DressedActivity
             else if (Service.Unrestricted) Service.TurnUnrestrictedOff();
             else StartActivity(new Intent(this, typeof(ProofActivity)));
         }, back: Resource.Color.haze).Roomy());
-        row.AddView(_live = this.Round(Resource.Drawable.ic_live, "Live: talk out loud", () => { if (Service is { } service) service.GoLive(); else OpenSettings(); }, back: Resource.Color.haze).Roomy());
+        row.AddView(_live = this.Round(Resource.Drawable.ic_live, "Live: talk out loud", () => { if (Service is { } service) service.GoLive(goesOn: true); else OpenSettings(); }, back: Resource.Color.haze).Roomy());
         row.AddView(_stop = this.Round(Resource.Drawable.ic_stop, "Stop", () => Service?.StopWork(), Resource.Color.coral, Resource.Color.haze).Roomy());
         row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky).Roomy());
+        row.Along(_input);
         composer.AddView(row, this.Wide());
         return composer;
     }

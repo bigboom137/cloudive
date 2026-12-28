@@ -370,7 +370,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     internal void Attach(Android.Graphics.Bitmap? picture, string text)
     {
         // In the app, it's for the chat that's open there.
-        if (!_pictureForChat) StartOverIfQuiet();
+        if (!_pictureForChat) StartOverIfDue();
         if (picture is not null) SetPicture(picture);
         // The app is still there behind this.
         if (_pictureForChat && text.Length == 0)
@@ -401,7 +401,12 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     internal Android.Graphics.Bitmap? Picture => _picture;
     internal void DropPicture() => SetPicture(null);
     internal void StopWork() => _session.Stop();
-    internal void GoLive() => SetLive(true);
+    /// <param name="goesOn">Whether it's about the chat that's open, in the app.</param>
+    internal void GoLive(bool goesOn)
+    {
+        if (!goesOn) StartOverIfDue();
+        SetLive(true);
+    }
 
     internal void ReadAloud(string? text)
     {
@@ -687,10 +692,12 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
 
     private bool Locked => GetSystemService(KeyguardService) is KeyguardManager { IsKeyguardLocked: true };
 
-    /// <summary>After a while without a word, what comes next is about something else.</summary>
-    private void StartOverIfQuiet()
+    /// <summary>After a while without a word, or each time if that's what the person likes, what comes next is about something else.</summary>
+    private void StartOverIfDue()
     {
-        if (!_session.Running && !_overlay.Open && Chats.Current.Turns.Count > 0 && _settings.NewChatAfterMinutes is > 0 and var quiet && SystemClock.ElapsedRealtime() - _usedAt > quiet * 60_000L) NewTask();
+        if (_session.Running || _overlay.Open || Chats.Current.Turns.Count == 0) return;
+        var quiet = _settings.NewChatAfterMinutes;
+        if (quiet < 0 || quiet > 0 && SystemClock.ElapsedRealtime() - _usedAt > quiet * 60_000L) NewTask();
     }
 
     /// <summary>What the accessibility shortcut and holding the power button do: opens the panel, or closes it.</summary>
@@ -701,7 +708,7 @@ public sealed class CloudiveService : AccessibilityService, IAgentUi
     {
         if (_summoning) return;
         _island.Connect();
-        StartOverIfQuiet();
+        StartOverIfDue();
         var opens = circle ? OpensAs.Circle : _settings.Opens;
         var writes = opens is OpensAs.Typing or OpensAs.Listening;
         (Android.Graphics.Bitmap Screen, Task<ScreenMap> Map)? behind = null;

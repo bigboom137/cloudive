@@ -108,7 +108,6 @@ internal sealed class SheetView : FrameLayout
         row.AddView(_heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
         _heard = context.Words("", context.Reads(17));
         _heard.SetMaxLines(4);
-        _heard.Ellipsize = TextUtils.TruncateAt.Start;
         row.AddView(_heard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
 
         _input = new EditText(context) { Hint = "What should I do?", Background = null };
@@ -116,13 +115,14 @@ internal sealed class SheetView : FrameLayout
         _input.Matching();
         _input.SetTextColor(context.Paint(Resource.Color.text));
         _input.SetHintTextColor(context.Paint(Resource.Color.text_quiet));
-        _input.SetMaxLines(6);
         _input.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences | InputTypes.TextFlagAutoCorrect;
         // Wraps like a message, but the keyboard's action key still sends.
         _input.SetHorizontallyScrolling(false);
+        // After the type, which would set it to one.
+        _input.SetMaxLines(6);
         // Turned sideways, some keyboards would otherwise cover everything with a text box of their own.
         _input.ImeOptions = ImeAction.Send | (ImeAction)(int)(ImeFlags.NoExtractUi | ImeFlags.NoFullscreen);
-        _input.SetPadding(0, context.Dp(9), context.Dp(4), context.Dp(9));
+        _input.SetPadding(0, 0, context.Dp(4), 0);
         _input.EditorAction += (_, e) => { e.Handled = true; Submit(); };
         // Enter on a real keyboard. The on-screen one sometimes keeps the press to itself and only lets the release through,
         // which would otherwise move on to the next control.
@@ -142,6 +142,9 @@ internal sealed class SheetView : FrameLayout
         row.AddView(_send = context.Round(Resource.Drawable.ic_send, "Send", Submit, Resource.Color.on_sky, Resource.Color.sky));
         row.AddView(_expand = context.Round(Resource.Drawable.ic_expand, "Open in the app", () => Raised?.Invoke()));
         row.AddView(_close = context.Round(Resource.Drawable.ic_close, "Close", () => Dismissed?.Invoke()));
+        row.Along(_input, _heard);
+        // Of more lines than fit, it shows the last ones, which are what the person is saying now.
+        _heard.Gravity = GravityFlags.Bottom | GravityFlags.Start;
         column.AddView(row, context.Wide());
         column.AddView(_shimmer = new Shimmer(context) { ContentDescription = "Looking" }, context.Wide(top: 12, bottom: 4));
         column.AddView(_bodyScroll, context.Wide(top: 8));

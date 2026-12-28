@@ -186,12 +186,12 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         _input.Matching();
         _input.SetTextColor(this.Paint(Resource.Color.text));
         _input.SetHintTextColor(this.Paint(Resource.Color.text_quiet));
-        _input.SetMaxLines(4);
-        // Otherwise it's the phone's own, which on a Samsung is uneven and puts the words too high.
-        _input.SetPadding(this.Dp(4), this.Dp(9), this.Dp(4), this.Dp(9));
+        _input.SetPadding(this.Dp(4), 0, this.Dp(4), 0);
         // The keyboard shouldn't suggest what the owner usually writes, or learn from somebody else.
         _input.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences | InputTypes.TextFlagNoSuggestions;
         _input.SetHorizontallyScrolling(false);
+        // After the type, which would set it to one.
+        _input.SetMaxLines(4);
         _input.ImeOptions = ImeAction.Send | (ImeAction)(int)(ImeFlags.NoExtractUi | ImeFlags.NoFullscreen | ImeFlags.NoPersonalizedLearning);
         _input.EditorAction += (_, e) => { e.Handled = true; Send(); };
         _input.KeyPress += (_, e) =>
@@ -205,6 +205,8 @@ public sealed class LockActivity : DressedActivity, IAgentUi
         row.AddView(_talk = this.Round(Resource.Drawable.ic_live, "Live: talk out loud", StartLive, back: Resource.Color.haze));
         row.AddView(_stop = this.Round(Resource.Drawable.ic_stop, "Stop", () => _session.Stop(), Resource.Color.coral, Resource.Color.haze));
         row.AddView(_send = this.Round(Resource.Drawable.ic_send, "Send", Send, Resource.Color.on_sky, Resource.Color.sky));
+        // The phone's own space around the words is uneven on a Samsung, and puts them too high.
+        row.Along(_input);
         panel.AddView(row, this.Wide(top: 14));
         panel.AddView(_unlock = this.Push("Unlock for everything else", Unlock), this.Wide(top: 10));
         panel.AddView(_captions = new Captions(this), this.Wide(top: 4, bottom: 8));

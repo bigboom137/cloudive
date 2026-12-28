@@ -294,8 +294,8 @@ public sealed class SettingsActivity : DressedActivity
                 Chats.Tidy();
             });
         kept.AddView(Note("Each message is deleted that long after it was sent, except in chats you pin. If you choose fewer days, older ones are deleted as soon as you save."), this.Wide(top: 6));
-        Pick(kept, "Start a new chat after", [(5, "5 quiet minutes"), (15, "15 quiet minutes"), (30, "30 quiet minutes"), (60, "1 quiet hour"), (180, "3 quiet hours"), (480, "8 quiet hours"), (0, "Only when I ask for one")], () => _settings.NewChatAfterMinutes, value => _settings.NewChatAfterMinutes = value);
-        kept.AddView(Note("When you open the panel after that long without a word. The old one stays in your chats, where you can go on with it."), this.Wide(top: 6));
+        Pick(kept, "Start a new chat", [(-1, "Every time I open the panel"), (5, "After 5 quiet minutes"), (15, "After 15 quiet minutes"), (30, "After 30 quiet minutes"), (60, "After 1 quiet hour"), (180, "After 3 quiet hours"), (480, "After 8 quiet hours"), (0, "Only when I ask for one")], () => _settings.NewChatAfterMinutes, value => _settings.NewChatAfterMinutes = value);
+        kept.AddView(Note("The next time you open the panel. The old one stays in your chats, where you can go on with it."), this.Wide(top: 6));
         kept.AddView(this.Push("Open your chats", () => StartActivity(new Intent(this, typeof(ChatActivity)))), this.Wide(top: 10));
 
         var whole = new FrameLayout(this);

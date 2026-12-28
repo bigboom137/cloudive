@@ -83,6 +83,7 @@ public partial class SettingsWindow : Window
         SizeBox.SelectedItem = SizeBox.Items.Cast<ComboBoxItem>().MinBy(item => Math.Abs(Number(item) - settings.BarSize));
         HistoryBox.SelectedItem = HistoryBox.Items.Cast<ComboBoxItem>().MinBy(item => Math.Abs(Number(item) - settings.KeepHistoryDays));
         AloudBox.SelectedIndex = (int)settings.ReadAloud;
+        NewTaskBox.IsChecked = settings.NewTaskEachTime;
         UpdatesBox.IsChecked = settings.CheckForUpdates;
         StartupBox.IsChecked = _startup.On;
 
@@ -435,6 +436,7 @@ public partial class SettingsWindow : Window
         settings.Shortcut = Shortcut.Text.Trim();
         settings.TypeShortcut = TypeShortcut.Text.Trim();
         settings.KeepHistoryDays = Number(HistoryBox.SelectedItem);
+        settings.NewTaskEachTime = NewTaskBox.IsChecked == true;
         settings.CheckForUpdates = UpdatesBox.IsChecked == true;
         settings.Microphone = ChosenMicrophone;
         settings.SpeechQuality = (SpeechQuality)SpeechBox.SelectedIndex;

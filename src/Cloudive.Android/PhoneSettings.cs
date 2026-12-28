@@ -53,7 +53,7 @@ public sealed class PhoneSettings
     public bool KeepsChats { get; set; } = true;
     /// <summary>Days after which what was said is deleted. 0 keeps it until the person deletes it.</summary>
     public int KeepChatsDays { get; set; } = (int)ChatLog.Usual.TotalDays;
-    /// <summary>Minutes without a word after which opening the panel starts a new chat. 0 never does.</summary>
+    /// <summary>Minutes without a word after which opening the panel starts a new chat. 0 never does, and less than that always does.</summary>
     public int NewChatAfterMinutes { get; set; } = 30;
     /// <summary>Whether Live says its answers out loud, rather than only showing them.</summary>
     public bool LiveTalks { get; set; } = true;

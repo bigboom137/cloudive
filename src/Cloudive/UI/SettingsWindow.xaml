@@ -242,6 +242,9 @@
                 </ComboBox>
                 <TextBlock Style="{StaticResource Quiet}" Margin="0,6,0,0" Text="They stay on this PC. After that, they're deleted." />
 
+                <CheckBox x:Name="NewTaskBox" Content="Start a new task every time I open the bar" />
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,4,0,0" Text="Otherwise it still knows what you said before, until you choose New task." />
+
                 <CheckBox x:Name="UpdatesBox" Content="Tell me about new versions" />
                 <TextBlock Style="{StaticResource Quiet}" Margin="0,4,0,0" Text="It asks GitHub once a day, and never downloads or installs anything by itself." />
                 </StackPanel>

@@ -42,7 +42,7 @@ public sealed class ShortcutActivity : Activity
         if (CloudiveService.Current is not { Ready: true } service) StartActivity(new Intent(this, typeof(SettingsActivity)).AddFlags(ActivityFlags.NewTask));
         else if (Intent?.Action == Fresh) StartActivity(new Intent(this, typeof(ChatActivity)).AddFlags(ActivityFlags.NewTask).PutExtra(ChatActivity.Fresh, true));
         // During a task there's no starting a conversation, but it can be told something.
-        else if (Intent?.Action == Live && !service.Working) service.GoLive();
+        else if (Intent?.Action == Live && !service.Working) service.GoLive(goesOn: false);
         else service.Attach(null, "");
         Finish();
     }

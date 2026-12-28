@@ -72,6 +72,8 @@ public sealed class AppSettings
     public int BarSize { get; set; } = 100;
     /// <summary>How many days questions and answers are kept on this PC. 0 doesn't keep them.</summary>
     public int KeepHistoryDays { get; set; } = 30;
+    /// <summary>Whether opening the bar starts a new task, rather than going on with the last one.</summary>
+    public bool NewTaskEachTime { get; set; }
     public ReadAloud ReadAloud { get; set; }
     /// <summary>Whether to ask GitHub once a day if there's a newer version.</summary>
     public bool CheckForUpdates { get; set; } = true;

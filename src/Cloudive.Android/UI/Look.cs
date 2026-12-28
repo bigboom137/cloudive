@@ -113,6 +113,33 @@ internal static class Look
         return field;
     }
 
+    /// <summary>
+    /// Has a row that can get more than one line stay tidy: a picture in front of the words keeps to the first line, and the
+    /// buttons to the last. With one line, they're all level.
+    /// </summary>
+    /// <param name="words">What there can be more lines of. All have to be the same size.</param>
+    public static void Along(this LinearLayout row, params TextView[] words)
+    {
+        var (first, line) = (row.IndexOfChild(words[0]), words[0].LineHeight);
+        View[] others = [.. Enumerable.Range(0, row.ChildCount).Select(at => row.GetChildAt(at)!).Where(child => child is not TextView)];
+        // One line is as tall as the buttons, unless it's written very large.
+        var tall = Math.Max(others.Max(other => other.LayoutParameters!.Height), line + row.Context!.Dp(12));
+        var above = (tall - line) / 2;
+        foreach (var text in words)
+        {
+            text.SetPadding(text.PaddingLeft, above, text.PaddingRight, above);
+            text.SetMinimumHeight(tall);
+            text.SetMinHeight(tall);
+            text.Gravity = GravityFlags.CenterVertical | GravityFlags.Start;
+        }
+        foreach (var other in others)
+        {
+            var place = (LinearLayout.LayoutParams)other.LayoutParameters!;
+            place.TopMargin = place.BottomMargin = (tall - place.Height) / 2;
+            place.Gravity = other is not ImageButton && row.IndexOfChild(other) < first ? GravityFlags.Top : GravityFlags.Bottom;
+        }
+    }
+
     /// <summary>Lets the empty space around a round button be pressed as well, which makes it as large as Android recommends.</summary>
     public static ImageButton Roomy(this ImageButton button)
     {

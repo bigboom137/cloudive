@@ -138,14 +138,14 @@ public partial class App : Application, IAgentUi
             Visible = true,
             ContextMenuStrip = new System.Windows.Forms.ContextMenuStrip(),
         };
-        _tray.ContextMenuStrip.Items.Add("Open", null, (_, _) => _bar.Summon());
+        _tray.ContextMenuStrip.Items.Add("Open", null, (_, _) => Summon());
         _tray.ContextMenuStrip.Items.Add("History", null, (_, _) => OpenHistory(saved: false));
         _tray.ContextMenuStrip.Items.Add("Settings", null, (_, _) => OpenSettings());
         _tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => Shutdown());
-        _tray.MouseClick += (_, args) => { if (args.Button == System.Windows.Forms.MouseButtons.Left) _bar.Summon(); };
+        _tray.MouseClick += (_, args) => { if (args.Button == System.Windows.Forms.MouseButtons.Left) Summon(); };
 
         _bar.Summon();
-        ThreadPool.RegisterWaitForSingleObject(_summon, (_, _) => Dispatcher.InvokeAsync(_bar.Summon), null, Timeout.Infinite, executeOnlyOnce: false);
+        ThreadPool.RegisterWaitForSingleObject(_summon, (_, _) => Dispatcher.InvokeAsync(Summon), null, Timeout.Infinite, executeOnlyOnce: false);
         ApplySettings();
         // A monitor that was unplugged, turned or rescaled, or a taskbar that moved, could otherwise leave the bar out of sight.
         SystemEvents.DisplaySettingsChanged += (_, _) => PlaceAgain();
@@ -184,8 +184,21 @@ public partial class App : Application, IAgentUi
             _captions.Warn($"Another app is using {string.Join(" and ", taken)}. Choose a different shortcut in Settings.");
     }
 
+    /// <summary>If that's what the person likes, coming back to the bar is about something else.</summary>
+    private void StartOverIfDue()
+    {
+        if (_settings.NewTaskEachTime && !_bar.Shown && !_session.Running && _history.Current.Turns.Count > 0) NewTask();
+    }
+
+    private void Summon()
+    {
+        StartOverIfDue();
+        _bar.Summon();
+    }
+
     private void Toggle(bool talk)
     {
+        StartOverIfDue();
         _bar.Toggle(talk);
         if (_bar.Shown) return;
         _captions.Clear();
