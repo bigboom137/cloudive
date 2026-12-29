@@ -3,18 +3,11 @@ using NAudio.Wave;
 
 namespace Cloudive.Voice;
 
-/// <summary>Where the sound comes from. Tests swap in a fake, which hears nothing.</summary>
-internal interface IMicrophone : IDisposable
-{
-    /// <summary>A piece of 16 kHz sound. Can come from any thread.</summary>
-    event Action<float[]>? Arrived;
-    /// <exception cref="MmException">There isn't one, or Windows doesn't allow it.</exception>
-    void Start();
-}
-
 /// <summary>The microphone the person chose, or whichever Windows is set to use at the moment this is made if that one isn't there.</summary>
 internal sealed class Microphone : IMicrophone
 {
+    public const string Missing = "Couldn't use the microphone. Check that one is connected, and that Windows lets desktop apps use it.";
+
     /// <summary>Windows only gives this much of a name here.</summary>
     private const int LongestName = 31;
 
@@ -56,7 +49,11 @@ internal sealed class Microphone : IMicrophone
         };
     }
 
-    public void Start() => _device.StartRecording();
+    public void Start()
+    {
+        try { _device.StartRecording(); }
+        catch (MmException e) { throw new MicrophoneException(e); }
+    }
 
     public void Dispose()
     {

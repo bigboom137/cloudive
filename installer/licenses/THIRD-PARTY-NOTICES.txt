@@ -7,10 +7,17 @@ MIT License (full text below)
   .NET and its libraries            Copyright (c) .NET Foundation and Contributors
                                     (see also dotnet-LICENSE.txt and dotnet-ThirdPartyNotices.txt)
   Microsoft.Extensions.AI           Copyright (c) Microsoft Corporation
-  NAudio                            Copyright Mark Heath
+  NAudio (Windows only)             Copyright Mark Heath
   Whisper.net                       Copyright (c) 2024 sandrohanea
   whisper.cpp and ggml              Copyright (c) The ggml authors
   Silero VAD (speech detection)     Copyright (c) 2020-present Silero Team
+  GirCore (Linux only)              Copyright (c) 2020 Gir-Core
+  SkiaSharp (Linux only)            Copyright (c) 2015-2016 Xamarin, Inc.
+                                    Copyright (c) 2017-2018 Microsoft Corporation
+
+3-clause BSD License (full text in skiasharp-ThirdPartyNotices.txt, which comes with the
+app for Linux, along with those of the libraries that Skia itself includes)
+  Skia (Linux only)                 Copyright (c) 2011 Google Inc.
 
 The speech model that Cloudive downloads on first use is OpenAI's Whisper, also under
 the MIT License.                    Copyright (c) 2022 OpenAI

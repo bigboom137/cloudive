@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Name=Cloudive
+GenericName=AI assistant
+Comment=Tell your PC what to do
+Exec=cloudive
+TryExec=cloudive
+Icon=cloudive
+Terminal=false
+StartupNotify=false
+StartupWMClass=app.cloudive.Cloudive
+Categories=Utility;
+Keywords=AI;assistant;voice;automation;
+Actions=talk;type;settings;history;
+
+[Desktop Action talk]
+Name=Talk
+Exec=cloudive talk
+
+[Desktop Action type]
+Name=Type
+Exec=cloudive type
+
+[Desktop Action settings]
+Name=Settings
+Exec=cloudive settings
+
+[Desktop Action history]
+Name=History
+Exec=cloudive history

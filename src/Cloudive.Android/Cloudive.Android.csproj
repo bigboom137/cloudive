@@ -47,7 +47,7 @@
     <Compile Include="..\Cloudive\Updates.cs" />
     <Compile Include="..\Cloudive\Voice\Spoken.cs;..\Cloudive\Voice\TalkingOver.cs" LinkBase="Voice" />
     <Compile Include="..\Cloudive\Link\LinkProtocol.cs" LinkBase="Link" />
-    <Compile Include="..\Cloudive\Providers\*.cs" Exclude="..\Cloudive\Providers\ClaudeCode.cs;..\Cloudive\Providers\ClaudePlanConversation.cs;..\Cloudive\Providers\ToolServer.cs" LinkBase="Providers" />
+    <Compile Include="..\Cloudive\Providers\*.cs" Exclude="..\Cloudive\Providers\ClaudeCode*.cs;..\Cloudive\Providers\ClaudePlanConversation.cs;..\Cloudive\Providers\ToolServer.cs" LinkBase="Providers" />
   </ItemGroup>
 
 </Project>

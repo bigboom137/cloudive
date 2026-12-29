@@ -1,6 +1,6 @@
 name: Build
 
-# Every push is tested and builds an installer. Pushing a tag such as v0.1.0 also publishes it as a release.
+# Every push is tested and builds an installer for Windows and a package for Ubuntu. Pushing a tag such as v0.1.0 also publishes it as a release.
 on:
   push:
     branches: [main]
@@ -102,7 +102,59 @@ jobs:
           name: CloudiveSetup
           path: dist/CloudiveSetup.exe
 
-  # Only checks that it builds. The two apps share code, and a change made for one can break the other.
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Get what the tests and the package need
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes desktop-file-utils libgtk-4-1 libxkbcommon0 patchelf xkb-data
+
+      - name: Test
+        run: dotnet test tests/Cloudive.Linux.Tests
+
+      - name: Build the package
+        run: |
+          desktop-file-validate installer/linux/app.cloudive.Cloudive.desktop
+          bash installer/linux/build.sh
+
+      # In the oldest Ubuntu it's for, because this machine may have an older one. Nothing is shown there, so it can't really open.
+      - name: Install, run and uninstall
+        run: |
+          version=$(dpkg-deb --field dist/Cloudive-Linux-amd64.deb Version)
+          docker run --rm --volume "$PWD/dist:/dist:ro" --env VERSION="$version" ubuntu:26.04 bash -euc '
+            fail() { echo "$1" >&2; exit 1; }
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update --quiet
+            apt-get install --yes --quiet --no-install-recommends /dist/Cloudive-Linux-amd64.deb
+
+            shown=$(cloudive --version)
+            [ "$shown" = "$VERSION" ] || fail "It says it is version $shown, but the package is $VERSION."
+            cloudive --help
+            if said=$(cloudive 2>&1); then fail "It opened without Hyprland."; fi
+            [[ $said == *"needs Hyprland"* ]] || fail "It did not say that it needs Hyprland, but: $said"
+            missing=$(find /usr/lib/cloudive -type f \( -name "*.so" -o -name cloudive \) -exec ldd {} + 2> /dev/null | grep "not found" || true)
+            [ -z "$missing" ] || fail "Libraries are missing: $missing"
+
+            apt-get purge --yes --quiet cloudive
+            for left in /usr/lib/cloudive /usr/bin/cloudive /usr/share/applications/app.cloudive.Cloudive.desktop /usr/share/icons/hicolor/scalable/apps/cloudive.svg /usr/share/doc/cloudive; do
+              if [ -e "$left" ] || [ -L "$left" ]; then fail "Uninstalling left $left behind."; fi
+            done
+            echo "Installed, run and uninstalled."
+          '
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Cloudive-Linux
+          path: dist/Cloudive-Linux-amd64.deb
+
+  # Only checks that it builds. The apps share code, and a change made for one can break the others.
   android:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -120,8 +172,10 @@ jobs:
       - run: dotnet build src/Cloudive.Android -c Release "-p:AndroidSdkDirectory=$env:ANDROID_HOME"
 
   release:
-    if: github.ref_type == 'tag'
-    needs: installer
+    # Trouble with the Ubuntu package, such as a mirror that's down, mustn't keep the Windows one from coming out. Then it's added
+    # later with gh release upload, and Cloudive for Linux doesn't mention the new version until it's there.
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.installer.result == 'success' }}
+    needs: [installer, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -130,6 +184,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: CloudiveSetup
-      - run: gh release create "$GITHUB_REF_NAME" CloudiveSetup.exe --verify-tag --title "Cloudive ${GITHUB_REF_NAME#v}" --notes-file "installer/notes/$GITHUB_REF_NAME.md"
+      - uses: actions/download-artifact@v8
+        if: needs.linux.result == 'success'
+        with:
+          name: Cloudive-Linux
+      - run: gh release create "$GITHUB_REF_NAME" CloudiveSetup.exe $(ls Cloudive-Linux-amd64.deb 2>/dev/null) --verify-tag --title "Cloudive ${GITHUB_REF_NAME#v}" --notes-file "installer/notes/$GITHUB_REF_NAME.md"
         env:
           GH_TOKEN: ${{ github.token }}

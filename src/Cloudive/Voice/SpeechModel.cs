@@ -1,6 +1,5 @@
 using System.IO;
 using System.Net.Http;
-using Microsoft.Win32;
 using Whisper.net;
 using Whisper.net.Ggml;
 using Whisper.net.LibraryLoader;
@@ -16,10 +15,8 @@ internal interface IRecognizer : IAsyncDisposable
 }
 
 /// <summary>Turns recorded speech into text on this PC, using Whisper.</summary>
-internal sealed class SpeechModel : IRecognizer
+internal sealed partial class SpeechModel : IRecognizer
 {
-    /// <summary>What Windows says when a file can't get any bigger.</summary>
-    internal const int DiskFull = unchecked((int)0x80070070);
     /// <summary>How long a download may go without anything arriving.</summary>
     private static readonly TimeSpan Stalled = TimeSpan.FromMinutes(1);
 
@@ -105,7 +102,7 @@ internal sealed class SpeechModel : IRecognizer
         }
     }
 
-    /// <summary>Working out the language takes a whole extra pass, so it's taken to be the one Windows is set to.</summary>
+    /// <summary>Working out the language takes a whole extra pass, so it's taken to be the one the PC is set to.</summary>
     private WhisperProcessorBuilder Configure()
     {
         var language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
@@ -179,20 +176,6 @@ internal sealed class SpeechModel : IRecognizer
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
         // It's there, but something else has it open.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
-    }
-
-    private static long GraphicsMemory()
-    {
-        try
-        {
-            using var adapters = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
-            return (adapters?.GetSubKeyNames() ?? []).Where(name => name.All(char.IsDigit)).Max(name =>
-            {
-                using var adapter = adapters!.OpenSubKey(name);
-                return adapter?.GetValue("HardwareInformation.qwMemorySize") is long bytes ? bytes : 0;
-            });
-        }
-        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException or InvalidOperationException) { return 0; }
     }
 
     public async ValueTask DisposeAsync()

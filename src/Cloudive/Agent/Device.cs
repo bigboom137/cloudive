@@ -40,6 +40,12 @@ internal static class Device
     public static bool HasModifiers => true;
     public static bool HasSliders => false;
     public static bool OpensApps => false;
+    /// <summary>Where its apps are listed.</summary>
+    public const string AppMenu = "Start menu";
+    /// <summary>What opens them.</summary>
+    public const string System = "Windows";
+    /// <summary>What to do about a window that opened where it can't be seen.</summary>
+    public const string BringOver = "It has the keyboard, so press super+shift+left to bring it over.";
     /// <summary>What it can do without the screen.</summary>
     public static IReadOnlyList<SystemTool> Tools => PcTools.All;
 

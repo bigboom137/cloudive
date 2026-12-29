@@ -30,7 +30,7 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
 
     private static readonly HashSet<string> Messengers = new(StringComparer.OrdinalIgnoreCase)
     {
-        "slack", "discord", "teams", "ms-teams", "whatsapp", "whatsapp.root", "telegram", "signal", "messenger", "zoom",
+        "slack", "discord", "teams", "ms-teams", "teams-for-linux", "whatsapp", "whatsapp.root", "telegram", "signal", "messenger", "zoom",
         // What these are called on a phone, where the app's name is all there is to go by.
         "messages", "whatsapp business", "instagram", "snapchat", "line", "viber", "wechat",
     };
@@ -39,12 +39,18 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
     {
         "WindowsTerminal", "cmd", "powershell", "pwsh", "powershell_ise", "conhost", "OpenConsole", "wsl", "ubuntu", "debian", "bash", "mintty", "alacritty", "wezterm-gui", "putty", "termux",
         "wt", "git-bash", "git-cmd", "ConEmu", "ConEmu64", "ConEmuC", "ConEmuC64", "Hyper", "Tabby", "Warp", "kitty", "MobaXterm", "nu", "ssh",
+        // On Linux.
+        "terminal", "foot", "footclient", "gnome-terminal", "gnome-terminal-server", "ptyxis", "console", "kgx", "konsole", "xterm", "uxterm", "urxvt", "st", "tilix", "terminator", "xfce4-terminal", "ghostty", "wezterm", "rio", "blackbox", "cool-retro-term",
+        "lxterminal", "qterminal", "mate-terminal", "terminology", "cosmicterm", "cosmic-term", "contour", "guake", "yakuake", "st-256color",
     };
 
     /// <summary>These wait for commands of their own kind when they're opened.</summary>
     private static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase) { "python", "py", "node", "irb", "lua" };
 
     private static readonly HashSet<string> Mail = new(StringComparer.OrdinalIgnoreCase) { "outlook", "olk", "thunderbird" };
+
+    /// <summary>Whether a program is one of those that need watching. Where a window can go by several names, this tells which one counts.</summary>
+    internal static bool Knows(string program) => Terminals.Contains(program) || Messengers.Contains(program) || Mail.Contains(program);
 
     private readonly Regex? _words = Build(askBefore, @"\b({0})\b"), _whole = Build(askBefore, "^({0})$");
     /// <summary>What the agent has typed on the terminal's current line, or null once that can't be told.</summary>
@@ -85,7 +91,7 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
                 if (text.Contains('\n') && Messengers.Contains(target.Process)) return new Risk("Enter", $"Send this message in {target.Process}?");
                 if (DestructiveCommand().IsMatch(action.Text)) return new Risk(action.Text, $"Type this command?\n{Shorten(action.Text, 200)}");
                 // Such as in the Run box or the Start menu, which run commands without a terminal in front.
-                if (GuardsTerminals && ShellWithCommand().IsMatch(action.Text)) return new Risk(action.Text, $"Type this command?\n{Shorten(action.Text, 200)}");
+                if (GuardsTerminals && !Terminals.Contains(target.Process) && ShellWithCommand().IsMatch(action.Text)) return new Risk(action.Text, $"Type this command?\n{Shorten(action.Text, 200)}");
                 // These press a button that has the keyboard, rather than typing anything.
                 return text.IndexOfAny(['\n', ' ']) >= 0 ? Named(target.ControlName) : null;
 
@@ -169,7 +175,7 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
         var name = target.ControlName;
         if (Uri.TryCreate(name, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
             return _words is not null && Parts(link).Any(LinkThatActs().IsMatch) ? new Risk(name, $"Open this page? Going to it may already do something.\n{Shorten(name, 300)}") : null;
-        if (GuardsTerminals && (Terminals.Contains(target.Process) || Interpreters.Contains(target.Process) || Shell().IsMatch(name))) return new Risk(name, $"Open {name}? It can run commands.");
+        if (GuardsTerminals && (Terminals.Contains(target.Process) || Interpreters.Contains(target.Process.TrimEnd('.', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9')) || Shell().IsMatch(name))) return new Risk(name, $"Open {name}? It can run commands.");
         // Only if it's on the list by its own name, or does something by being opened. A game with "call" in it doesn't call
         // anyone, and what's inside gets checked by itself.
         return _whole?.IsMatch(name) == true || _words is not null && AppThatActs().IsMatch(name) ? new Risk(name, $"Open {name}?") : null;
@@ -220,11 +226,11 @@ public sealed partial class RiskGuard(IEnumerable<string> askBefore)
 
     private static string Shorten(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 
-    [GeneratedRegex(@"\b(rm\s+-\w*[rf]|rmdir\s+/s|rd\s+/s|del\s+/|Remove-Item|Format-Volume|format\s+[a-z]:|diskpart|reg\s+delete|git\s+push\s+.*(-f\b|--force)|git\s+reset\s+--hard|shutdown\s+/)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(rm\s+-\w*[rf]|rmdir\s+/s|rd\s+/s|del\s+/|Remove-Item|Format-Volume|format\s+[a-z]:|diskpart|reg\s+delete|git\s+push\s+.*(-f\b|--force)|git\s+reset\s+--hard|shutdown\s+(/|-|now\b)|mkfs|dd\s+.*\bof=)", RegexOptions.IgnoreCase)]
     private static partial Regex DestructiveCommand();
 
     // Also with a folder in front, in quotes, or with its option stuck to it, as in cmd/c.
-    [GeneratedRegex(@"^\s*""?(?![a-z][a-z0-9+.-]*://)([^""\s]*[\\/])?((powershell|pwsh|cmd|wsl|bash|wt|mshta|wscript|cscript|rundll32|regsvr32|%comspec%)(\.exe)?""?\s+\S|(cmd(\.exe)?|%comspec%)""?/[a-z])", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*""?(?![a-z][a-z0-9+.-]*://)([^""\s]*[\\/])?((powershell|pwsh|cmd|wsl|bash|wt|mshta|wscript|cscript|rundll32|regsvr32|%comspec%)(\.exe)?""?\s+\S|(cmd(\.exe)?|%comspec%)""?/[a-z]|((z|fi|da)?sh\s+-c|sudo|pkexec|doas)\s+\S)", RegexOptions.IgnoreCase)]
     private static partial Regex ShellWithCommand();
 
     [GeneratedRegex(@"\b(terminal|command prompt|powershell|pwsh|bash|shell|console|wsl|ubuntu|debian|kali|cygwin|msys2?|anaconda prompt|miniforge prompt|git cmd|putty)\b", RegexOptions.IgnoreCase)]

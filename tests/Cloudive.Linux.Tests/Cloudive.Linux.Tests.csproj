@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Cloudive.Tests</RootNamespace>
+    <!-- The app lets these tests in by this name. -->
+    <AssemblyName>Cloudive.Linux.Tests</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
+    <IsPackable>false</IsPackable>
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
+    <!-- Some of the shared tests only write to the test's output in the part that's about Windows. -->
+    <NoWarn>$(NoWarn);CS9113</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Cloudive.Linux\Cloudive.Linux.csproj" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- What's the same on every kind of PC is tested by the same files. The parts of those that are about Windows are in files of their own. -->
+  <ItemGroup>
+    <!-- Always needed: without it, tests write over the settings of whoever runs them. -->
+    <Compile Include="..\Cloudive.Tests\OwnData.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\Fakes.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\AgentSessionTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\AnswerTextTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\ChatLogTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\ClaudePlanTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\HistoryTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\PcToolsTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\PhoneLinkTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\ProviderTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\TalkingOverTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\UnitTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\UpdateTests.cs" LinkBase="Shared" />
+    <Compile Include="..\Cloudive.Tests\VoiceTests.cs" LinkBase="Shared" />
+    <!-- The phone's end of the link to this PC, to test the two together. -->
+    <Compile Include="..\..\src\Cloudive.Android\Link\*.cs" LinkBase="Phone" />
+  </ItemGroup>
+
+</Project>

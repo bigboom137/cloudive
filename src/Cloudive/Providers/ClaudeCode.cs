@@ -1,10 +1,8 @@
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Cloudive.Native;
 
 namespace Cloudive.Providers;
 
@@ -22,7 +20,7 @@ internal interface ILineProcess : IDisposable
 /// Finds and runs the person's own copy of Claude Code. Cloudive never sees their login: signing in happens in
 /// Claude Code itself, and any way of signing in that Claude Code supports works here.
 /// </summary>
-internal static class ClaudeCode
+internal static partial class ClaudeCode
 {
     public static readonly string[] Models = ["sonnet", "opus", "haiku", "fable"];
 
@@ -32,8 +30,7 @@ internal static class ClaudeCode
             .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"));
         foreach (var folder in folders)
         {
-            string[] places = [Path.Combine(folder, "claude.exe"), Path.Combine(folder, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")];
-            if (places.FirstOrDefault(File.Exists) is { } found) return found;
+            if (Places(folder).FirstOrDefault(File.Exists) is { } found) return found;
         }
         return null;
     }
@@ -84,7 +81,7 @@ internal static class ClaudeCode
     };
 
     public static ILineProcess Start(IEnumerable<string> arguments, IReadOnlyDictionary<string, string> environment) =>
-        new Running(Process.Start(StartInfo(arguments, environment)) ?? throw new ProviderException("Couldn't start Claude Code."));
+        new Running(StartWithUs(StartInfo(arguments, environment)) ?? throw new ProviderException("Couldn't start Claude Code."));
 
     private static ProcessStartInfo StartInfo(IEnumerable<string> arguments, IReadOnlyDictionary<string, string>? environment = null)
     {
@@ -109,31 +106,6 @@ internal static class ClaudeCode
         return info;
     }
 
-    /// <summary>
-    /// Has Windows end Claude Code when Cloudive ends, even if that's from Task Manager. Otherwise it would go on for a while
-    /// by itself, using up the plan on finding out that its tools are gone.
-    /// </summary>
-    private static class EndWithUs
-    {
-        // Never closed, because closing it is what ends them.
-        private static readonly nint Job = Create();
-
-        private static nint Create()
-        {
-            var job = Win32.CreateJobObjectW(0, null);
-            var limits = new Win32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION { LimitFlags = Win32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
-            Win32.SetInformationJobObject(job, 9 /* JobObjectExtendedLimitInformation */, ref limits, Marshal.SizeOf(limits));
-            return job;
-        }
-
-        public static void Add(Process process)
-        {
-            // It may have ended already.
-            try { Win32.AssignProcessToJobObject(Job, process.Handle); }
-            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        }
-    }
-
     private sealed class Running : ILineProcess
     {
         private readonly Process _process;
@@ -142,7 +114,6 @@ internal static class ClaudeCode
         public Running(Process process)
         {
             _process = process;
-            EndWithUs.Add(process);
             process.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) LastError = e.Data.Trim(); };
             process.BeginErrorReadLine();
         }

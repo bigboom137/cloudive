@@ -120,13 +120,11 @@ internal sealed partial class VoiceListener : IDisposable
             {
                 IOException { HResult: SpeechModel.DiskFull } => $"There isn't enough room on this PC for speech recognition. It needs {SpeechModel.Megabytes(quality)} MB.",
                 HttpRequestException or TaskCanceledException => "Couldn't download the speech model. Check your internet connection.",
-                NAudio.MmException => NoMicrophone,
+                MicrophoneException => Microphone.Missing,
                 _ => $"Couldn't start voice: {e.Message}",
             });
         }
     }
-
-    private const string NoMicrophone = "Couldn't use the microphone. Check that one is connected, and that Windows lets desktop apps use it.";
 
     /// <summary>Hiding the bar turns voice off, which shouldn't throw away most of a big download, so that carries on.</summary>
     private async Task DownloadAsync(SpeechQuality quality, CancellationToken ct)
@@ -188,14 +186,14 @@ internal sealed partial class VoiceListener : IDisposable
         CloseMicrophone();
         // Tried again in a moment by what watches over it.
         try { OpenMicrophone(); }
-        catch (NAudio.MmException) { }
+        catch (MicrophoneException) { }
     }
 
     private void CloseMicrophone() => Interlocked.Exchange(ref _microphone, null)?.Dispose();
 
     /// <summary>
     /// When the microphone is unplugged, the sound can just stop coming, and it would look as if it was still listening.
-    /// So this notices, and goes on with whichever one Windows uses instead.
+    /// So this notices, and goes on with whichever one the PC uses instead.
     /// </summary>
     private async Task WatchAsync(CancellationToken ct)
     {
@@ -210,7 +208,7 @@ internal sealed partial class VoiceListener : IDisposable
                 tries = 0;
                 continue;
             }
-            // Windows can need a moment to switch.
+            // The PC can need a moment to switch.
             if (++tries > 2)
             {
                 Fail("The microphone stopped working. Check that it's connected, then turn it on again here.");
@@ -218,7 +216,7 @@ internal sealed partial class VoiceListener : IDisposable
             }
             CloseMicrophone();
             try { OpenMicrophone(); }
-            catch (NAudio.MmException) { }
+            catch (MicrophoneException) { }
         }
     }
 

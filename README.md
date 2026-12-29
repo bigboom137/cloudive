@@ -2,13 +2,21 @@
 
 # Cloudive
 
-Tell your PC what to do, and an AI does it with your mouse and keyboard while you watch. It's inspired by OpenAI's Skydive, but it runs on Windows and works with whichever AI you choose.
+Tell your PC what to do, and an AI does it with your mouse and keyboard while you watch. It's inspired by OpenAI's Skydive, but it runs on Windows, and on Ubuntu with Hyprland, and works with whichever AI you choose.
 
 ## Install it
 
-You need Windows 10 (version 2004) or later on a 64-bit PC. Download **CloudiveSetup.exe** from this repository's Releases page and run it.
+**On Windows,** you need Windows 10 (version 2004) or later on a 64-bit PC. Download **CloudiveSetup.exe** from this repository's Releases page and run it.
 
 Windows may say it "protected your PC", because the installer isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
+
+**On Ubuntu,** you need version 26.04 or later on a 64-bit Intel or AMD PC, and [Hyprland](https://hypr.land). Cloudive doesn't work under GNOME, which is the desktop Ubuntu starts with. Download **Cloudive-Linux-amd64.deb** from the Releases page, and install it from the folder it's in:
+
+```bash
+sudo apt install ./Cloudive-Linux-amd64.deb
+```
+
+Then open Cloudive from your app launcher, or run `cloudive`. There's more about it [below](#on-ubuntu).
 
 If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, open Settings and pick an AI. Press **Ctrl+Space** anywhere to talk to Cloudive, or **Ctrl+Shift+Space** to type. Press the same one again to hide it.
 
@@ -18,6 +26,48 @@ If you're signed in to Claude Code on this PC, it's ready to use. Otherwise, ope
 | Claude, OpenAI, Gemini, OpenRouter | An API key. The provider charges for usage, separately from any chat subscription. |
 | Ollama | Nothing. It runs on your PC. Settings lists the models you have that can see images and use tools. If it loses track partway through a task, raise the context length in Ollama's settings, because the usual 4k is too short for a long one. |
 | Other | The address of any OpenAI-compatible API, such as LM Studio or Groq. |
+
+## On Ubuntu
+
+If you don't have Hyprland yet, `apt` installs it along with Cloudive. Choose it on the sign-in screen, before you enter your password. If you built Hyprland yourself, add `--no-install-recommends` to the command above, so that you don't get Ubuntu's as well. You then also need the packages `pipewire-pulse` for the microphone and `speech-dispatcher` to hear answers read out loud, if you don't have them yet.
+
+**Shortcuts.** Ctrl+Space and Ctrl+Shift+Space work by themselves, unless your Hyprland settings already use them for something else. Cloudive tells you if they do. You can choose others in the **General** tab of Settings, or leave them empty there and bind your own keys. In `hyprland.conf`, that's:
+
+```
+bind = SUPER, A, exec, cloudive talk
+bind = SUPER SHIFT, A, exec, cloudive type
+```
+
+From version 0.55, Hyprland's settings can also be in `hyprland.lua`, and from 0.57 they have to be. There, it's:
+
+```lua
+hl.bind("SUPER + A", hl.dsp.exec_cmd("cloudive talk"))
+hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd("cloudive type"))
+```
+
+`cloudive --help` lists what else you can bind.
+
+**Starting it when you sign in.** If you have the package `uwsm` and chose **Hyprland (uwsm-managed)** on the sign-in screen, there's a switch for this in the **General** tab of Settings. Otherwise, add a line to your Hyprland settings. In `hyprland.conf`:
+
+```
+exec-once = cloudive background
+```
+
+Or in `hyprland.lua`:
+
+```lua
+hl.on("hyprland.start", function() hl.exec_cmd("cloudive background") end)
+```
+
+**What's different from Windows:**
+
+- Whatever Cloudive has on the screen, such as its bar and captions, blinks for a moment when it takes a screenshot. Hyprland can't leave windows out of the picture, so Cloudive has to hide them.
+- The pointer doesn't turn blue while the AI has the mouse. The edge of the screen still glows.
+- There's no icon next to the clock. To quit, choose **Quit Cloudive** in the **…** menu, or run `cloudive quit`.
+- Answers are read out loud with the voice chosen in Speech Dispatcher, which is the one screen readers use.
+- API keys are encrypted with a key that's in a file only you can read. That doesn't protect them from other programs you run.
+
+To update it, quit Cloudive, then download the new version and install it the same way. To remove it, run `sudo apt remove cloudive`.
 
 ## On your phone
 
@@ -29,11 +79,11 @@ Cloudive for Android works on the phone's own screen: tell it what to do, and it
    If Android says the setting is restricted, or that the app was denied access, tap **App info** in Cloudive, then **⋮** and **Allow restricted settings**, and try again.
 3. Pick an AI in the settings' **AI** tab, and save. **Claude (through your PC)** uses the Claude Code on your PC, so the phone needs no key. The others need an API key, or the address of a computer running Ollama.
 
-To connect it to your PC, open Settings in Cloudive for Windows, go to the **Phone** tab and choose **Connect a phone**. Enter the address and code it shows into the phone. From then on:
+To connect it to your PC, open Settings in Cloudive on the PC, go to the **Phone** tab and choose **Connect a phone**. Enter the address and code it shows into the phone. From then on:
 
 - The PC has to be on, awake, and running Cloudive. It won't go to sleep in the middle of a task.
 - Both have to be on the same network. Away from home, a VPN such as [Tailscale](https://tailscale.com) on both works too.
-- If Windows asks whether Cloudive may use the network, allow it.
+- If Windows asks whether Cloudive may use the network, allow it. On Ubuntu, if you've turned on a firewall, let port 47860 through.
 - If the two lose each other between messages, the next one connects again, and Claude is told what was said.
 - The connection is encrypted, and each end checks that it has the right one. A connected phone can use Claude Code, web search included, but it can't see or control the PC or its files. Remove a lost phone from the same place.
 
@@ -70,28 +120,28 @@ If you use the Material Island app, version 1.4 or later, Cloudive's status show
 - **Type or talk.** Once the microphone is on, it keeps listening until you turn it off or hide the bar. The first use downloads a speech model: 574 MB if your PC has a good graphics card, or a less accurate 190 MB one if not. You can switch in Settings, and choose which microphone it listens with there too.
 - **It stays small.** Listening, it's a circle at the top of the screen, with a ring that moves with your voice. It widens to show what it's doing. For typing, it's a short bar. Point at the circle for more buttons.
 - **Read what it says** in captions at the bottom of the screen while it works. Clicks go straight through them. Your own spoken words show there too, so you can see what it heard.
-- **Get the whole answer** in a window of its own when it finishes. It stays until you close it or start something else, and doesn't take the keyboard from what you're doing. You can copy it, open its links, or choose **Reply** to go on. **Listen** reads it out loud with Windows' own voice, and in the **Voice** tab of Settings you can have that happen by itself. Say "stop" to quiet it.
+- **Get the whole answer** in a window of its own when it finishes. It stays until you close it or start something else, and doesn't take the keyboard from what you're doing. You can copy it, open its links, or choose **Reply** to go on. **Listen** reads it out loud with your PC's own voice, and in the **Voice** tab of Settings you can have that happen by itself. Say "stop" to quiet it.
 - **Look back** with **History** in the **…** menu: read, search, ask again, or go on with an earlier task. Cloudive knows what you said before until you choose **New task** there. In the **General** tab of Settings, you can have it start one every time you open the bar.
 - **Save what you ask for often** as a task, and run it from **Saved tasks** in the **…** menu.
 - **Send a picture** by pasting or dropping it into the typing bar. Press Up there for your earlier messages.
 - **Move it** by dragging, or pick a position and size in Settings. The captions change size with it.
-- **Open apps, play music and more.** For opening apps and web pages, the volume, music, and the date, time and battery, it asks Windows directly instead of using the mouse.
+- **Open apps, play music and more.** For opening apps and web pages, the volume, music, and the date, time and battery, it asks the PC directly instead of using the mouse.
 - **Change course** at any time by sending another message.
-- **See what it's doing.** The icon is wind while the AI thinks, a racing cloud while it acts, and the sun when it's your turn. While the AI has the mouse, the pointer turns blue and the edge of the screen glows. It's a daytime sky or a night one, to match Windows, or whichever you pick in Settings.
+- **See what it's doing.** The icon is wind while the AI thinks, a racing cloud while it acts, and the sun when it's your turn. While the AI has the mouse, the edge of the screen glows, and on Windows the pointer turns blue. It's a daytime sky or a night one, to match your PC, or whichever you pick in Settings.
 - **Take over** by using your mouse or keyboard. The AI pauses until you hand back control.
 - **Stop** with the stop button, by pressing Esc twice, or by saying "stop".
 - **Show me** (in the **…** menu) highlights where to click and leaves the clicking to you.
-- **Have it ready** whenever you sign in to Windows by turning that on in the **General** tab of Settings.
+- **Have it ready** whenever you sign in by turning that on in the **General** tab of Settings. On Ubuntu, that can take [a line in Hyprland's settings](#on-ubuntu) instead.
 
 ## What to know before you trust it
 
-- During a task, screenshots of the monitor you're using go to the AI you chose. Close anything private first. Speech is turned into text on your PC, and API keys are encrypted for your Windows account.
-- The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. It also asks before opening a terminal and before running each command in one, but it can't spot a terminal that's built into another app, such as a code editor. Some apps don't tell Windows what their buttons are called, so this can miss things.
+- During a task, screenshots of the monitor you're using go to the AI you chose. Close anything private first. Speech is turned into text on your PC, and API keys are encrypted. On Windows, that's for your Windows account. On Ubuntu, it's [less protection](#on-ubuntu).
+- The AI is told to ask before sending, deleting, buying and similar. As a backstop, Cloudive also checks the button about to be clicked and asks if its name matches a list you can edit in Settings. It also asks before opening a terminal and before running each command in one, but it can't spot a terminal that's built into another app, such as a code editor. Some apps don't say what their buttons are called, so this can miss things. On Ubuntu, that can include apps that were already open when Cloudive started.
 - Web pages and emails can contain text written to trick an AI. It's told to ignore such instructions, but no AI does so every time. Watch what it does, and don't use it for banking.
 - What you ask and the answers are saved on your PC, unencrypted, for 30 days. In the **General** tab of Settings, you can keep them for longer or shorter, or not at all. Going on with an earlier task sends what was said in it to the AI again.
 - Once a day at most, Cloudive asks GitHub whether there's a newer version, and tells you if there is. It sends nothing about you, and never downloads or installs anything by itself. You can turn this off in Settings.
-- If Cloudive is ended from Task Manager partway through a task, the pointer can stay blue. Open Cloudive again to put it back.
-- It can't control apps running as administrator, Windows' own permission prompts, or its own windows. If a prompt comes up partway through a task, answer it within a minute and Cloudive carries on.
+- On Windows, if Cloudive is ended from Task Manager partway through a task, the pointer can stay blue. Open Cloudive again to put it back.
+- It can't control its own windows. On Windows, it can't control apps running as administrator or Windows' own permission prompts either. If a prompt comes up partway through a task, answer it within a minute and Cloudive carries on.
 
 - On a phone, some apps, such as banking ones, block screenshots, so it can't see them. It won't type into password fields or change its own settings.
 
@@ -109,6 +159,7 @@ It takes a screenshot, asks the model for the next few actions, carries them out
 | `src/Cloudive/Voice` | Speech recognition, and reading answers out loud |
 | `src/Cloudive/UI` | The bar, the captions, the answer, the history, the pointer and Settings |
 | `src/Cloudive/Link` | Letting your phone use this PC's Claude Code |
+| `src/Cloudive.Linux` | The app for Ubuntu. It shares whatever isn't about Windows itself with the Windows one, and has its own screen capture, mouse, keyboard, microphone, voice and UI |
 | `src/Cloudive.Android` | The Android app. It shares `Agent` and `Providers` with the Windows one, and has its own screen, touch, voice and UI |
 
 ## Build it
@@ -120,6 +171,16 @@ dotnet publish src/Cloudive -c Release -o publish
 .\publish\Cloudive.exe
 ```
 
+For the Ubuntu package, on Ubuntu 26.04 or later:
+
+```bash
+sudo apt install dotnet-sdk-10.0 patchelf
+bash installer/linux/build.sh
+sudo apt install ./dist/Cloudive-Linux-amd64.deb
+```
+
+`bash installer/linux/build.sh arm64` builds one for ARM PCs. Nobody has tried that one yet, and releases don't have it.
+
 For the Android app, with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), JDK 21 and the Android SDK (platform 36) installed:
 
 ```powershell
@@ -129,7 +190,7 @@ dotnet publish src/Cloudive.Android -c Release
 
 The one to install ends in `-Signed.apk`. It's signed with a key made for your PC, and a phone only accepts updates signed with the same one, so to go between your own build and a released one, uninstall it first.
 
-To release a new version, change `Version` in `src/Cloudive/Cloudive.csproj`, describe it in `installer/notes/v<version>.md`, commit, and push a tag such as `v0.2.0`. GitHub tests it, builds the installer and publishes the release.
+To release a new version, change `Version` in `src/Cloudive/Cloudive.csproj`, describe it in `installer/notes/v<version>.md`, commit, and push a tag such as `v0.2.0`. GitHub tests it, builds the installer and the Ubuntu package, and publishes the release with both. The Ubuntu package takes its version from the same place.
 
 The APK is signed on the maintainer's PC, because the key isn't on GitHub. Set `ApplicationDisplayVersion` to the same version and raise `ApplicationVersion` by one in `src/Cloudive.Android/Cloudive.Android.csproj`, publish it with that key, and add it to the release with `gh release upload` as `Cloudive-Android.apk`. The app only mentions a new version once that file is there.
 
@@ -139,7 +200,15 @@ The APK is signed on the maintainer's PC, because the key isn't on GitHub. Set `
 dotnet test tests/Cloudive.Tests
 ```
 
-These do nothing unless you ask for them:
+For the Ubuntu app, on Ubuntu. Its tests also run on Windows, except for the ones that need Linux:
+
+```bash
+DOTNET_ROLL_FORWARD=Major dotnet test tests/Cloudive.Linux.Tests
+```
+
+The first part of that is only needed without .NET 8, which Ubuntu 26.04 doesn't have.
+
+These tests for Windows do nothing unless you ask for them:
 
 - `CLOUDIVE_PLAN=1` has Claude fill in a drawn form, using a little of your plan's limits. It doesn't touch your screen.
 - `CLOUDIVE_RENDER=<folder>` saves pictures of each window. Nothing appears on screen.

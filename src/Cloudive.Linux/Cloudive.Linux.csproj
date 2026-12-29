@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- Not a RuntimeIdentifier, so that the tests can also run on Windows. installer/linux/build.sh gives one. -->
+    <RootNamespace>Cloudive</RootNamespace>
+    <AssemblyName>cloudive</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);LINUX</DefineConstants>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- A dependency of Whisper.net warns about .NET 8 but its netstandard build is what gets used. -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
+    <!-- The same as the Windows app's, so that there's one less place to change it in. -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../Cloudive/Cloudive.csproj')), '(?&lt;=&lt;Version&gt;)[0-9.]+').Value)</Version>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Otherwise the app would contain the path it was built in, with its builder's name. -->
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.24.0" />
+    <PackageReference Include="GirCore.Gtk-4.0" Version="0.8.1" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.4" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\Cloudive\Assets\silero-vad.bin" LogicalName="silero-vad.bin" />
+    <EmbeddedResource Include="UI\*.css" LogicalName="%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Cloudive.Linux.Tests" />
+  </ItemGroup>
+
+  <!-- Everything that isn't about Windows itself is the same files the Windows app is built from. -->
+  <ItemGroup>
+    <Compile Include="..\Cloudive\AppSettings.cs;..\Cloudive\Updates.cs" />
+    <Compile Include="..\Cloudive\Agent\*.cs" Exclude="..\Cloudive\Agent\Device.cs;..\Cloudive\Agent\TargetProbe.cs;..\Cloudive\Agent\WindowsDesktop.cs" LinkBase="Agent" />
+    <Compile Include="..\Cloudive\Native\Types.cs;..\Cloudive\Native\ScreenView.cs;..\Cloudive\Native\KeyNames.cs" LinkBase="Native" />
+    <Compile Include="..\Cloudive\Providers\*.cs" Exclude="..\Cloudive\Providers\*.Windows.cs" LinkBase="Providers" />
+    <Compile Include="..\Cloudive\Link\*.cs" Exclude="..\Cloudive\Link\*.Windows.cs" LinkBase="Link" />
+    <Compile Include="..\Cloudive\Voice\*.cs" Exclude="..\Cloudive\Voice\*.Windows.cs;..\Cloudive\Voice\Microphone.cs;..\Cloudive\Voice\WindowsVoice.cs" LinkBase="Voice" />
+    <Compile Include="..\Cloudive\UI\*.Text.cs;..\Cloudive\UI\HotKey.Parse.cs;..\Cloudive\UI\Recall.cs" LinkBase="UI" />
+  </ItemGroup>
+
+</Project>

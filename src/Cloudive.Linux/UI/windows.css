@@ -1,0 +1,57 @@
+/* Cloudive's ordinary windows, and the menu. */
+window.sky { background-color: @surface; color: @text; font-size: 14px; border-radius: 0; }
+window.sky.hazy { background-color: @haze; }
+window.sky .title { color: white; font-size: 22px; font-weight: 600; }
+window.sky button.icon.close, window.sky button.icon.close:hover { background-color: alpha(black, 0.18); color: white; }
+
+window.sky button, popover.sky button { min-height: 34px; min-width: 0; padding: 0 17px; border: none; border-radius: 17px; box-shadow: none; background: none; background-color: @surface_hover; color: @text; font-size: 14px; font-weight: normal; outline-color: @sky; outline-offset: 1px; }
+window.sky button:hover { opacity: 0.86; }
+window.sky button:disabled { opacity: 0.45; }
+window.sky button.primary { background-color: @sky; color: @on_sky; font-weight: 600; }
+window.sky button.danger { background-color: @coral; color: @on_coral; font-weight: 600; }
+window.sky button.icon { padding: 0; min-width: 34px; background-color: transparent; color: @text_quiet; }
+window.sky button.icon:hover { background-color: @surface_hover; color: @text; opacity: 1; }
+window.sky button.tab { background-color: transparent; color: @text_quiet; font-weight: 600; padding: 0 12px; }
+window.sky button.tab:hover { background-color: @surface_hover; color: @text; }
+window.sky button.tab.chosen { background-color: @sky; color: @on_sky; opacity: 1; }
+window.sky button.link { background-color: transparent; color: @sky; padding: 0 4px; min-height: 22px; font-size: 13px; }
+
+window.sky .card { background-color: @surface; border-radius: 20px; padding: 18px 22px 22px 22px; }
+window.sky .heading { font-size: 17px; font-weight: 600; }
+window.sky .label { font-weight: 600; margin-top: 16px; margin-bottom: 6px; }
+window.sky .quiet { color: @text_quiet; font-size: 13px; }
+window.sky .bad { color: @coral; }
+window.sky .foot { border-top: 1px solid @line; padding: 14px 24px; background-color: @surface; }
+window.sky .sure { background-color: @haze; border-top: 2px solid @coral; padding: 14px 24px; }
+window.sky .side { background-color: @haze; border-right: 1px solid @line; }
+window.sky .big { font-size: 19px; font-weight: 600; }
+
+window.sky entry, window.sky .field, window.sky dropdown > button { background-image: none; background-color: @surface; color: @text; border: 1px solid @field_line; border-radius: 10px; min-height: 34px; box-shadow: none; outline: none; font-size: 14px; }
+window.sky entry { padding: 0 9px; }
+window.sky dropdown > button { padding: 0 10px; font-weight: normal; }
+window.sky .field textview, window.sky .field textview text { background: none; color: @text; }
+window.sky .field textview { padding: 7px 9px; }
+window.sky entry:focus-within, window.sky .field:focus-within, window.sky dropdown:focus-within > button { border-color: @sky; }
+window.sky entry text, window.sky textview text { caret-color: @sky; }
+window.sky entry text selection, window.sky textview text selection, window.sky label selection { background-color: @sky_bright; color: @on_sky; }
+window.sky switch { background-image: none; background-color: transparent; border: 1.5px solid @field_line; border-radius: 13px; min-height: 22px; min-width: 42px; }
+window.sky switch:checked { background-color: @sky; border-color: @sky; }
+window.sky switch > slider { min-width: 16px; min-height: 16px; margin: 3px; border-radius: 8px; background-image: none; background-color: @field_line; box-shadow: none; border: none; }
+window.sky switch:checked > slider { background-color: @on_sky; }
+
+window.sky list { background: none; }
+window.sky list row { padding: 8px 12px; margin: 1px 4px; border-radius: 12px; color: @text; background: none; border-left: 4px solid transparent; outline-color: @sky; }
+window.sky list row:hover { background-color: alpha(@surface_hover, 0.6); }
+window.sky list row:selected { background-color: @surface; border-left-color: @sky; }
+window.sky list .group { padding: 10px 14px 4px 14px; }
+
+.answer { color: @text; }
+.answer .code { background-color: @haze; border-radius: 6px; padding: 8px 12px; }
+.answer .asked { background-color: @haze; border-left: 3px solid @sky_bright; padding: 8px 12px 10px 12px; }
+.answer link, .answer label link { color: @sky; }
+
+popover.sky > contents { background-color: @surface; color: @text; border: 1px solid @field_line; border-radius: 14px; padding: 5px; box-shadow: none; }
+popover.sky button { background-color: transparent; border-radius: 10px; padding: 0 12px; }
+popover.sky button:hover, popover.sky button:focus { background-color: @surface_hover; }
+popover.sky separator { background-color: @line; margin: 4px 8px; min-height: 1px; }
+dropdown popover > contents { background-color: @surface; color: @text; }

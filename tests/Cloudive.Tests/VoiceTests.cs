@@ -2,13 +2,11 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using Cloudive.Voice;
-using NAudio.Wave;
-using Windows.Media.SpeechSynthesis;
 
 namespace Cloudive.Tests;
 
 /// <summary>Listening and reading out loud, with the microphone, the speech model and the voice swapped for fakes. Nothing is heard or played.</summary>
-public class VoiceTests
+public partial class VoiceTests
 {
     private sealed class FakeMicrophone(bool works) : IMicrophone
     {
@@ -20,7 +18,7 @@ public class VoiceTests
 
         public void Start()
         {
-            if (!works) throw new NAudio.MmException(NAudio.MmResult.BadDeviceId, "waveInOpen");
+            if (!works) throw new MicrophoneException();
             _ = Task.Run(async () =>
             {
                 for (; !Closed; await Task.Delay(5)) if (!Unplugged) Arrived?.Invoke(new float[64]);
@@ -115,6 +113,8 @@ public class VoiceTests
         working = false;
         opened[1].Unplugged = true;
         await Until(() => !voice.Active, "It still looks as if it was listening.");
+        // It says so right after that.
+        await Until(() => !log.IsEmpty, "It didn't say so.");
         Assert.Contains(log, entry => entry.StartsWith("The microphone stopped working."));
         Assert.All(opened, microphone => Assert.True(microphone.Closed));
     }
@@ -252,19 +252,6 @@ public class VoiceTests
         await fourth;
         Assert.Equal(["Four.", null, "failed: No voice."], changes);
         Assert.Equal(["One.", "Two.", "Three.", "Four."], voice.Said);
-    }
-
-    /// <summary>Only as far as the sound itself, which isn't played.</summary>
-    [Fact]
-    public async Task Windows_voice_makes_sound_that_can_be_played()
-    {
-        // Some editions of Windows come without any.
-        if (SpeechSynthesizer.AllVoices.Count == 0) return;
-        using var voice = WindowsVoice.Open();
-        using var sound = await WindowsVoice.SpeakAsync(voice, "Your alarm is set.");
-        using var wave = new WaveFileReader(sound);
-        Assert.Equal(WaveFormatEncoding.Pcm, wave.WaveFormat.Encoding);
-        Assert.InRange(wave.TotalTime.TotalSeconds, 0.5, 6);
     }
 
     [Fact]

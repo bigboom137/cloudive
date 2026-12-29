@@ -9,7 +9,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Cloudive.Agent;
-using Cloudive.Native;
 using Cloudive.Providers;
 
 namespace Cloudive.Link;
@@ -339,12 +338,17 @@ internal sealed partial class PhoneLink(PhoneLinkSettings settings, Action save)
         }
     }
 
-    /// <summary>Windows would otherwise go to sleep in the middle of a task, since nobody is using the PC. Some turns take longer than that.</summary>
+    /// <summary>The PC would otherwise go to sleep in the middle of a task, since nobody is using it. Some turns take longer than that.</summary>
     private static async Task StayAwakeAsync(Task turn)
     {
-        do Win32.SetThreadExecutionState(Win32.ES_SYSTEM_REQUIRED);
-        while (await Task.WhenAny(turn, Task.Delay(TimeSpan.FromSeconds(30))) != turn);
+        do StayAwake();
+        while (await Task.WhenAny(turn, Task.Delay(Awake)) != turn);
     }
+
+    /// <summary>How often <see cref="StayAwake"/> has to be called to keep the PC from going to sleep.</summary>
+    private static readonly TimeSpan Awake = TimeSpan.FromSeconds(30);
+
+    private static partial void StayAwake();
 
     private async Task<JsonObject> CheckAsync(CancellationToken stop)
     {

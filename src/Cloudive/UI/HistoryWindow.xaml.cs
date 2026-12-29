@@ -129,17 +129,6 @@ public partial class HistoryWindow : Window
         Filter();
     }
 
-    internal static string When(DateTimeOffset at, DateTimeOffset now)
-    {
-        var (day, time) = (at.LocalDateTime, at.LocalDateTime.ToString("t", CultureInfo.CurrentCulture));
-        return ChatLog.Group(at, now) switch
-        {
-            "Today" or "Yesterday" => time,
-            "Earlier" => $"{day.ToString("d", CultureInfo.CurrentCulture)}, {time}",
-            _ => $"{day.ToString("dddd", CultureInfo.CurrentCulture)}, {time}",
-        };
-    }
-
     /// <summary>Lists what fits the search, and stays on the one that was being read if that's still there.</summary>
     private void Filter()
     {
@@ -202,9 +191,6 @@ public partial class HistoryWindow : Window
         SaveButton.Visibility = AgainButton.Visibility = If(Request(chat) is not null);
     }
 
-    /// <summary>What it started with.</summary>
-    private static Turn? Request(Chat chat) => chat.Turns.Find(turn => turn.From == From.Person);
-
     private static FlowDocument Write(Chat chat, double size)
     {
         var document = new FlowDocument { PagePadding = new Thickness(6, 0, 6, 0), FontSize = size, LineHeight = size * 1.5, TextAlignment = TextAlignment.Left };
@@ -230,9 +216,6 @@ public partial class HistoryWindow : Window
         }
         return document;
     }
-
-    internal static string Plain(Chat chat) => string.Join("\n\n", chat.Turns.Select(turn =>
-        $"{(turn.From == From.Person ? "You" : "Cloudive")}: {(turn.From == From.Cloudive ? AnswerText.Plain(turn.Text) : turn.Text)}"));
 
     private void OnCopy(object sender, RoutedEventArgs e)
     {

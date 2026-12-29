@@ -270,20 +270,6 @@ public partial class SettingsWindow : Window
         return _lookup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     }
 
-    internal static string Describe(OllamaModels found)
-    {
-        var text = found.Usable.Count switch
-        {
-            0 => "Ollama has no models on this PC that can see images and use tools. To get one, run: ollama pull qwen3-vl",
-            1 => "Found 1 model that can see images and use tools.",
-            var count => $"Found {count} models that can see images and use tools.",
-        };
-        if (found.Unsuited.Count > 0) text += $" Left out, because they can't: {string.Join(", ", found.Unsuited)}.";
-        if (found.Online.Count > 0) text += $" Left out, because they run on Ollama's servers: {string.Join(", ", found.Online)}.";
-        if (found.Usable.Count > 0) text += " If it loses track of what it's doing, raise the context length in Ollama's settings, to 32k or more if your PC can manage it.";
-        return text;
-    }
-
     /// <summary>The provider with the edits that haven't been saved yet.</summary>
     private static ProviderSettings Probe(Draft draft) =>
         new() { Id = draft.Provider.Id, Name = draft.Name, Protocol = draft.Provider.Protocol, BaseUrl = draft.BaseUrl };

@@ -11,7 +11,7 @@ using Xunit.Abstractions;
 namespace Cloudive.Tests;
 
 /// <summary>Both ends of the link between a phone and this PC, talking to each other. Nothing here is open to the network.</summary>
-public sealed class PhoneLinkTests(ITestOutputHelper output) : IDisposable
+public sealed partial class PhoneLinkTests(ITestOutputHelper output) : IDisposable
 {
     private readonly FakeUi _ui = new();
     private readonly PhoneLinkSettings _settings = new() { Port = 0 };

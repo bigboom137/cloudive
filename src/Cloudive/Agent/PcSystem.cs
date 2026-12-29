@@ -17,7 +17,7 @@ internal interface IPlayer
     Task<bool> DoAsync(string action);
 }
 
-/// <summary>What <see cref="PcSystem"/> needs from Windows. Tests swap in a fake.</summary>
+/// <summary>What <see cref="PcSystem"/> needs from the system. Tests swap in a fake.</summary>
 internal interface IPc
 {
     /// <param name="fresh">Whether to look again, even if that was done a moment ago.</param>
@@ -26,13 +26,13 @@ internal interface IPc
     Task<Arrival> OpenAsync(Uri link, CancellationToken ct);
     /// <summary>Null if there's nothing to play sound on.</summary>
     (int Percent, bool Muted)? Volume { get; set; }
-    /// <summary>The one Windows would send the keyboard's play button to comes first.</summary>
+    /// <summary>The one the system would send the keyboard's play button to comes first.</summary>
     Task<IReadOnlyList<IPlayer>> PlayersAsync();
     /// <summary>Null if it has none.</summary>
     (int Percent, bool Charging)? Battery { get; }
 }
 
-/// <summary>Does what <see cref="PcTools"/> offers, by asking Windows rather than by using the mouse and keyboard.</summary>
+/// <summary>Does what <see cref="PcTools"/> offers, by asking the system rather than by using the mouse and keyboard.</summary>
 internal sealed class PcSystem(IPc pc)
 {
     /// <summary>What a tool that opens something is about to open, by the name it really has.</summary>
@@ -75,8 +75,8 @@ internal sealed class PcSystem(IPc pc)
     private static string Say(string what, Arrival arrival) => arrival switch
     {
         Arrival.Here => $"Opened {what}. Its window is in front.",
-        Arrival.OtherMonitor => $"Opened {what}, but its window is on another monitor, which isn't in your screenshots. It has the keyboard, so press super+shift+left to bring it over.",
-        _ => $"Windows was asked to open {what}, but no new window has come to the front yet. It may still be starting, or have been in front already. Look at the screen before you try again.",
+        Arrival.OtherMonitor => $"Opened {what}, but its window is on another monitor, which isn't in your screenshots. {Device.BringOver}",
+        _ => $"{Device.System} was asked to open {what}, but no new window has come to the front yet. It may still be starting, or have been in front already. Look at the screen before you try again.",
     };
 
     private string ChangeVolume(string level)

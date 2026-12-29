@@ -8,7 +8,7 @@ using static Cloudive.Tests.FakeConversation;
 namespace Cloudive.Tests;
 
 /// <summary>What Windows can be asked to do without the screen. Nothing here opens, plays or changes anything on this PC.</summary>
-public class PcToolsTests(ITestOutputHelper output)
+public partial class PcToolsTests(ITestOutputHelper output)
 {
     private sealed class FakePlayer(string app, bool playing, bool obeys = true) : IPlayer
     {
@@ -217,16 +217,6 @@ public class PcToolsTests(ITestOutputHelper output)
         Assert.Equal(["Blender"], _pc.Opened);
     }
 
-    [Fact]
-    public async Task Says_where_the_window_went()
-    {
-        Assert.Contains("in front", await DoAsync(Open("spotify")));
-        _pc.Arrival = Arrival.OtherMonitor;
-        Assert.Contains("super+shift+left", await DoAsync(Open("spotify")));
-        _pc.Arrival = Arrival.NotYet;
-        Assert.Contains("no new window", await DoAsync(Visit("https://example.com")));
-    }
-
     [Theory]
     [InlineData("spotify", null)]
     [InlineData("terminal", "Open Terminal? It can run commands.")]
@@ -321,21 +311,5 @@ public class PcToolsTests(ITestOutputHelper output)
     {
         Assert.Null((await RunAsync(Volume("10"))).Screens[0]);
         Assert.NotNull((await RunAsync(Open("spotify"))).Screens[0]);
-    }
-
-    /// <summary>Only looks, so it's safe on a PC that's in use. What there is to see differs, and a build server may have nothing.</summary>
-    [Fact]
-    public async Task Reads_this_pc()
-    {
-        var pc = new WindowsPc(new InputSender(_ => throw new InvalidOperationException("It touched something.")), () => default);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var apps = await pc.AppsAsync(fresh: false);
-        output.WriteLine($"{apps.Count} things, {apps.Count(app => app.IsApp)} of them apps, in {clock.ElapsedMilliseconds} ms");
-        Assert.All(apps, app => Assert.False(app.IsApp && app.Id.Contains("://") && !PcTools.IsGame(app.Id)));
-        if (apps.Count > 0) Assert.Contains(apps, app => app.IsApp);
-        Assert.Same(apps, await pc.AppsAsync(fresh: true));
-        if (pc.Volume is { } volume) Assert.InRange(volume.Percent, 0, 100);
-        if (pc.Battery is { } battery) Assert.InRange(battery.Percent, 0, 100);
-        output.WriteLine($"Has sound: {pc.Volume is not null}. Has a battery: {pc.Battery is not null}. Players: {(await pc.PlayersAsync()).Count}");
     }
 }

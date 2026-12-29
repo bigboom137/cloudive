@@ -1,0 +1,2 @@
+# Shell scripts only run on Linux with its own line endings.
+*.sh text eol=lf

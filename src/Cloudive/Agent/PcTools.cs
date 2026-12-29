@@ -2,8 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace Cloudive.Agent;
 
-/// <summary>Something in the Start menu.</summary>
-/// <param name="Id">What Windows knows it by.</param>
+/// <summary>Something in the Start menu, or in what Linux has for one.</summary>
+/// <param name="Id">What the system knows it by.</param>
 /// <param name="Program">The name of the program it starts, without its folder or ".exe". Empty if Windows doesn't say, as with apps from the Store.</param>
 /// <param name="IsApp">Whether it's an app, and not a shortcut to a web page, a document or the like.</param>
 internal sealed record PcApp(string Name, string Id, string Program = "", bool IsApp = true);
@@ -12,7 +12,7 @@ internal sealed record PcApp(string Name, string Id, string Program = "", bool I
 internal static partial class PcTools
 {
     public static readonly SystemTool App = new("open_app", "Open an installed app by its name, or bring it to the front, wherever the PC is now. Quicker and surer than looking for it.", "Opening {name}", Shows: true, Changes: true,
-        new SystemInput("name", "The app's name, as it appears in the Start menu.")) { Opens = true };
+        new SystemInput("name", $"The app's name, as it appears in the {Device.AppMenu}.")) { Opens = true };
 
     public static readonly SystemTool Link = new("open_link", "Open a web page in the user's own browser. This only takes them there: to find something out, a web search is better if you have one.", "Opening {address}", Shows: true, Changes: true,
         new SystemInput("address", "The whole address, starting with https:// or http://.")) { Opens = true };
@@ -72,7 +72,7 @@ internal static partial class PcTools
         if (all.FirstOrDefault(IsExact) is { } other)
             throw new ArgumentException($"\"{other.Name}\" is in the Start menu, but it's a shortcut to something other than an app, which can't be opened this way. Press the Windows key, type its name and press Enter instead.");
 
-        if (LooksLikePath().IsMatch(name)) throw new ArgumentException("Give just the app's name, as it appears in the Start menu. Files, commands and other addresses can't be opened this way.");
+        if (LooksLikePath().IsMatch(name)) throw new ArgumentException($"Give just the app's name, as it appears in the {Device.AppMenu}. Files, commands and other addresses can't be opened this way.");
 
         // Things that come along with an app are only meant when they're named in full.
         var apps = all.Where(app => app.IsApp && !Extras().IsMatch(app.Name) && !app.Program.StartsWith("unins", StringComparison.OrdinalIgnoreCase)).ToList();
