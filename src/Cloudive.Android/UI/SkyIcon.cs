@@ -144,6 +144,10 @@ internal sealed class SkyIcon : View
     {
         _line.Color = _windColor;
         _line.StrokeWidth = 5;
+        canvas.Save();
+        // As wide as the cloud, and with its middle in the same place, so that the icon doesn't jump.
+        canvas.Translate(5.1f, 2.6f);
+        canvas.Scale(0.88f, 0.88f);
         for (var i = 0; i < _gusts.Length; i++)
         {
             // Each gust blows in along its line, curls, and is gone again.
@@ -155,6 +159,7 @@ internal sealed class SkyIcon : View
             _line.Alpha = (int)(255 * _wind);
             canvas.DrawPath(_part, _line);
         }
+        canvas.Restore();
     }
 }
 

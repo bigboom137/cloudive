@@ -43,7 +43,11 @@
             <!-- Blowing wind while the AI thinks: a faint shape that gusts run along. -->
             <Canvas x:Name="Wind" Opacity="0">
                 <Canvas.RenderTransform>
-                    <TranslateTransform x:Name="WindShift" X="-14" />
+                    <TransformGroup>
+                        <!-- As wide as the cloud, and with its middle in the same place, so that the icon doesn't jump. -->
+                        <MatrixTransform Matrix="0.88,0,0,0.88,5.1,2.6" />
+                        <TranslateTransform x:Name="WindShift" X="-14" />
+                    </TransformGroup>
                 </Canvas.RenderTransform>
                 <Canvas x:Name="WindShape" Opacity="0.4">
                     <Path Data="M6,25 L34,25 A8.5,8.5 0 1 0 25.5,16.5" />

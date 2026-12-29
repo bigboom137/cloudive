@@ -198,6 +198,9 @@ internal sealed class SkyIcon
         // Blowing wind while the AI thinks: a faint shape that gusts run along.
         if (_wind.Value <= 0.01) return;
         on.Translate(-14 * (1 - _wind.Value), 0);
+        // As wide as the cloud, and with its middle in the same place, so that the icon doesn't jump.
+        on.Translate(5.1, 2.6);
+        on.Scale(0.88, 0.88);
         // Without animation there are no gusts to see, so the shape itself has to be bold enough.
         var faint = (Glide.Enabled ? 0.4 : 1) * _wind.Value;
         Gust(on, TopLine, Top, 0, faint, _wind.Value, colors.Sky);

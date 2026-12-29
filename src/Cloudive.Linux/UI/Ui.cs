@@ -102,6 +102,24 @@ internal static class Ui
         return buffer.GetText(start, end, false);
     }
 
+    /// <summary>How high a line of words is, and how far down it the middle of its letters is, going by capital and small ones alike.</summary>
+    /// <param name="size">How large the words are, in pixels.</param>
+    public static (int Line, double Middle) Letters(Gtk.Widget widget, double size)
+    {
+        const double Unit = 1024;
+        (double Line, double Middle) Measure(string letter)
+        {
+            var layout = widget.CreatePangoLayout(letter);
+            var font = layout.GetContext().GetFontDescription()!.Copy()!;
+            font.SetAbsoluteSize(size * Unit);
+            layout.SetFontDescription(font);
+            layout.GetExtents(out var ink, out var line);
+            return (line.Height / Unit, (ink.Y - line.Y + ink.Height / 2.0) / Unit);
+        }
+        var (capital, small) = (Measure("H"), Measure("x"));
+        return ((int)Math.Ceiling(capital.Line), (capital.Middle + small.Middle) / 2);
+    }
+
     public static void Write(this Gtk.TextView view, string text) => view.GetBuffer().SetText(text, -1);
 
     public static void Copy(Gtk.Widget from, string text) => from.GetClipboard().SetText(text);

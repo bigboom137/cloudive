@@ -12,10 +12,13 @@ window.clear { background: none; box-shadow: none; }
 }
 .bar.awake { border-color: @sky_bright; }
 .bar.needed { border-color: @sun_deep; }
-.bar .status { font-weight: 600; margin-right: 8px; margin-bottom: 1px; }
+.bar .status { font-weight: 600; margin-right: 8px; }
 .bar .hint { color: @text_quiet; }
 .bar textview, .bar textview text { background: none; color: @text; caret-color: @sky; font-size: 14px; }
 .bar textview text selection { background-color: @sky_bright; color: @on_sky; }
+/* It would otherwise keep the bar from being any lower than this wants to be. */
+.bar scrollbar, .bar scrollbar trough { min-height: 0; margin-top: 0; margin-bottom: 0; }
+.bar scrollbar slider { min-height: 12px; }
 .bar button { min-height: 0; min-width: 0; padding: 0; border: none; box-shadow: none; outline-offset: 1px; outline-color: @sky; background: none; color: @text_quiet; font-size: 13px; }
 .bar button.icon { min-width: 32px; min-height: 32px; border-radius: 16px; }
 .bar button.icon:hover { background-color: @surface_hover; color: @text; }

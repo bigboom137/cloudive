@@ -39,6 +39,8 @@ internal sealed class BarWindow
     private readonly Gtk.Button _send, _stop, _hoverStop, _resume, _hoverResume, _more, _hoverMore, _type, _voice, _approve, _decline, _setup;
     private readonly Gtk.Popover _menu = Gtk.Popover.New();
     private readonly List<Action<double>> _sized = [];
+    // How high the bar is inside while there's one line in it. Everything in that line has its middle halfway down.
+    private int _tall = Circle - 2;
     private readonly Glide _rise, _loud;
     private readonly Timer _hoverTimer, _labelTimer, _keysTimer;
     private readonly Recall _recall = new();
@@ -79,12 +81,12 @@ internal sealed class BarWindow
 
         // While it's listening: a word or two about what's going on, and buttons for when the mouse is over it.
         _status.SetEllipsize(Pango.EllipsizeMode.End);
-        _status.Class("status").SetMaxWidthChars(24);
+        _status.Class("status").Place(down: Gtk.Align.Start).SetMaxWidthChars(24);
         _statusPart = Slider(_status, Gtk.RevealerTransitionType.SlideRight);
         _hoverResume = Ui.Button("Hand back", () => ResumeClicked?.Invoke(), "words", "primary", "small");
-        _type = Ui.Button(Icon.Keyboard, 16, "Type instead", Write);
-        _hoverMore = Ui.Button(Icon.More, 16, "More", () => OpenMenu(_hoverMore!));
-        _hoverStop = Ui.Button(Icon.Stop, 12, "Stop (press Esc twice)", () => StopClicked?.Invoke(), "round", "stop");
+        _type = Small(Icon.Keyboard, 16, "Type instead", Write);
+        _hoverMore = Small(Icon.More, 16, "More", () => OpenMenu(_hoverMore!));
+        _hoverStop = Small(Icon.Stop, 12, "Stop (press Esc twice)", () => StopClicked?.Invoke(), "round", "stop");
         _hoverPart = Slider(Ui.Row(0, _hoverResume, _type, _hoverMore, _hoverStop).Place(down: Gtk.Align.Center, end: 7), Gtk.RevealerTransitionType.SlideRight);
 
         // While it's for typing.
@@ -95,38 +97,44 @@ internal sealed class BarWindow
         _input.GetBuffer().OnChanged += (_, _) => OnInputChanged();
         _inputScroll.SetPolicy(Gtk.PolicyType.Never, Gtk.PolicyType.Automatic);
         _inputScroll.SetPropagateNaturalHeight(true);
-        _inputScroll.SetChild(_input.Place(down: Gtk.Align.Center, top: 5, bottom: 5));
+        _inputScroll.SetChild(_input.Place(down: Gtk.Align.Center));
+        // It gets there gradually, which may go on after there's room for all of it.
+        _inputScroll.GetVadjustment().OnValueChanged += (_, _) => Ui.Post(ScrollBack);
         _hint.SetEllipsize(Pango.EllipsizeMode.End);
         _hint.SetXalign(0);
         _hint.SetCanTarget(false);
         var written = Gtk.Overlay.New();
         written.SetChild(_inputScroll);
-        written.AddOverlay(_hint.Class("hint").Place(Gtk.Align.Start, Gtk.Align.Center, bottom: 1));
+        written.AddOverlay(_hint.Class("hint").Place(Gtk.Align.Start, Gtk.Align.Start));
         // A picture that goes with the message.
         // Anything else makes it as wide as the field.
         _thumbnail.SetContentFit(Gtk.ContentFit.ScaleDown);
         _thumbnail.SetOverflow(Gtk.Overflow.Hidden);
         _chip.SetChild(_thumbnail.Class("thumbnail").Place(end: 9, top: 6));
-        _chip.AddOverlay(Ui.Button(Icon.Close, 9, "Take the picture away", () => { SetPicture(null); _input.GrabFocus(); }, "drop").Place(Gtk.Align.End, Gtk.Align.Start));
+        _chip.AddOverlay(Small(Icon.Close, 10, "Take the picture away", () => { SetPicture(null); _input.GrabFocus(); }, "drop").Place(Gtk.Align.End, Gtk.Align.Start));
         _chip.Place(Gtk.Align.Start, start: 2, top: 6);
         _resume = Ui.Button("Hand back", () => ResumeClicked?.Invoke(), "words", "primary", "small");
-        _voice = Ui.Button(Icon.Microphone, 16, "Talk instead", OnVoice);
-        _more = Ui.Button(Icon.More, 16, "More", () => OpenMenu(_more!));
-        _stop = Ui.Button(Icon.Stop, 12, "Stop (press Esc twice)", () => StopClicked?.Invoke(), "round", "stop");
-        _send = Ui.Button(Icon.Send, 15, "Send (Enter)", Submit, "round");
+        _voice = Small(Icon.Microphone, 16, "Talk instead", OnVoice);
+        _more = Small(Icon.More, 16, "More", () => OpenMenu(_more!));
+        _stop = Small(Icon.Stop, 12, "Stop (press Esc twice)", () => StopClicked?.Invoke(), "round", "stop");
+        _send = Small(Icon.Send, 16, "Send (Enter)", Submit, "round");
         _field = Ui.Column(0, _chip, written).Place(down: Gtk.Align.Center, end: 4, wide: true);
         written.SetHexpand(true);
-        var typing = Ui.Row(0, _field, Ui.Row(0, _resume, _voice, _more, _stop, _send).Place(down: Gtk.Align.End, end: 7, bottom: 6));
+        // Next to the last line, when there are several.
+        var buttons = Ui.Row(0, _resume, _voice, _more, _stop, _send).Place(down: Gtk.Align.End, end: 7);
+        foreach (var button in new[] { _hoverResume, _hoverStop, _resume, _stop, _send }) button.SetValign(Gtk.Align.Center);
+        var typing = Ui.Row(0, _field, buttons);
         _typePart = Slider(typing, Gtk.RevealerTransitionType.SlideRight);
-        _sized.Add(scale => typing.SetSizeRequest((int)((TypingWidth - Circle) * scale), (int)(Circle * scale) - 3));
-        _sized.Add(scale => _inputScroll.SetMaxContentHeight((int)(92 * scale)));
+        _sized.Add(scale => typing.SetSizeRequest((int)((TypingWidth - Circle) * scale), _tall));
+        _sized.Add(scale => buttons.SetMarginBottom((_tall - Even(32 * scale)) / 2));
+        _sized.Add(_ => FitWords());
 
-        _sized.Add(scale => _sky.Widget.SetSizeRequest((int)(34 * scale), (int)(34 * scale)));
+        _sized.Add(scale => _sky.Widget.SetSizeRequest(Even(34 * scale), Even(34 * scale)));
         var icon = Ui.Row(0, _sky.Widget.Place(Gtk.Align.Center, Gtk.Align.Center, wide: true));
         icon.SetValign(Gtk.Align.Start);
         // Otherwise it would take whatever room there is to spare.
         icon.SetHexpand(false);
-        _sized.Add(scale => icon.SetSizeRequest((int)(Circle * scale) - 3, (int)(Circle * scale) - 3));
+        _sized.Add(_ => icon.SetSizeRequest(_tall, _tall));
         _row = Ui.Row(0, icon, _statusPart, _hoverPart, _typePart);
 
         // Only opens for something that has to be answered.
@@ -190,7 +198,44 @@ internal sealed class BarWindow
         _menu.Class("sky").SetHasArrow(false);
         _menu.SetParent(_bar);
         _menu.OnClosed += (_, _) => _hoverTimer.Start(450);
+        _window.OnMap += (_, _) => FitWords();
+        // It takes a moment to get to everything on the screen.
+        var fontTimer = new Timer(FitWords);
+        if (Gtk.Settings.GetDefault() is { } desktop) desktop.OnNotify += (_, about) => { if (about.Pspec.GetName() == "gtk-font-name") fontTimer.Start(150); };
         Reshape();
+    }
+
+    /// <summary>A button with an icon that grows with the bar.</summary>
+    private Gtk.Button Small(Icon icon, double size, string name, Action click, params string[] classes)
+    {
+        var button = Ui.Button(icon, size, name, click, classes);
+        var picture = (Gtk.DrawingArea)button.GetChild()!;
+        _sized.Add(scale =>
+        {
+            picture.SetContentWidth(Even(size * scale));
+            picture.SetContentHeight(Even(size * scale));
+        });
+        return button;
+    }
+
+    /// <summary>Two things that are both an even number of pixels high can have their middles at exactly the same height.</summary>
+    private static int Even(double size) => 2 * (int)Math.Round(size / 2, MidpointRounding.AwayFromZero);
+
+    /// <summary>Puts the words level with the icons. How far the letters are from the middle of their line depends on the font.</summary>
+    private void FitWords()
+    {
+        // The same as in bar.css.
+        var size = 14 * _settings.BarSize / 100.0;
+        var (line, middle) = Ui.Letters(_input, size);
+        var top = Math.Max(2, (int)Math.Round(_tall / 2.0 - middle));
+        _input.SetMarginTop(top);
+        _input.SetMarginBottom(Math.Max(2, _tall - top - line));
+        _hint.SetMarginTop(top);
+        // Up to four lines, and then it scrolls. Until it has looked at what's written, it would be lower than one line, which has the hint drop.
+        _inputScroll.SetMinContentHeight(-1);
+        _inputScroll.SetMaxContentHeight(Math.Max(_tall, top + line) + 3 * line);
+        _inputScroll.SetMinContentHeight(_tall);
+        _status.SetMarginTop(Math.Max(0, (int)Math.Round(_tall / 2.0 - Ui.Letters(_status, size).Middle)));
     }
 
     private static Gtk.Revealer Slider(Gtk.Widget child, Gtk.RevealerTransitionType how)
@@ -238,6 +283,7 @@ internal sealed class BarWindow
 
         // However big it's meant to be, it has to fit.
         var size = Math.Min(_settings.BarSize / 100.0, Math.Min(area.Width / (double)FullWidth, area.Height / (double)FullHeight));
+        _tall = Even((Circle - 2) * size);
         foreach (var apply in _sized) apply(size);
         var (wide, tall) = ((int)(FullWidth * size), (int)(FullHeight * size));
         _window.SetDefaultSize(wide, tall);
@@ -299,8 +345,20 @@ internal sealed class BarWindow
         Ui.Post(() =>
         {
             ApplyClickable();
+            ScrollBack();
             Reshaped?.Invoke();
         });
+    }
+
+    /// <summary>What's written scrolls down to a new line before the bar has grown for it, and would stay there with the first line out of sight.</summary>
+    private void ScrollBack()
+    {
+        // How far down the words really go. What it says itself counts the empty part below them as well.
+        _input.GetBuffer().GetEndIter(out var end);
+        _input.GetLineYrange(end, out var last, out var high);
+        var most = Math.Max(0, last + high - _input.GetHeight());
+        var scrolled = _inputScroll.GetVadjustment();
+        if (scrolled.Value > most) scrolled.SetValue(most);
     }
 
     private void ApplyClickable()
